@@ -5,7 +5,7 @@ Interface trừu tượng cho khối thu thập dữ liệu lưu lượng mạng
 
 from abc import ABC, abstractmethod
 from typing import Dict, Any, List
-from ..entities.flow import FlowMetric
+from ...orchestration.domain.entities.flow import FlowMetric
 
 
 class ITelemetryCollector(ABC):

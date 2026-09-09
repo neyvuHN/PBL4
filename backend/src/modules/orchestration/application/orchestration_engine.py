@@ -6,10 +6,10 @@ Service: OrchestrationEngine
 
 from typing import Dict, Any
 from .state_manager import StateManager
-from ..use_cases.collect_telemetry import CollectTelemetryUseCase
-from ..use_cases.predict_traffic import PredictTrafficUseCase
-from ..use_cases.allocate_resources import AllocateResourcesUseCase
-from ..use_cases.execute_policy import ExecutePolicyUseCase
+from .allocate_resources import AllocateResourcesUseCase
+from .execute_policy import ExecutePolicyUseCase
+from ...telemetry.application.collect_telemetry import CollectTelemetryUseCase
+from ...prediction.application.predict_traffic import PredictTrafficUseCase
 
 
 class OrchestrationEngine:

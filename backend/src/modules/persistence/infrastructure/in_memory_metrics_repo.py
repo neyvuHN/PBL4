@@ -4,7 +4,7 @@ Hiện thực IMetricsRepository bằng cấu trúc mảng trượt (Ring Buffer
 """
 
 from typing import List, Dict, Any
-from ...domain.ports.repository_port import IMetricsRepository
+from ..domain.repository_port import IMetricsRepository
 
 
 class InMemoryMetricsRepository(IMetricsRepository):

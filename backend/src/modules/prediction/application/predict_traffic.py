@@ -5,7 +5,7 @@ Use Case: PredictTrafficUseCase
 """
 
 from typing import Dict, Any, List
-from ...domain.ports.predictor_port import ITrafficPredictor
+from ..domain.predictor_port import ITrafficPredictor
 
 
 class PredictTrafficUseCase:

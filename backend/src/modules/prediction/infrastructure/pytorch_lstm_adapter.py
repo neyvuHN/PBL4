@@ -4,7 +4,7 @@ Hiện thực Interface ITrafficPredictor bằng mô hình học sâu PyTorch LS
 """
 
 from typing import List, Dict, Any
-from ...domain.ports.predictor_port import ITrafficPredictor
+from ..domain.predictor_port import ITrafficPredictor
 
 
 class PyTorchLSTMAdapter(ITrafficPredictor):

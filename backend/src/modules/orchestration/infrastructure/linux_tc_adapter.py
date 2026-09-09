@@ -5,7 +5,7 @@ Hiện thực Interface ISdnDriver thông qua lệnh Linux traffic control `tc` 
 
 import subprocess
 from typing import Dict, Any
-from ...domain.ports.sdn_driver_port import ISdnDriver
+from ..domain.ports.sdn_driver_port import ISdnDriver
 
 
 class LinuxTcAdapter(ISdnDriver):

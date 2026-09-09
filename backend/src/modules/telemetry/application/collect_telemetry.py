@@ -5,8 +5,8 @@ Use Case: CollectTelemetryUseCase
 """
 
 from typing import Dict, Any
-from ...domain.ports.telemetry_port import ITelemetryCollector
-from ...domain.ports.repository_port import IMetricsRepository
+from ..domain.telemetry_port import ITelemetryCollector
+from ...persistence.domain.repository_port import IMetricsRepository
 
 
 class CollectTelemetryUseCase:

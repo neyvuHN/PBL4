@@ -5,7 +5,7 @@ Hiện thực Interface ISdnDriver thông qua Ryu REST OpenFlow API.
 
 from typing import Dict, Any
 import requests
-from ...domain.ports.sdn_driver_port import ISdnDriver
+from ..domain.ports.sdn_driver_port import ISdnDriver
 
 
 class RyuSdnAdapter(ISdnDriver):

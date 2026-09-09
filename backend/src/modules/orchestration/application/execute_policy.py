@@ -5,7 +5,7 @@ Hiện thực hóa hành động điều phối bằng cách phát lệnh OpenFl
 """
 
 from typing import Dict, Any
-from ...domain.ports.sdn_driver_port import ISdnDriver
+from ..domain.ports.sdn_driver_port import ISdnDriver
 
 
 class ExecutePolicyUseCase:

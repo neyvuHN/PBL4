@@ -5,8 +5,8 @@ Hiện thực Interface ITelemetryCollector thông qua REST API lấy port/flow 
 
 from typing import Dict, Any, List
 import time
-from ...domain.ports.telemetry_port import ITelemetryCollector
-from ...domain.entities.flow import FlowMetric
+from ..domain.telemetry_port import ITelemetryCollector
+from ...orchestration.domain.entities.flow import FlowMetric
 
 
 class RyuTelemetryAdapter(ITelemetryCollector):
