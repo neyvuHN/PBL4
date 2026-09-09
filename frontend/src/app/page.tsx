@@ -106,6 +106,9 @@ export default function Home() {
           primaryLoad={latestMetric.primaryPathLoad}
           backupLoad={latestMetric.backupPathLoad}
           bandwidth={latestMetric.actualBandwidth}
+          predictedBandwidth={latestMetric.predictedBandwidth}
+          isSpikeActive={state.isSpikeActive}
+          mode={state.mode}
         />
 
         <TrafficChart history={state.history} />
