@@ -100,7 +100,8 @@ export const TrafficChart: React.FC<TrafficChartProps> = ({ history }) => {
       },
       y: {
         min: 0,
-        max: 140,
+        suggestedMax: 180,
+        grace: '10%',
         grid: { color: 'rgba(255, 255, 255, 0.05)' },
         ticks: { color: '#64748b', font: { size: 10 } },
         title: {
