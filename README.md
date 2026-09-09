@@ -96,3 +96,85 @@ Chi tiết sơ đồ kiến trúc, kịch bản Mininet Python (`topology.py`), 
    - Trên sơ đồ mạng Canvas, dòng hạt chuyển động bẻ hướng chảy qua **Switch S3 (Nhánh màu vàng)**.
    - Tỷ lệ rơi gói (Packet Loss) giữ ở mức tối ưu $0.1\%$.
    - Nhật ký Log Console xuất hiện dòng thông báo màu vàng: `[ORCHESTRATE] Auto-Rerouted Flow S1->S3`.
+
+
+
+
+📁 Cấu Trúc Thư Mục Dự Án (Project Directory Tree)
+text
+d:\Learn\School\PBL4
+├── 📄 package.json                    # Khai báo thư viện (Next.js 14, TailwindCSS, Chart.js, Lucide icons)
+├── 📄 next.config.js                  # Cấu hình Next.js framework
+├── 📄 tailwind.config.js              # Cấu hình Theme giao diện Dark Cyberpunk (gói màu glassmorphism)
+├── 📄 postcss.config.js               # Cấu hình xử lý CSS
+├── 📄 tsconfig.json                   # Cấu hình TypeScript & Path Alias (@/* -> ./src/*)
+├── 📄 REAL_SYSTEM_INTEGRATION_GUIDE.md# Hướng dẫn chi tiết kết nối mạng thật (Mininet + Ryu + PyTorch)
+└── 📁 src
+    ├── 📁 app
+    │   ├── 📄 globals.css             # Style toàn cục, hiệu ứng mờ kính (Glassmorphic) & hiệu ứng phát sáng
+    │   ├── 📄 layout.tsx              # Khung giao diện chính (Root Layout)
+    │   ├── 📄 page.tsx                # Trang Dashboard trung tâm (NOC Center - Polling dữ liệu mỗi 1s)
+    │   └── 📁 api
+    │       └── 📁 network
+    │           └── 📄 route.ts        # API Endpoints (GET lấy trạng thái, POST nhận lệnh điều khiển)
+    ├── 📁 components
+    │   ├── 📄 Header.tsx              # Thanh tiêu đề, hiển thị trạng thái hệ thống & chế độ vận hành
+    │   ├── 📄 MetricsCards.tsx        # 4 Thẻ chỉ số quan trọng (Băng thông, AI Dự báo, Độ trễ, Mất gói)
+    │   ├── 📄 ControlPanel.tsx        # Bảng điều khiển giả lập (Nút sinh tải đột biến, nút bật AI, nút Reroute)
+    │   ├── 📄 TopologyCanvas.tsx      # Sơ đồ mạng tương tác Canvas (Vẽ Switch S1-S3, hạt dữ liệu chạy sống động)
+    │   ├── 📄 TrafficChart.tsx        # Biểu đồ Chart.js (Băng thông thực tế vs AI Dự báo T+5s vs Ngưỡng 75M)
+    │   └── 📄 EventConsole.tsx        # Màn hình Log Console đen chuẩn Terminal theo dõi nhật ký điều phối
+    └── 📁 lib
+        └── 📄 simulator.ts            # ENGINE TRUNG TÂM (Giả lập lưu lượng, Mô hình AI dự báo, Engine tự điều phối)
+🛠️ Chi Tiết Chức Năng Của Từng File Đã Được Code
+1. Phân hệ Backend & Xử lý Dữ liệu (src/lib/ & src/app/api/)
+
+
+src/lib/simulator.ts
+: Trái tim logic của hệ thống
+Giả lập lưu lượng: Tạo dòng lưu lượng nền 20-30 Mbps. Khi nhấn "Bật tải đột biến", nó đẩy tải lên ~100 Mbps.
+Thuật toán AI Dự báo ($T+5\text{s}$): Tính toán gia tốc xu hướng (Trend Acceleration) dựa trên cửa sổ trượt (Sliding Window) 5 giây gần nhất để dự báo băng thông ở thời điểm $T+5\text{s}$.
+Bộ quy tắc Tự động Điều phối (Auto-Orchestration): Khi mode === 'AUTO_AI' và predictedBandwidth > 75 Mbps, tự động kích hoạt chuyển tuyến REROUTE từ Primary S2 sang Backup S3.
+
+
+src/app/api/network/route.ts
+: Cổng giao tiếp REST API
+GET: Trả về dữ liệu lịch sử lưu lượng 30s gần nhất, trạng thái mạng, các chỉ số và nhật ký sự kiện.
+POST: Nhận lệnh từ giao diện Web (Ví dụ: Bật/Tắt tải đột biến, Đổi chế độ AI/Manual, Kích hoạt lệnh Reroute thủ công).
+2. Phân hệ Giao Diện Người Dùng Frontend (src/components/ & src/app/)
+
+
+src/app/page.tsx
+: Trang Dashboard quản trị trung tâm
+Tự động gọi API /api/network mỗi 1 giây (setInterval(..., 1000)) để cập nhật toàn bộ trạng thái lên giao diện.
+
+
+src/components/Header.tsx
+: Thanh tiêu đề
+Hiển thị tên đồ án PBL4, badge trạng thái NORMAL / SURGE DETECTED, chế độ AUTO AI / MANUAL và chính sách hiện tại.
+
+
+src/components/MetricsCards.tsx
+: 4 Thẻ thống kê KPI
+Thể hiện trực quan Băng thông hiện tại, AI Dự báo T+5s (có nhấp nháy đỏ khi vượt ngưỡng), Độ trễ Latency (ms) và Tỷ lệ rơi gói Packet Loss (%).
+
+
+src/components/ControlPanel.tsx
+: Bảng điều khiển Kịch bản Demo
+Chứa nút bấm giả lập sự cố (Traffic Surge), công tắc chuyển chế độ AI, và các nút điều phối thủ công.
+
+
+src/components/TopologyCanvas.tsx
+: Sơ đồ mạng tương tác Canvas
+Sử dụng HTML5 Canvas vẽ các nút mạng H1, H2, S1, S2, S3, H3.
+Tạo hiệu ứng dòng hạt dữ liệu chuyển động (Flow Particles). Khi tuyến chính bị nghẽn, dòng hạt tự động bẻ hướng chảy qua nhánh dự phòng S3 màu vàng cực kỳ trực quan!
+
+
+src/components/TrafficChart.tsx
+: Biểu đồ lưu lượng thời gian thực
+Sử dụng thư viện Chart.js vẽ 3 đường: Thực tế (Xanh), AI Dự báo T+5s (Tím nét đứt), Ngưỡng an toàn (Đỏ nét đứt).
+
+
+src/components/EventConsole.tsx
+: Cửa sổ Log kiểu Terminal
+Hiển thị chi tiết từng mốc thời gian hệ thống ra quyết định (Ví dụ: [ORCHESTRATE] AI Predictor phát hiện nguy cơ nghẽn tải. Đã chuyển luồng dữ liệu sang Backup Path S3).
