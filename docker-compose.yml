@@ -1,0 +1,30 @@
+version: '3.8'
+
+services:
+  # Phân hệ Backend API & AI Engine (FastAPI)
+  backend_ai:
+    build:
+      context: .
+      dockerfile: InlineBackendDockerfile
+    container_name: pbl4_backend_ai
+    ports:
+      - "8000:8000"
+    environment:
+      - PORT=8000
+    volumes:
+      - ./data:/app/data
+      - ./backend_ai:/app/backend_ai
+    command: uvicorn backend_ai.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # Phân hệ Giao diện Web NOC (Next.js Frontend)
+  frontend:
+    build:
+      context: ./frontend
+    container_name: pbl4_frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+      - NEXT_PUBLIC_WS_URL=ws://localhost:8000
+    depends_on:
+      - backend_ai
