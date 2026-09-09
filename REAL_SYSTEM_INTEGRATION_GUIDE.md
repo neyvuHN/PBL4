@@ -57,13 +57,33 @@ Tài liệu này hướng dẫn chi tiết cách kết nối bản **Prototype N
 
 ### 🔹 BƯỚC 1: Cài Đặt Môi Trường Mạng Mininet & Ryu Controller (Linux / WSL2)
 
-1. Cài đặt Mininet và Ryu Controller:
+1. Cài đặt Mininet và công cụ Virtual Environment:
    ```bash
    sudo apt update
-   sudo apt install -y mininet openvswitch-switch python3-pip
-   pip3 install ryu
+   sudo apt install -y mininet openvswitch-switch python3-pip python3-venv
    ```
-2. Tạo File Kịch Bản Topo Mạng (`topology.py`):
+
+2. Khởi tạo & Kích hoạt Virtual Environment (Môi trường ảo cô lập cho project):
+   ```bash
+   # Tạo môi trường ảo .venv tại thư mục gốc của project
+   python3 -m venv .venv
+   source .venv/bin/activate
+
+   # Cài đặt Ryu SDN Framework & các thư viện dự án vào .venv
+   pip install ryu
+   pip install -r requirements.txt
+   ```
+
+   Cấu trúc môi trường ảo cô lập trong project:
+   ```text
+   ~/pbl-network/
+   └── .venv/
+       ├── bin/
+       │   └── ryu-manager
+       └── lib/python3.10/site-packages/
+   ```
+
+3. Tạo File Kịch Bản Topo Mạng (`topology.py`):
    ```python
    from mininet.net import Mininet
    from mininet.node import RemoteController, OVSKernelSwitch
@@ -93,9 +113,13 @@ Tài liệu này hướng dẫn chi tiết cách kết nối bản **Prototype N
    CLI(net)
    net.stop()
    ```
-3. Chạy Ryu Controller kèm app REST Stats:
+4. Chạy Ryu Controller bằng ryu-manager thuộc Virtual Environment của project:
    ```bash
-   ryu-manager ryu.app.simple_switch_13 ryu.app.ofctl_rest
+   # Khởi chạy Ryu REST App mặc định:
+   ./.venv/bin/ryu-manager ryu.app.simple_switch_13 ryu.app.ofctl_rest
+
+   # Hoặc khởi chạy Ryu Controller App chuyên biệt của dự án:
+   ./.venv/bin/ryu-manager controller/ryu_app.py --verbose
    ```
 
 ---

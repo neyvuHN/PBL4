@@ -61,10 +61,15 @@ Dự án được chuẩn hóa và phân chia thành **5 phân hệ chức năng
 Khởi chạy REST API và WebSocket Realtime Engine bằng FastAPI:
 
 ```bash
-# 1. Cài đặt các thư viện Python
+# 1. Khởi tạo & kích hoạt Virtual Environment (cô lập thư viện cho project)
+python3 -m venv .venv
+source .venv/bin/activate  # Trên Linux/WSL2
+# Hoặc trên Windows PowerShell: .venv\Scripts\Activate.ps1
+
+# 2. Cài đặt các thư viện Python
 pip install -r requirements.txt
 
-# 2. Khởi chạy FastAPI Backend Server
+# 3. Khởi chạy FastAPI Backend Server
 python -m backend_ai.main
 # Hoặc: uvicorn backend_ai.main:app --host 0.0.0.0 --port 8000 --reload
 ```
@@ -88,10 +93,25 @@ Trang Dashboard sẽ chạy tại: `http://localhost:3000`
 
 ### 3. Phân hệ SDN Controller (`controller/`)
 
-Lưu ý: Yêu cầu môi trường Linux/WSL2 có sẵn thư viện Ryu SDN Framework.
+Cài đặt & Đồng bộ môi trường Ryu Controller tự động:
+```bash
+# 1. Chuyển vào thư mục đồ án trong WSL2
+cd /mnt/d/Learn/School/PBL4
+
+# 2. Khởi chạy script cài đặt tự động (Cài dependencies & tự sửa lỗi ALREADY_HANDLED)
+bash setup_env.sh
+
+# 3. Kích hoạt môi trường ryu-env
+source ryu-env/bin/activate
+```
+
+Khởi chạy Ryu OpenFlow 1.3 Controller:
 
 ```bash
-# Khởi chạy Ryu OpenFlow 1.3 Controller
+# Chạy trực tiếp qua ryu-manager trong ryu-env
+ryu-env/bin/ryu-manager controller/ryu_app.py --verbose
+
+# Hoặc khi đã activate venv (source ryu-env/bin/activate):
 ryu-manager controller/ryu_app.py --verbose
 ```
 

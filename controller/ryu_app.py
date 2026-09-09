@@ -59,4 +59,4 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
 
 if __name__ == "__main__":
-    print("[Ryu Controller Main] Script này được khởi chạy qua lệnh: ryu-manager controller/ryu_app.py")
+    print("[Ryu Controller Main] Script này được khởi chạy qua lệnh: ./.venv/bin/ryu-manager controller/ryu_app.py")
