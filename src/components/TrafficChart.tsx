@@ -1,0 +1,131 @@
+'use client';
+
+import React from 'react';
+import {
+  Chart as ChartJS,
+  CategoryScale,
+  LinearScale,
+  PointElement,
+  LineElement,
+  Title,
+  Tooltip,
+  Legend,
+  Filler,
+} from 'chart.js';
+import { Line } from 'react-chartjs-2';
+import { NetworkMetric } from '@/lib/simulator';
+
+ChartJS.register(
+  CategoryScale,
+  LinearScale,
+  PointElement,
+  LineElement,
+  Title,
+  Tooltip,
+  Legend,
+  Filler
+);
+
+interface TrafficChartProps {
+  history: NetworkMetric[];
+}
+
+export const TrafficChart: React.FC<TrafficChartProps> = ({ history }) => {
+  const labels = history.map(h => h.timestamp);
+  const actualData = history.map(h => h.actualBandwidth);
+  const predictedData = history.map(h => h.predictedBandwidth);
+  const thresholdData = history.map(() => 75); // 75 Mbps limit
+
+  const data = {
+    labels,
+    datasets: [
+      {
+        label: 'Băng thông thực tế (Mbps)',
+        data: actualData,
+        borderColor: '#3b82f6',
+        backgroundColor: 'rgba(59, 130, 246, 0.12)',
+        fill: true,
+        tension: 0.35,
+        borderWidth: 2.5,
+        pointRadius: 2,
+      },
+      {
+        label: 'AI Dự báo T+5s (Mbps)',
+        data: predictedData,
+        borderColor: '#a855f7',
+        borderDash: [5, 5],
+        backgroundColor: 'transparent',
+        tension: 0.35,
+        borderWidth: 2,
+        pointRadius: 0,
+      },
+      {
+        label: 'Ngưỡng nghẽn tải (75 Mbps)',
+        data: thresholdData,
+        borderColor: '#f43f5e',
+        borderDash: [3, 3],
+        backgroundColor: 'transparent',
+        borderWidth: 1.5,
+        pointRadius: 0,
+      },
+    ],
+  };
+
+  const options = {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: {
+        position: 'top' as const,
+        labels: {
+          color: '#94a3b8',
+          font: { size: 11 },
+          usePointStyle: true,
+        },
+      },
+      tooltip: {
+        mode: 'index' as const,
+        intersect: false,
+        backgroundColor: '#0f172a',
+        titleColor: '#e2e8f0',
+        bodyColor: '#cbd5e1',
+        borderColor: '#334155',
+        borderWidth: 1,
+      },
+    },
+    scales: {
+      x: {
+        grid: { color: 'rgba(255, 255, 255, 0.04)' },
+        ticks: { color: '#64748b', font: { size: 10 } },
+      },
+      y: {
+        min: 0,
+        max: 140,
+        grid: { color: 'rgba(255, 255, 255, 0.05)' },
+        ticks: { color: '#64748b', font: { size: 10 } },
+        title: {
+          display: true,
+          text: 'Lưu lượng (Mbps)',
+          color: '#64748b',
+          font: { size: 10 },
+        },
+      },
+    },
+  };
+
+  return (
+    <div className="glass-panel p-4 rounded-xl border border-gray-800 flex flex-col h-full">
+      <div className="flex items-center justify-between mb-2">
+        <h2 className="text-sm font-bold text-gray-200 flex items-center gap-2">
+          <span className="w-2.5 h-2.5 rounded-full bg-purple-500 animate-pulse" />
+          Real-Time Traffic vs AI Forecasting (T+5s)
+        </h2>
+        <span className="text-xs text-purple-400 font-medium">LSTM / Time-Series Predictor</span>
+      </div>
+
+      <div className="flex-1 min-h-[280px] w-full">
+        <Line data={data} options={options} />
+      </div>
+    </div>
+  );
+};
