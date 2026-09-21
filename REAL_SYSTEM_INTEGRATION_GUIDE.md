@@ -57,69 +57,44 @@ Tài liệu này hướng dẫn chi tiết cách kết nối bản **Prototype N
 
 ### 🔹 BƯỚC 1: Cài Đặt Môi Trường Mạng Mininet & Ryu Controller (Linux / WSL2)
 
-1. Cài đặt Mininet và công cụ Virtual Environment:
+1. Cài đặt các gói phụ thuộc bắt buộc cho Ubuntu/WSL2:
    ```bash
    sudo apt update
-   sudo apt install -y mininet openvswitch-switch python3-pip python3-venv
+   sudo apt install -y mininet openvswitch-switch python3.12-venv python3-pip
    ```
 
-2. Khởi tạo & Kích hoạt Virtual Environment (Môi trường ảo cô lập cho project):
+2. Tự động khởi tạo Virtual Environment (`ryu-env`) & Patch sửa lỗi Ryu Controller:
    ```bash
-   # Tạo môi trường ảo .venv tại thư mục gốc của project
-   python3 -m venv .venv
-   source .venv/bin/activate
-
-   # Cài đặt Ryu SDN Framework & các thư viện dự án vào .venv
-   pip install ryu
-   pip install -r requirements.txt
+   # Chạy script tự động cấu hình môi trường chuẩn cho dự án:
+   bash setup_env.sh
    ```
 
-   Cấu trúc môi trường ảo cô lập trong project:
-   ```text
-   ~/pbl-network/
-   └── .venv/
-       ├── bin/
-       │   └── ryu-manager
-       └── lib/python3.10/site-packages/
-   ```
-
-3. Tạo File Kịch Bản Topo Mạng (`topology.py`):
-   ```python
-   from mininet.net import Mininet
-   from mininet.node import RemoteController, OVSKernelSwitch
-   from mininet.cli import CLI
-
-   net = Mininet(controller=RemoteController, switch=OVSKernelSwitch)
-   c0 = net.addController('c0', ip='127.0.0.1', port=6653)
-
-   h1 = net.addHost('h1', ip='10.0.0.1')
-   h2 = net.addHost('h2', ip='10.0.0.2')
-   h3 = net.addHost('h3', ip='10.0.0.3')
-
-   s1 = net.addSwitch('s1')
-   s2 = net.addSwitch('s2')
-   s3 = net.addSwitch('s3')
-
-   # Primary Path: S1 -> S2 -> H3
-   # Backup Path:  S1 -> S3 -> H3
-   net.addLink(h1, s1)
-   net.addLink(h2, s1)
-   net.addLink(s1, s2)
-   net.addLink(s2, h3)
-   net.addLink(s1, s3)
-   net.addLink(s3, h3)
-
-   net.start()
-   CLI(net)
-   net.stop()
-   ```
-4. Chạy Ryu Controller bằng ryu-manager thuộc Virtual Environment của project:
+3. **Khởi chạy Ryu SDN Controller (Terminal 1)**:
    ```bash
-   # Khởi chạy Ryu REST App mặc định:
-   ./.venv/bin/ryu-manager ryu.app.simple_switch_13 ryu.app.ofctl_rest
+   # Kích hoạt môi trường ảo ryu-env
+   source ryu-env/bin/activate
 
-   # Hoặc khởi chạy Ryu Controller App chuyên biệt của dự án:
-   ./.venv/bin/ryu-manager controller/ryu_app.py --verbose
+   # Khởi chạy Ryu Controller App cùng REST API Engine chuyên biệt của dự án:
+   ryu-manager controller/ryu_app.py ryu.app.ofctl_rest --verbose
+   ```
+   *(Ryu Controller sẽ mở cổng Listening 6653 cho OpenFlow Switch và 8080 cho REST API).*
+
+4. **Khởi chạy Mạng Mô Phỏng Mininet Topology (Terminal 2)**:
+   * Bấm dấu **`+`** ở góc trên thanh tab terminal để mở thêm **1 Tab WSL mới**.
+   * Copy 2 dòng lệnh sau dán vào tab mới:
+   ```bash
+   cd "/mnt/d/02_Coding_Workspaces/Learn/School/Semester 5/PBL4" (tùy thư mục mỗi người)
+   sudo PYTHONPATH=. python3 network/topo.py 
+   ```
+
+5. **Kiểm tra & Sinh lưu lượng trong Mininet CLI (Terminal 2)**:
+   ```bash
+   # Kiểm tra kết nối mạng giữa các Host (h1, h2, h3)
+   mininet> pingall
+
+   # Sinh lưu lượng băng thông thử nghiệm từ h1 sang h3 (Server)
+   mininet> h3 iperf -s &
+   mininet> h1 iperf -c 10.0.0.3 -b 50M -t 30
    ```
 
 ---

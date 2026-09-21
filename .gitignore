@@ -36,6 +36,7 @@ __pycache__/
 venv/
 .venv/
 env/
+ryu-env/
 *.pt
 *.pth
 

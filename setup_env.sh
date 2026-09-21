@@ -14,10 +14,10 @@ else
 fi
 
 # 2. Kích hoạt venv và cài đặt dependencies
-echo "[2/3] Đang nâng cấp pip và cài đặt thư viện từ requirements.txt..."
+echo "[2/3] Đang hạ cấp setuptools và cài đặt thư viện từ requirements.txt..."
 source ryu-env/bin/activate
-pip install --upgrade pip setuptools wheel
-pip install -r requirements.txt
+pip install "setuptools<67" wheel
+pip install --no-build-isolation -r requirements.txt
 
 # 3. Tự động sửa lỗi ALREADY_HANDLED trong ryu/app/wsgi.py
 echo "[3/3] Đang tự động patch lỗi 'ALREADY_HANDLED' trong Ryu Controller..."
@@ -27,10 +27,10 @@ wsgi_path = os.path.join(os.path.dirname(ryu.__file__), 'app/wsgi.py')
 if os.path.exists(wsgi_path):
     with open(wsgi_path, 'r') as f:
         content = f.read()
-    if 'from eventlet.wsgi import ALREADY_HANDLED' in content:
+    if 'from eventlet.wsgi import ALREADY_HANDLED' in content and 'try:' not in content:
         content = content.replace(
             'from eventlet.wsgi import ALREADY_HANDLED',
-            'try:\n    from eventlet.wsgi import ALREADY_HANDLED\nexcept ImportError:\n    ALREADY_HANDLED = None'
+            'try:\n        from eventlet.wsgi import ALREADY_HANDLED\n    except ImportError:\n        ALREADY_HANDLED = None'
         )
         with open(wsgi_path, 'w') as f:
             f.write(content)

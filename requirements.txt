@@ -16,7 +16,7 @@ pandas>=2.1.0
 
 # SDN Controller & Traffic Generator (Linux Environment)
 ryu==4.34
-eventlet==0.33.3
+eventlet>=0.35.2
 dnspython>=2.2,<3
 tinyrpc==1.0.4
 WebOb==1.8.7
