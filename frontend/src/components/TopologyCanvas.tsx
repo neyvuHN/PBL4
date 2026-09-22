@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import { RoutingPath, ActivePolicy } from '@/lib/simulator';
+import { RoutingPath, ActivePolicy, PolicyMode } from '@/lib/simulator';
 
 interface TopologyCanvasProps {
   activePath: RoutingPath;
@@ -9,6 +9,9 @@ interface TopologyCanvasProps {
   primaryLoad: number;
   backupLoad: number;
   bandwidth: number;
+  predictedBandwidth?: number;
+  isSpikeActive?: boolean;
+  mode?: PolicyMode;
 }
 
 interface Node {

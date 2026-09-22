@@ -15,6 +15,7 @@ class ControllerMonitor:
         self.base_url = ryu_base_url
         self.prev_byte_count = 0
         self.prev_timestamp = time.time()
+        self.is_connected = False
 
     def get_port_stats(self, dpid: str = "1") -> List[Dict[str, Any]]:
         """Lấy thông số Port Stats từ OpenFlow Switch."""
@@ -22,11 +23,20 @@ class ControllerMonitor:
         try:
             res = requests.get(url, timeout=1.5)
             if res.status_code == 200:
-                return res.json().get(dpid, [])
+                data = res.json()
+                if isinstance(data, dict):
+                    for k in (dpid, int(dpid), str(dpid), f"{int(dpid):016d}", f"{int(dpid):016x}"):
+                        if k in data:
+                            self.is_connected = True
+                            return data[k]
+                    for v in data.values():
+                        if isinstance(v, list):
+                            self.is_connected = True
+                            return v
         except Exception:
             pass
-        # Mẫu dữ liệu fallback nếu chưa khởi chạy Mininet/Ryu thật
-        return [{"port_no": 1, "rx_bytes": 102400, "tx_bytes": 204800, "rx_errors": 0, "tx_errors": 0}]
+        self.is_connected = False
+        return []
 
     def get_flow_stats(self, dpid: str = "1") -> List[Dict[str, Any]]:
         """Lấy danh sách các Flow Rule đang hoạt động."""
@@ -34,16 +44,29 @@ class ControllerMonitor:
         try:
             res = requests.get(url, timeout=1.5)
             if res.status_code == 200:
-                return res.json().get(dpid, [])
+                data = res.json()
+                if isinstance(data, dict):
+                    for k in (dpid, int(dpid), str(dpid), f"{int(dpid):016d}", f"{int(dpid):016x}"):
+                        if k in data:
+                            return data[k]
+                    for v in data.values():
+                        if isinstance(v, list):
+                            return v
         except Exception:
             pass
-        return [{"priority": 100, "packet_count": 500, "byte_count": 750000, "match": {"in_port": 1}}]
+        return []
 
     def calculate_throughput_mbps(self, current_bytes: int) -> float:
         """Tính toán băng thông tức thời Throughput (Mbps)."""
         now = time.time()
         dt = max(0.1, now - self.prev_timestamp)
-        bytes_delta = max(0, current_bytes - self.prev_byte_count)
+
+        if self.prev_byte_count == 0 or current_bytes < self.prev_byte_count:
+            self.prev_byte_count = current_bytes
+            self.prev_timestamp = now
+            return 0.0
+
+        bytes_delta = current_bytes - self.prev_byte_count
         mbps = (bytes_delta * 8) / (dt * 1e6)
         
         self.prev_byte_count = current_bytes
@@ -54,3 +77,4 @@ class ControllerMonitor:
 if __name__ == "__main__":
     monitor = ControllerMonitor()
     print("[Controller Monitor] Initialized:", monitor.get_port_stats())
+

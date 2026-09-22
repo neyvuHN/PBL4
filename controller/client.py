@@ -37,11 +37,26 @@ class ControllerClient:
         """Chạy vòng lặp đẩy dữ liệu liên tục."""
         print(f"[Controller Client] Bắt đầu vòng lặp telemetry tới {self.backend_url}...")
         while True:
-            # Lấy thống kê thật hoặc mẫu 24.5 Mbps
-            self.send_telemetry(bandwidth_mbps=24.5)
+            port_stats = self.monitor.get_port_stats(dpid="1")
+            if self.monitor.is_connected and port_stats:
+                total_bytes = sum(
+                    stat.get("rx_bytes", 0)
+                    for stat in port_stats
+                    if str(stat.get("port_no")) not in ("4294967294", "LOCAL")
+                )
+                bw = self.monitor.calculate_throughput_mbps(total_bytes)
+                effective_bw = bw
+            else:
+                effective_bw = 0.0
+
+            success = self.send_telemetry(bandwidth_mbps=effective_bw)
+            status_str = "SUCCESS" if success else "FAILED (Waiting for Backend...)"
+            print(f"[Controller Client] Telemetry ({effective_bw} Mbps) -> Backend: {status_str}")
             time.sleep(self.interval_sec)
 
 
 if __name__ == "__main__":
     client = ControllerClient()
-    print("[Controller Client Test] Telemetry push:", client.send_telemetry(24.5))
+    client.run_loop()
+
+
