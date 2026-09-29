@@ -1,0 +1,240 @@
+"""
+================================================================================
+PBL4 - AI-based Network Traffic Monitoring and Resource Orchestration
+Topology Version 1 (topo_v1.py)
+================================================================================
+Tệp Python mô phỏng sơ đồ mạng Mininet dựa trên mã PlantUML chuẩn:
+1. EXTERNAL NETWORK (External Users, Traffic Generator, Internet/ISP)
+2. INTERNET EDGE / DMZ (Edge Router, Firewall, OVS Edge Switch, Load Balancer)
+3. MAIN SITE (Employee LAN: HR, Sales, IT; Core SDN Switches 1 & 2)
+4. MAIN DATA CENTER (DC SDN Switches 1 & 2, Public Services, Internal Services)
+5. REMOTE SITE A (Employees A1 & A2, Traffic Gen A, Access SW A, Edge SW A)
+6. REMOTE SITE B (Employees B1 & B2, Traffic Gen B, Access SW B, Edge SW B)
+7. SDN MULTIPATH WAN (WAN1: Path A 20Mbps/20ms, WAN2: Path B 50Mbps/10ms, WAN3: Backup 10Mbps/30ms)
+8. SDN CONTROL & AI PLANE (Ryu SDN Controller via OpenFlow 1.3)
+"""
+
+import sys
+
+# Đảm bảo in Tiếng Việt trên Windows console không bị lỗi charmap codec
+if hasattr(sys.stdout, 'reconfigure'):
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+
+try:
+    from mininet.topo import Topo
+    from mininet.net import Mininet
+    from mininet.node import RemoteController, OVSKernelSwitch
+    from mininet.link import TCLink
+    from mininet.cli import CLI
+    from mininet.log import setLogLevel, info
+except ImportError:
+    # Hỗ trợ chạy thử hoặc xem thông tin trên môi trường không có Mininet (Windows)
+    Topo = object
+    Mininet = None
+    RemoteController = None
+    OVSKernelSwitch = None
+    TCLink = None
+    CLI = None
+    setLogLevel = None
+    info = print
+
+# Import tham số mặc định từ network.config nếu có
+try:
+    from network.config import CONTROLLER_IP, CONTROLLER_PORT
+except ImportError:
+    CONTROLLER_IP = '127.0.0.1'
+    CONTROLLER_PORT = 6653
+
+
+class PBL4ComplexTopoV1(Topo):
+    """
+    Mininet Topology Class đại diện cho kiến trúc mạng phức hợp PBL4 (topo_v1).
+    Bao gồm 17 OpenFlow Switches, 14 Hosts chuyên biệt và đường truyền Multipath WAN.
+    """
+
+    def build(self):
+        # ----------------------------------------------------------------------
+        # 1. EXTERNAL NETWORK
+        # ----------------------------------------------------------------------
+        ext_user = self.addHost('ext_usr', ip='10.0.1.10/24', mac='00:00:00:00:01:10')
+        ext_traffic = self.addHost('ext_traf', ip='10.0.1.20/24', mac='00:00:00:00:01:20')
+        s_internet = self.addSwitch('s1', dpid='0000000000000001')  # Internet / ISP
+
+        self.addLink(ext_user, s_internet, bw=100, delay='1ms')
+        self.addLink(ext_traffic, s_internet, bw=100, delay='1ms')
+
+        # ----------------------------------------------------------------------
+        # 2. INTERNET EDGE / DMZ
+        # ----------------------------------------------------------------------
+        s_edge_router = self.addSwitch('s2', dpid='0000000000000002') # Edge Router
+        s_firewall    = self.addSwitch('s3', dpid='0000000000000003') # Firewall
+        s_edge_sw     = self.addSwitch('s4', dpid='0000000000000004') # OVS Edge Switch
+        s_lb          = self.addSwitch('s5', dpid='0000000000000005') # Reverse Proxy / Load Balancer
+
+        self.addLink(s_internet, s_edge_router, bw=100, delay='2ms')
+        self.addLink(s_edge_router, s_firewall, bw=100, delay='1ms')
+        self.addLink(s_firewall, s_edge_sw, bw=100, delay='1ms')
+        self.addLink(s_edge_sw, s_lb, bw=100, delay='1ms')
+
+        # ----------------------------------------------------------------------
+        # 3. MAIN SITE
+        # ----------------------------------------------------------------------
+        # Employee LAN
+        h_hr    = self.addHost('h_hr', ip='10.0.3.10/24', mac='00:00:00:00:03:10')
+        h_sales = self.addHost('h_sales', ip='10.0.3.20/24', mac='00:00:00:00:03:20')
+        h_it    = self.addHost('h_it', ip='10.0.3.30/24', mac='00:00:00:00:03:30')
+        s_main_access = self.addSwitch('s6', dpid='0000000000000006') # Main Office Access SW
+
+        self.addLink(h_hr, s_main_access, bw=100, delay='1ms')
+        self.addLink(h_sales, s_main_access, bw=100, delay='1ms')
+        self.addLink(h_it, s_main_access, bw=100, delay='1ms')
+
+        # Core Network
+        s_core1 = self.addSwitch('s7', dpid='0000000000000007') # Core SDN Switch 1
+        s_core2 = self.addSwitch('s8', dpid='0000000000000008') # Core SDN Switch 2
+
+        self.addLink(s_main_access, s_core1, bw=1000, delay='1ms')
+        self.addLink(s_main_access, s_core2, bw=1000, delay='1ms')
+
+        # ----------------------------------------------------------------------
+        # 4. MAIN DATA CENTER
+        # ----------------------------------------------------------------------
+        s_dc1 = self.addSwitch('s9', dpid='0000000000000009')  # DC SDN Switch 1
+        s_dc2 = self.addSwitch('s10', dpid='0000000000000010') # DC SDN Switch 2
+
+        # Public Services
+        h_web1 = self.addHost('h_web1', ip='10.0.4.11/24', mac='00:00:00:00:04:11')
+        h_web2 = self.addHost('h_web2', ip='10.0.4.12/24', mac='00:00:00:00:04:12')
+        h_app  = self.addHost('h_app', ip='10.0.4.13/24', mac='00:00:00:00:04:13')
+
+        self.addLink(s_dc1, h_web1, bw=1000, delay='1ms')
+        self.addLink(s_dc1, h_web2, bw=1000, delay='1ms')
+        self.addLink(s_dc1, h_app, bw=1000, delay='1ms')
+
+        # Internal Services
+        h_db         = self.addHost('h_db', ip='10.0.4.21/24', mac='00:00:00:00:04:21')
+        h_erp        = self.addHost('h_erp', ip='10.0.4.22/24', mac='00:00:00:00:04:22')
+        h_fileserver = self.addHost('h_fileser', ip='10.0.4.23/24', mac='00:00:00:00:04:23')
+
+        self.addLink(s_dc2, h_db, bw=1000, delay='1ms')
+        self.addLink(s_dc2, h_erp, bw=1000, delay='1ms')
+        self.addLink(s_dc2, h_fileserver, bw=1000, delay='1ms')
+
+        # Data Center Inter-switch link
+        self.addLink(s_dc1, s_dc2, bw=1000, delay='1ms')
+
+        # Load Balancer & Core connections to Data Center
+        self.addLink(s_lb, s_dc1, bw=1000, delay='1ms')
+        self.addLink(s_lb, s_dc2, bw=1000, delay='1ms')
+
+        self.addLink(s_core1, s_dc1, bw=1000, delay='1ms')
+        self.addLink(s_core1, s_dc2, bw=1000, delay='1ms')
+
+        self.addLink(s_core2, s_dc1, bw=1000, delay='1ms')
+        self.addLink(s_core2, s_dc2, bw=1000, delay='1ms')
+
+        # ----------------------------------------------------------------------
+        # 5. REMOTE SITE A
+        # ----------------------------------------------------------------------
+        h_a1      = self.addHost('h_a1', ip='10.0.5.10/24', mac='00:00:00:00:05:10')
+        h_a2      = self.addHost('h_a2', ip='10.0.5.20/24', mac='00:00:00:00:05:20')
+        h_traf_a  = self.addHost('h_traf_a', ip='10.0.5.30/24', mac='00:00:00:00:05:30')
+        s_acc_a   = self.addSwitch('s11', dpid='0000000000000011') # Access SW A
+        s_edge_a  = self.addSwitch('s12', dpid='0000000000000012') # SDN Edge SW A
+
+        self.addLink(h_a1, s_acc_a, bw=100, delay='1ms')
+        self.addLink(h_a2, s_acc_a, bw=100, delay='1ms')
+        self.addLink(h_traf_a, s_acc_a, bw=100, delay='1ms')
+        self.addLink(s_acc_a, s_edge_a, bw=100, delay='1ms')
+
+        # ----------------------------------------------------------------------
+        # 6. REMOTE SITE B
+        # ----------------------------------------------------------------------
+        h_b1      = self.addHost('h_b1', ip='10.0.6.10/24', mac='00:00:00:00:06:10')
+        h_b2      = self.addHost('h_b2', ip='10.0.6.20/24', mac='00:00:00:00:06:20')
+        h_traf_b  = self.addHost('h_traf_b', ip='10.0.6.30/24', mac='00:00:00:00:06:30')
+        s_acc_b   = self.addSwitch('s13', dpid='0000000000000013') # Access SW B
+        s_edge_b  = self.addSwitch('s14', dpid='0000000000000014') # SDN Edge SW B
+
+        self.addLink(h_b1, s_acc_b, bw=100, delay='1ms')
+        self.addLink(h_b2, s_acc_b, bw=100, delay='1ms')
+        self.addLink(h_traf_b, s_acc_b, bw=100, delay='1ms')
+        self.addLink(s_acc_b, s_edge_b, bw=100, delay='1ms')
+
+        # ----------------------------------------------------------------------
+        # 7. SDN MULTIPATH WAN
+        # Path A: 20 Mbps / 20 ms
+        # Path B: 50 Mbps / 10 ms
+        # Backup Path: 10 Mbps / 30 ms
+        # ----------------------------------------------------------------------
+        s_wan1 = self.addSwitch('s15', dpid='0000000000000015') # Path A
+        s_wan2 = self.addSwitch('s16', dpid='0000000000000016') # Path B
+        s_wan3 = self.addSwitch('s17', dpid='0000000000000017') # Backup Path
+
+        # Remote Site A -> Multipath WAN
+        self.addLink(s_edge_a, s_wan1, bw=20, delay='20ms', max_queue_size=100) # Path A
+        self.addLink(s_edge_a, s_wan2, bw=50, delay='10ms', max_queue_size=100) # Path B
+        self.addLink(s_edge_a, s_wan3, bw=10, delay='30ms', max_queue_size=100) # Backup Path
+
+        # Remote Site B -> Multipath WAN
+        self.addLink(s_edge_b, s_wan1, bw=20, delay='20ms', max_queue_size=100) # Path A
+        self.addLink(s_edge_b, s_wan2, bw=50, delay='10ms', max_queue_size=100) # Path B
+        self.addLink(s_edge_b, s_wan3, bw=10, delay='30ms', max_queue_size=100) # Backup Path
+
+        # WAN -> Main Site Core (Core1 & Core2)
+        self.addLink(s_wan1, s_core1, bw=20, delay='20ms')
+        self.addLink(s_wan1, s_core2, bw=20, delay='20ms')
+
+        self.addLink(s_wan2, s_core1, bw=50, delay='10ms')
+        self.addLink(s_wan2, s_core2, bw=50, delay='10ms')
+
+        self.addLink(s_wan3, s_core1, bw=10, delay='30ms')
+        self.addLink(s_wan3, s_core2, bw=10, delay='30ms')
+
+
+# Dict hỗ trợ dùng trực tiếp qua lệnh mn: `mn --custom network/topo_v1.py --topo topo_v1`
+topos = {
+    'topo_v1': (lambda: PBL4ComplexTopoV1()),
+    'complex_v1': (lambda: PBL4ComplexTopoV1())
+}
+
+
+def create_topology():
+    """Khởi chạy mạng Mininet topo_v1 kết nối với Ryu Controller."""
+    if Mininet is None:
+        print("\n" + "=" * 70)
+        print("[CẢNH BÁO] Script này cần môi trường Linux/WSL2 cài đặt Mininet.")
+        print("Không thể import thư viện mininet trên Windows.")
+        print("Vui lòng khởi chạy trên Linux/WSL2 với lệnh:")
+        print("  sudo PYTHONPATH=. python3 network/topo_v1.py")
+        print("=" * 70 + "\n")
+        return
+
+    setLogLevel('info')
+    info('*** Đang tạo cấu trúc mạng PBL4 Topology Version 1...\n')
+    topo = PBL4ComplexTopoV1()
+
+    net = Mininet(
+        topo=topo,
+        controller=lambda name: RemoteController(name, ip=CONTROLLER_IP, port=CONTROLLER_PORT),
+        switch=OVSKernelSwitch,
+        link=TCLink,
+        autoSetMacs=True
+    )
+
+    info('*** Đang khởi chạy Mininet Network...\n')
+    net.start()
+
+    info(f'*** Đã kết nối thành công tới Ryu SDN Controller tại {CONTROLLER_IP}:{CONTROLLER_PORT}\n')
+    info('*** Bắt đầu CLI giao diện Mininet...\n')
+    CLI(net)
+
+    info('*** Đang dừng Mininet Network...\n')
+    net.stop()
+
+
+if __name__ == '__main__':
+    create_topology()
