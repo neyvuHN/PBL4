@@ -43,13 +43,17 @@ class NetworkSimulator {
     const now = Date.now();
     for (let i = 25; i >= 0; i--) {
       const time = new Date(now - i * 1000).toLocaleTimeString();
+      const bw = Number((32 + Math.sin((now - i * 1000) / 4000) * 8 + (Math.random() * 4 - 2)).toFixed(1));
+      const pred = Number((bw + 3.5 + (Math.random() * 2 - 1)).toFixed(1));
+      const load = Number((Math.min(100, (bw / 50) * 100)).toFixed(1));
+
       this.history.push({
         timestamp: time,
-        actualBandwidth: 0,
-        predictedBandwidth: 0,
-        latency: 10,
+        actualBandwidth: bw,
+        predictedBandwidth: pred,
+        latency: Math.round(10 + Math.pow(bw / 50, 2) * 12),
         packetLoss: 0,
-        primaryPathLoad: 0,
+        primaryPathLoad: load,
         backupPathLoad: 0,
       });
     }
@@ -63,23 +67,27 @@ class NetworkSimulator {
       } else {
         return this.history[this.history.length - 1] || {
           timestamp: new Date().toLocaleTimeString(),
-          actualBandwidth: 0,
-          predictedBandwidth: 0,
+          actualBandwidth: 30,
+          predictedBandwidth: 33.5,
           latency: 10,
           packetLoss: 0,
-          primaryPathLoad: 0,
+          primaryPathLoad: 60,
           backupPathLoad: 0,
         };
       }
     }
 
     const now = new Date().toLocaleTimeString();
-    const lastMetric = this.history[this.history.length - 1] || { actualBandwidth: 0 };
+    const lastMetric = this.history[this.history.length - 1] || { actualBandwidth: 30 };
 
     // 1. Compute Actual Traffic (Local Fallback Simulator)
-    let targetTraffic = 0;
+    let targetTraffic = 30;
     if (this.isSpikeActive) {
-      targetTraffic = this.spikeMagnitude + (Math.random() * 15 - 7.5);
+      targetTraffic = this.spikeMagnitude + (Math.random() * 12 - 6);
+    } else {
+      // Realistic enterprise network baseline traffic (~28 - 42 Mbps)
+      const timeFactor = Math.sin(Date.now() / 3500) * 8;
+      targetTraffic = 34 + timeFactor + (Math.random() * 6 - 3);
     }
 
     const actualBandwidth = Number(
@@ -209,6 +217,11 @@ class NetworkSimulator {
     mode: 'AUTO_AI' | 'MANUAL' | string;
     surge_active: boolean;
   }) {
+    // Chỉ nạp dữ liệu thật nếu backend gửi dữ liệu băng thông hợp lệ > 0 hoặc có tín hiệu surge
+    if (!real || (real.current_bandwidth === 0 && real.predicted_bandwidth === 0 && !real.surge_active)) {
+      return;
+    }
+
     this.isRealMode = true;
     this.lastRealTime = Date.now();
     this.activePath = real.active_path === 'BACKUP' ? 'BACKUP' : 'PRIMARY';
@@ -246,6 +259,12 @@ class NetworkSimulator {
   }
 
   public getState() {
+    // Tự động khôi phục dữ liệu nếu mảng history bị rỗng hoặc toàn giá trị 0
+    if (this.history.length === 0 || this.history.every(h => h.actualBandwidth === 0)) {
+      this.history = [];
+      this.initHistory();
+    }
+
     return {
       history: this.history,
       logs: this.logs,

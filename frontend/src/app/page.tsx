@@ -3,10 +3,14 @@
 import React, { useEffect, useState } from 'react';
 import { Header } from '@/components/Header';
 import { MetricsCards } from '@/components/MetricsCards';
-import { ControlPanel } from '@/components/ControlPanel';
 import { TopologyCanvas } from '@/components/TopologyCanvas';
 import { TrafficChart } from '@/components/TrafficChart';
 import { EventConsole } from '@/components/EventConsole';
+import { DeviceHeatmap } from '@/components/DeviceHeatmap';
+import { DeviceInventoryView } from '@/components/DeviceInventoryView';
+import { AiPredictionView } from '@/components/AiPredictionView';
+import { TrafficEngineeringView } from '@/components/TrafficEngineeringView';
+import { SettingsModal } from '@/components/SettingsModal';
 import { NetworkMetric, LogEntry, RoutingPath, PolicyMode, ActivePolicy } from '@/lib/simulator';
 
 interface NetworkState {
@@ -22,6 +26,8 @@ interface NetworkState {
 
 export default function Home() {
   const [state, setState] = useState<NetworkState | null>(null);
+  const [activeTab, setActiveTab] = useState('Dashboard');
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   const fetchState = async () => {
     try {
@@ -70,7 +76,7 @@ export default function Home() {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh]">
         <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-gray-400 text-sm">Đang khởi động hệ thống giám sát & mô phỏng SDN AI...</p>
+        <p className="text-gray-400 text-sm">Đang khởi động NOC Console & Hệ thống mô phỏng SDN AI...</p>
       </div>
     );
   }
@@ -78,43 +84,110 @@ export default function Home() {
   const latestMetric = state.history[state.history.length - 1];
 
   return (
-    <main>
+    <main className="min-h-screen p-4 md:p-6 bg-[#080d1a] text-slate-100 font-sans">
+      {/* 1. ENTERPRISE HEADER & NAV BAR (4 CORE PAGES) */}
       <Header
         mode={state.mode}
         activePolicy={state.activePolicy}
         isSpikeActive={state.isSpikeActive}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        onOpenSettings={() => setIsSettingsOpen(true)}
       />
 
-      <MetricsCards
-        currentMetric={latestMetric}
-        capacity={state.activePath === 'PRIMARY' ? state.primaryCapacity : state.backupCapacity}
+      {/* SETTINGS POPUP MODAL */}
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
       />
 
-      <ControlPanel
-        isSpikeActive={state.isSpikeActive}
-        mode={state.mode}
-        activePolicy={state.activePolicy}
-        onToggleSpike={handleToggleSpike}
-        onSetMode={handleSetMode}
-        onExecutePolicy={handleExecutePolicy}
-      />
+      {/* 2. CORE WORKFLOW SUITE SWITCHER (4 PAGES) */}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        <TopologyCanvas
-          activePath={state.activePath}
-          activePolicy={state.activePolicy}
-          primaryLoad={latestMetric.primaryPathLoad}
-          backupLoad={latestMetric.backupPathLoad}
-          bandwidth={latestMetric.actualBandwidth}
-          predictedBandwidth={latestMetric.predictedBandwidth}
+      {/* PAGE 1: DASHBOARD – TỔNG QUAN */}
+      {activeTab === 'Dashboard' && (
+        <div className="space-y-6">
+          <MetricsCards
+            currentMetric={latestMetric}
+            capacity={state.activePath === 'PRIMARY' ? state.primaryCapacity : state.backupCapacity}
+          />
+
+          <div className="w-full h-[460px]">
+            <TopologyCanvas
+              activePath={state.activePath}
+              activePolicy={state.activePolicy}
+              primaryLoad={latestMetric.primaryPathLoad}
+              backupLoad={latestMetric.backupPathLoad}
+              bandwidth={latestMetric.actualBandwidth}
+              predictedBandwidth={latestMetric.predictedBandwidth}
+              isSpikeActive={state.isSpikeActive}
+              mode={state.mode}
+            />
+          </div>
+
+          <div className="w-full h-[360px]">
+            <TrafficChart history={state.history} />
+          </div>
+
+          <EventConsole logs={state.logs} />
+        </div>
+      )}
+
+      {/* PAGE 2: NETWORK MONITORING – GIÁM SÁT MẠNG */}
+      {activeTab === 'Topology' && (
+        <div className="space-y-6">
+          <div className="h-[520px]">
+            <TopologyCanvas
+              activePath={state.activePath}
+              activePolicy={state.activePolicy}
+              primaryLoad={latestMetric.primaryPathLoad}
+              backupLoad={latestMetric.backupPathLoad}
+              bandwidth={latestMetric.actualBandwidth}
+              predictedBandwidth={latestMetric.predictedBandwidth}
+              isSpikeActive={state.isSpikeActive}
+              mode={state.mode}
+            />
+          </div>
+
+          <DeviceHeatmap
+            activePath={state.activePath}
+            isSpikeActive={state.isSpikeActive}
+            bandwidth={latestMetric.actualBandwidth}
+          />
+
+          <DeviceInventoryView
+            activePath={state.activePath}
+            isSpikeActive={state.isSpikeActive}
+            bandwidth={latestMetric.actualBandwidth}
+          />
+        </div>
+      )}
+
+      {/* PAGE 3: AI PREDICTION – DỰ ĐOÁN NGHẼN */}
+      {activeTab === 'AI_Prediction' && (
+        <AiPredictionView
+          currentMetric={latestMetric}
+          history={state.history}
+        />
+      )}
+
+      {/* PAGE 4: TRAFFIC ENGINEERING – ĐIỀU PHỐI (TÍCH HỢP AI ĐỀ XUẤT + THỦ CÔNG) */}
+      {activeTab === 'Engineering' && (
+        <TrafficEngineeringView
           isSpikeActive={state.isSpikeActive}
           mode={state.mode}
+          activePolicy={state.activePolicy}
+          activePath={state.activePath}
+          bandwidth={latestMetric.actualBandwidth}
+          onToggleSpike={handleToggleSpike}
+          onSetMode={handleSetMode}
+          onExecutePolicy={handleExecutePolicy}
         />
+      )}
 
-        <TrafficChart history={state.history} />
-      </div>
-
-      <EventConsole logs={state.logs} />
+      {/* FOOTER */}
+      <footer className="text-center py-4 mt-8 border-t border-gray-900 text-xs text-gray-500">
+        PBL4 Streamlined Network Monitor • Ryu OpenFlow 1.3 SDN Controller • AI Traffic Orchestrator
+      </footer>
     </main>
   );
 }
