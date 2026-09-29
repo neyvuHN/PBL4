@@ -16,7 +16,7 @@ class ControllerClient:
         self.interval_sec = interval_sec
         self.monitor = ControllerMonitor()
 
-    def send_telemetry(self, bandwidth_mbps: float, latency_ms: float = 12.0, packet_loss: float = 0.01):
+    def send_telemetry(self, bandwidth_mbps: float, latency_ms: float, packet_loss: float):
         """Gửi gói dữ liệu telemetry JSON lên REST API."""
         url = f"{self.backend_url}/api/network/telemetry"
         payload = {
@@ -37,11 +37,30 @@ class ControllerClient:
         """Chạy vòng lặp đẩy dữ liệu liên tục."""
         print(f"[Controller Client] Bắt đầu vòng lặp telemetry tới {self.backend_url}...")
         while True:
-            # Lấy thống kê thật hoặc mẫu 24.5 Mbps
-            self.send_telemetry(bandwidth_mbps=24.5)
+            port_stats = self.monitor.get_port_stats(dpid="1")
+            if self.monitor.is_connected and port_stats:
+                total_bytes = sum(
+                    stat.get("rx_bytes", 0)
+                    for stat in port_stats
+                    if str(stat.get("port_no")) not in ("4294967294", "LOCAL")
+                )
+                bw = self.monitor.calculate_throughput_mbps(total_bytes)
+                packet_loss = self.monitor.calculate_packet_loss(port_stats)
+                latency = self.monitor.calculate_latency_ms(throughput_mbps=bw, base_latency_ms=5.0, link_capacity_mbps=10.0)
+                effective_bw = bw
+            else:
+                effective_bw = 0.0
+                packet_loss = 0.0
+                latency = 0.0
+
+            success = self.send_telemetry(bandwidth_mbps=effective_bw, latency_ms=latency, packet_loss=packet_loss)
+            status_str = "SUCCESS" if success else "FAILED (Waiting for Backend...)"
+            print(f"[Controller Client] Telemetry ({effective_bw} Mbps, {latency} ms, loss={packet_loss}) -> Backend: {status_str}")
             time.sleep(self.interval_sec)
 
 
 if __name__ == "__main__":
     client = ControllerClient()
-    print("[Controller Client Test] Telemetry push:", client.send_telemetry(24.5))
+    client.run_loop()
+
+

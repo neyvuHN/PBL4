@@ -3,15 +3,27 @@ Backend Entry Point: FastAPI Application
 Khởi chạy hệ thống điều phối mạng tự trị và cung cấp REST API/WebSocket cho Frontend Web NOC.
 """
 
+import asyncio
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from backend_ai.api.routes import router as telemetry_router
+from backend_ai.api.routes import router as telemetry_router, ryu_polling_loop
 from backend_ai.api.websocket import router as ws_router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Khởi chạy vòng lặp tự động đọc chỉ số Ryu REST API ở background
+    polling_task = asyncio.create_task(ryu_polling_loop())
+    yield
+    polling_task.cancel()
+
 
 app = FastAPI(
     title="PBL4 - SDN AI Network Orchestrator",
     description="Hệ thống giám sát lưu lượng và tự động điều phối tài nguyên mạng dựa trên dự đoán AI",
-    version="2.0.0"
+    version="2.0.0",
+    lifespan=lifespan
 )
 
 # Cho phép Next.js Frontend kết nối qua CORS
@@ -40,3 +52,4 @@ def root():
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("backend_ai.main:app", host="0.0.0.0", port=8000, reload=True)
+

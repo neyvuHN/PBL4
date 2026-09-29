@@ -28,9 +28,11 @@ class NetworkSimulator {
   private activePath: RoutingPath = 'PRIMARY';
   private mode: PolicyMode = 'AUTO_AI';
   private activePolicy: ActivePolicy = 'NORMAL';
-  private primaryCapacity: number = 80; // Mbps
-  private backupCapacity: number = 80; // Mbps
+  private primaryCapacity: number = 100; // Mbps
+  private backupCapacity: number = 100; // Mbps
   private normalCountAfterSpike: number = 0;
+  private isRealMode: boolean = false;
+  private lastRealTime: number = 0;
 
   constructor() {
     this.initHistory();
@@ -41,72 +43,79 @@ class NetworkSimulator {
     const now = Date.now();
     for (let i = 25; i >= 0; i--) {
       const time = new Date(now - i * 1000).toLocaleTimeString();
-      const base = 20 + Math.sin(i / 3) * 5 + (Math.random() * 4 - 2);
       this.history.push({
         timestamp: time,
-        actualBandwidth: Math.max(5, Number(base.toFixed(1))),
-        predictedBandwidth: Math.max(5, Number((base + 2).toFixed(1))),
-        latency: 12 + Math.floor(Math.random() * 3),
-        packetLoss: 0.1,
-        primaryPathLoad: Number(((base / this.primaryCapacity) * 100).toFixed(1)),
+        actualBandwidth: 0,
+        predictedBandwidth: 0,
+        latency: 10,
+        packetLoss: 0,
+        primaryPathLoad: 0,
         backupPathLoad: 0,
       });
     }
   }
 
   public tick(): NetworkMetric {
+    if (this.isRealMode) {
+      // Nếu có dữ liệu thật từ Python Backend/Ryu, không tự tạo giả lập
+      if (Date.now() - this.lastRealTime > 5000) {
+        this.isRealMode = false; // Fallback về simulator nếu backend ngắt kết nối > 5s
+      } else {
+        return this.history[this.history.length - 1] || {
+          timestamp: new Date().toLocaleTimeString(),
+          actualBandwidth: 0,
+          predictedBandwidth: 0,
+          latency: 10,
+          packetLoss: 0,
+          primaryPathLoad: 0,
+          backupPathLoad: 0,
+        };
+      }
+    }
+
     const now = new Date().toLocaleTimeString();
-    const lastMetric = this.history[this.history.length - 1] || { actualBandwidth: 25 };
+    const lastMetric = this.history[this.history.length - 1] || { actualBandwidth: 0 };
 
-    // 1. Compute Actual Traffic
-    let noise = (Math.random() * 6 - 3);
-    let targetTraffic = 25 + noise;
-
+    // 1. Compute Actual Traffic (Local Fallback Simulator)
+    let targetTraffic = 0;
     if (this.isSpikeActive) {
       targetTraffic = this.spikeMagnitude + (Math.random() * 15 - 7.5);
     }
 
-    // Smooth transition
     const actualBandwidth = Number(
       (lastMetric.actualBandwidth * 0.4 + targetTraffic * 0.6).toFixed(1)
     );
 
-    // 2. AI Time-Series Predictor (Holt-Winters / Trend extrapolation)
     const recentWindow = this.history.slice(-5).map(h => h.actualBandwidth);
     const trend = recentWindow.length >= 2 
       ? (recentWindow[recentWindow.length - 1] - recentWindow[0]) / recentWindow.length 
       : 0;
     
-    // AI predicts T+5s ahead
     let predicted = actualBandwidth + (trend * 3.5);
     if (this.isSpikeActive && actualBandwidth > 50) {
-      predicted += 15; // AI anticipates peak surge
+      predicted += 15;
     }
-    const predictedBandwidth = Number(Math.max(5, predicted).toFixed(1));
+    const predictedBandwidth = Number(Math.max(0, predicted).toFixed(1));
 
-    // 3. Compute Latency & Packet Loss based on active path capacity
     let activeCap = this.activePath === 'PRIMARY' ? this.primaryCapacity : this.backupCapacity;
     if (this.activePolicy === 'QOS_SCALE' && this.activePath === 'PRIMARY') {
-      activeCap = 150; // Dynamic QoS scaling
+      activeCap = 150;
     }
 
-    let loadRatio = actualBandwidth / activeCap;
+    let loadRatio = activeCap > 0 ? actualBandwidth / activeCap : 0;
     let latency = Math.round(10 + Math.pow(loadRatio, 2.5) * 45);
-    let packetLoss = loadRatio > 1.0 ? Number(((loadRatio - 0.95) * 12).toFixed(1)) : 0.1;
+    let packetLoss = loadRatio > 1.0 ? Number(((loadRatio - 0.95) * 12).toFixed(1)) : 0.0;
 
-    // 4. Auto-Orchestration Logic
-    const CONGESTION_THRESHOLD = 75; // Mbps
+    const CONGESTION_THRESHOLD = 85; // Mbps
 
     if (this.mode === 'AUTO_AI') {
-      // Trigger condition: AI predicts traffic > threshold in near future OR actual load > 90%
-      if ((predictedBandwidth > CONGESTION_THRESHOLD || actualBandwidth > CONGESTION_THRESHOLD) && this.activePolicy === 'NORMAL') {
-        this.executePolicy('REROUTE', 'AI Predictor phát hiện nguy cơ nghẽn tải (Tải dự báo > 75 Mbps).');
+      if ((predictedBandwidth >= CONGESTION_THRESHOLD || actualBandwidth >= CONGESTION_THRESHOLD) && this.activePolicy === 'NORMAL') {
+        this.executePolicy('REROUTE', 'AI Predictor phát hiện nguy cơ nghẽn tải (Băng thông > 85 Mbps).');
       }
 
-      // Auto normalization: If traffic is normal for > 8 ticks after spike disabled, revert to primary
-      if (!this.isSpikeActive && this.activePolicy !== 'NORMAL') {
+      if (!this.isSpikeActive && actualBandwidth < 30 && this.activePolicy !== 'NORMAL') {
         this.normalCountAfterSpike++;
-        if (this.normalCountAfterSpike >= 8) {
+        if (this.normalCountAfterSpike >= 5) {
           this.executePolicy('NORMAL', 'Lưu lượng mạng đã ổn định. Khôi phục về tuyến chính Primary Path.');
           this.normalCountAfterSpike = 0;
         }
@@ -115,15 +124,14 @@ class NetworkSimulator {
       }
     }
 
-    // 5. Update Path Loads
     let primaryLoad = 0;
     let backupLoad = 0;
     if (this.activePath === 'PRIMARY') {
       primaryLoad = Number(Math.min(100, (actualBandwidth / activeCap) * 100).toFixed(1));
-      backupLoad = 5;
+      backupLoad = 0;
     } else {
       backupLoad = Number(Math.min(100, (actualBandwidth / this.backupCapacity) * 100).toFixed(1));
-      primaryLoad = 5;
+      primaryLoad = 0;
     }
 
     const metric: NetworkMetric = {
@@ -158,7 +166,7 @@ class NetworkSimulator {
       this.addLog(
         'ORCHESTRATE',
         'TỰ ĐỘNG ĐIỀU PHỐI (QoS BANDWIDTH SCALING)',
-        reason || 'Đã nâng hạn ngạch băng thông tuyến Primary từ 80Mbps lên 150Mbps.'
+        reason || 'Đã nâng hạn ngạch băng thông tuyến Primary từ 100Mbps lên 150Mbps.'
       );
     } else {
       this.activePath = 'PRIMARY';
@@ -169,7 +177,7 @@ class NetworkSimulator {
   public setSpike(active: boolean) {
     this.isSpikeActive = active;
     if (active) {
-      this.addLog('WARNING', 'CẢNH BÁO LƯU LƯỢNG TĂNG ĐỘT BIẾN', 'Đã kích hoạt giả lập sinh lưu lượng tải cao (Traffic Surge/Spike ~100 Mbps).');
+      this.addLog('WARNING', 'CẢNH BÁO LƯU LƯỢNG TĂNG ĐỘT BIẾN', 'Đã kích hoạt sinh lưu lượng tải cao (Traffic Surge/Spike ~100 Mbps).');
     } else {
       this.addLog('INFO', 'TẮT TẢI ĐỘT BIẾN', 'Lưu lượng sinh đột biến đã dừng.');
     }
@@ -192,6 +200,51 @@ class NetworkSimulator {
     if (this.logs.length > 50) this.logs.pop();
   }
 
+  public pushRealMetric(real: {
+    current_bandwidth: number;
+    predicted_bandwidth: number;
+    latency_ms: number;
+    packet_loss: number;
+    active_path: 'PRIMARY' | 'BACKUP' | string;
+    mode: 'AUTO_AI' | 'MANUAL' | string;
+    surge_active: boolean;
+  }) {
+    this.isRealMode = true;
+    this.lastRealTime = Date.now();
+    this.activePath = real.active_path === 'BACKUP' ? 'BACKUP' : 'PRIMARY';
+    this.isSpikeActive = real.surge_active;
+    if (real.mode === 'AUTO_AI' || real.mode === 'MANUAL') {
+      this.mode = real.mode;
+    }
+    if (this.activePath === 'BACKUP') {
+      this.activePolicy = 'REROUTE';
+    } else {
+      this.activePolicy = 'NORMAL';
+    }
+
+    const cap = this.activePath === 'PRIMARY' ? this.primaryCapacity : this.backupCapacity;
+    const load = Number(Math.min(100, (real.current_bandwidth / cap) * 100).toFixed(1));
+    const now = new Date().toLocaleTimeString();
+
+    const metric: NetworkMetric = {
+      timestamp: now,
+      actualBandwidth: Number(real.current_bandwidth.toFixed(1)),
+      predictedBandwidth: Number(real.predicted_bandwidth.toFixed(1)),
+      latency: Math.round(real.latency_ms),
+      packetLoss: Number(real.packet_loss.toFixed(1)),
+      primaryPathLoad: this.activePath === 'PRIMARY' ? load : 0,
+      backupPathLoad: this.activePath === 'BACKUP' ? load : 0,
+    };
+
+    const last = this.history[this.history.length - 1];
+    if (!last || last.timestamp !== now || last.actualBandwidth !== metric.actualBandwidth) {
+      this.history.push(metric);
+      if (this.history.length > 30) {
+        this.history.shift();
+      }
+    }
+  }
+
   public getState() {
     return {
       history: this.history,
@@ -210,10 +263,10 @@ class NetworkSimulator {
 const globalStore = global as unknown as { simulator?: NetworkSimulator };
 if (!globalStore.simulator) {
   globalStore.simulator = new NetworkSimulator();
-  // Tick every second
   setInterval(() => {
     globalStore.simulator?.tick();
   }, 1000);
 }
 
 export const simulator = globalStore.simulator;
+
