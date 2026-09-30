@@ -217,10 +217,7 @@ class NetworkSimulator {
     mode: 'AUTO_AI' | 'MANUAL' | string;
     surge_active: boolean;
   }) {
-    // Chỉ nạp dữ liệu thật nếu backend gửi dữ liệu băng thông hợp lệ > 0 hoặc có tín hiệu surge
-    if (!real || (real.current_bandwidth === 0 && real.predicted_bandwidth === 0 && !real.surge_active)) {
-      return;
-    }
+    if (!real) return;
 
     this.isRealMode = true;
     this.lastRealTime = Date.now();
@@ -250,18 +247,18 @@ class NetworkSimulator {
     };
 
     const last = this.history[this.history.length - 1];
-    if (!last || last.timestamp !== now || last.actualBandwidth !== metric.actualBandwidth) {
+    if (!last || last.timestamp !== now) {
       this.history.push(metric);
       if (this.history.length > 30) {
         this.history.shift();
       }
+    } else {
+      this.history[this.history.length - 1] = metric;
     }
   }
 
   public getState() {
-    // Tự động khôi phục dữ liệu nếu mảng history bị rỗng hoặc toàn giá trị 0
-    if (this.history.length === 0 || this.history.every(h => h.actualBandwidth === 0)) {
-      this.history = [];
+    if (this.history.length === 0) {
       this.initHistory();
     }
 

@@ -35,14 +35,9 @@ async def ryu_polling_loop():
     """Vòng lặp tự động đọc chỉ số từ Ryu Controller (cổng 8080) và cập nhật system_state."""
     while True:
         try:
-            port_stats = monitor_instance.get_port_stats(dpid="1")
-            if monitor_instance.is_connected and port_stats:
-                total_bytes = sum(
-                    stat.get("rx_bytes", 0)
-                    for stat in port_stats
-                    if str(stat.get("port_no")) not in ("4294967294", "LOCAL")
-                )
-                bw = monitor_instance.calculate_throughput_mbps(total_bytes)
+            telemetry = monitor_instance.get_network_telemetry()
+            if telemetry.get("is_connected"):
+                bw = telemetry.get("max_bandwidth_mbps", 0.0)
                 system_state["status"] = "online"
                 system_state["current_bandwidth"] = bw
 
@@ -67,9 +62,11 @@ async def ryu_polling_loop():
                     if action == "REROUTE" and system_state["active_path"] != "BACKUP":
                         system_state["active_path"] = "BACKUP"
                         flow_manager_instance.reroute_path(dpid="1", target_port=3)
+                        flow_manager_instance.reroute_path(dpid="12", target_port=3)
                     elif action == "RESTORE" and system_state["active_path"] != "PRIMARY":
                         system_state["active_path"] = "PRIMARY"
                         flow_manager_instance.reroute_path(dpid="1", target_port=2)
+                        flow_manager_instance.reroute_path(dpid="12", target_port=2)
         except Exception:
             pass
         await asyncio.sleep(1.0)

@@ -13,9 +13,24 @@ class ControllerMonitor:
 
     def __init__(self, ryu_base_url: str = "http://localhost:8080"):
         self.base_url = ryu_base_url
+        self.prev_bytes_map: Dict[str, int] = {}
+        self.prev_time_map: Dict[str, float] = {}
         self.prev_byte_count = 0
         self.prev_timestamp = time.time()
         self.is_connected = False
+
+    def get_switches(self) -> List[str]:
+        """Lấy danh sách các DPID của Switch đang kết nối tới Ryu Controller."""
+        url = f"{self.base_url}/stats/switches"
+        try:
+            res = requests.get(url, timeout=1.5)
+            if res.status_code == 200:
+                switches = res.json()
+                if isinstance(switches, list) and len(switches) > 0:
+                    return [str(s) for s in switches]
+        except Exception:
+            pass
+        return [str(i) for i in range(1, 18)]
 
     def get_port_stats(self, dpid: str = "1") -> List[Dict[str, Any]]:
         """Lấy thông số Port Stats từ OpenFlow Switch."""
@@ -35,26 +50,44 @@ class ControllerMonitor:
                             return v
         except Exception:
             pass
-        self.is_connected = False
         return []
 
-    def get_flow_stats(self, dpid: str = "1") -> List[Dict[str, Any]]:
-        """Lấy danh sách các Flow Rule đang hoạt động."""
-        url = f"{self.base_url}/stats/flow/{dpid}"
-        try:
-            res = requests.get(url, timeout=1.5)
-            if res.status_code == 200:
-                data = res.json()
-                if isinstance(data, dict):
-                    for k in (dpid, int(dpid), str(dpid), f"{int(dpid):016d}", f"{int(dpid):016x}"):
-                        if k in data:
-                            return data[k]
-                    for v in data.values():
-                        if isinstance(v, list):
-                            return v
-        except Exception:
-            pass
-        return []
+    def get_network_telemetry(self) -> Dict[str, Any]:
+        """Thu thập chỉ số băng thông đỉnh thực tế từ tất cả các Switch trong mạng."""
+        switches = self.get_switches()
+        now = time.time()
+        max_bw = 0.0
+        active_switch_count = 0
+
+        for dpid in switches:
+            port_stats = self.get_port_stats(dpid)
+            if port_stats:
+                active_switch_count += 1
+                total_bytes = sum(
+                    stat.get("rx_bytes", 0) + stat.get("tx_bytes", 0)
+                    for stat in port_stats
+                    if str(stat.get("port_no")) not in ("4294967294", "LOCAL")
+                )
+                prev_bytes = self.prev_bytes_map.get(dpid, 0)
+                prev_time = self.prev_time_map.get(dpid, now)
+                dt = max(0.1, now - prev_time)
+
+                if prev_bytes > 0 and total_bytes >= prev_bytes:
+                    bytes_delta = total_bytes - prev_bytes
+                    # Chia 2 vì tổng rx + tx trên cả 2 đầu liên kết
+                    mbps = round(((bytes_delta * 8) / (dt * 1e6)) / 2.0, 2)
+                    if mbps > max_bw:
+                        max_bw = mbps
+
+                self.prev_bytes_map[dpid] = total_bytes
+                self.prev_time_map[dpid] = now
+
+        self.is_connected = (active_switch_count > 0)
+        return {
+            "max_bandwidth_mbps": max_bw,
+            "active_switches": active_switch_count,
+            "is_connected": self.is_connected
+        }
 
     def calculate_throughput_mbps(self, current_bytes: int) -> float:
         """Tính toán băng thông tức thời Throughput (Mbps)."""

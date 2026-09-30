@@ -16,7 +16,7 @@ fi
 # 2. Kích hoạt venv và cài đặt dependencies
 echo "[2/3] Đang hạ cấp setuptools và cài đặt thư viện từ requirements.txt..."
 source ryu-env/bin/activate
-pip install "setuptools<67" wheel
+pip install "setuptools<67" wheel legacy-cgi
 pip install --no-build-isolation -r requirements.txt
 
 # 3. Tự động sửa lỗi ALREADY_HANDLED trong ryu/app/wsgi.py
@@ -25,14 +25,13 @@ python3 -c "
 import os, ryu
 wsgi_path = os.path.join(os.path.dirname(ryu.__file__), 'app/wsgi.py')
 if os.path.exists(wsgi_path):
-    with open(wsgi_path, 'r') as f:
+    with open(wsgi_path, 'r', encoding='utf-8') as f:
         content = f.read()
-    if 'from eventlet.wsgi import ALREADY_HANDLED' in content and 'try:' not in content:
-        content = content.replace(
-            'from eventlet.wsgi import ALREADY_HANDLED',
-            'try:\n        from eventlet.wsgi import ALREADY_HANDLED\n    except ImportError:\n        ALREADY_HANDLED = None'
-        )
-        with open(wsgi_path, 'w') as f:
+    target = 'from eventlet.wsgi import ALREADY_HANDLED'
+    replacement = 'try:\\n        from eventlet.wsgi import ALREADY_HANDLED\\n    except ImportError:\\n        ALREADY_HANDLED = None'
+    if target in content:
+        content = content.replace(target, replacement)
+        with open(wsgi_path, 'w', encoding='utf-8') as f:
             f.write(content)
         print('  => [OK] Đã patch file ryu/app/wsgi.py thành công!')
     else:

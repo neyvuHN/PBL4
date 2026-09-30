@@ -20,5 +20,6 @@ eventlet>=0.35.2
 dnspython>=2.2,<3
 tinyrpc==1.0.4
 WebOb==1.8.7
+legacy-cgi; python_version >= "3.13"
 scapy>=2.5.0
 

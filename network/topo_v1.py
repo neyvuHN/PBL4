@@ -59,8 +59,8 @@ class PBL4ComplexTopoV1(Topo):
         # ----------------------------------------------------------------------
         # 1. EXTERNAL NETWORK
         # ----------------------------------------------------------------------
-        ext_user = self.addHost('ext_usr', ip='10.0.1.10/24', mac='00:00:00:00:01:10')
-        ext_traffic = self.addHost('ext_traf', ip='10.0.1.20/24', mac='00:00:00:00:01:20')
+        ext_user = self.addHost('ext_usr', ip='10.0.1.10/8', mac='00:00:00:00:01:10')
+        ext_traffic = self.addHost('ext_traf', ip='10.0.1.20/8', mac='00:00:00:00:01:20')
         s_internet = self.addSwitch('s1', dpid='0000000000000001')  # Internet / ISP
 
         self.addLink(ext_user, s_internet, bw=100, delay='1ms')
@@ -83,9 +83,9 @@ class PBL4ComplexTopoV1(Topo):
         # 3. MAIN SITE
         # ----------------------------------------------------------------------
         # Employee LAN
-        h_hr    = self.addHost('h_hr', ip='10.0.3.10/24', mac='00:00:00:00:03:10')
-        h_sales = self.addHost('h_sales', ip='10.0.3.20/24', mac='00:00:00:00:03:20')
-        h_it    = self.addHost('h_it', ip='10.0.3.30/24', mac='00:00:00:00:03:30')
+        h_hr    = self.addHost('h_hr', ip='10.0.3.10/8', mac='00:00:00:00:03:10')
+        h_sales = self.addHost('h_sales', ip='10.0.3.20/8', mac='00:00:00:00:03:20')
+        h_it    = self.addHost('h_it', ip='10.0.3.30/8', mac='00:00:00:00:03:30')
         s_main_access = self.addSwitch('s6', dpid='0000000000000006') # Main Office Access SW
 
         self.addLink(h_hr, s_main_access, bw=100, delay='1ms')
@@ -106,18 +106,18 @@ class PBL4ComplexTopoV1(Topo):
         s_dc2 = self.addSwitch('s10', dpid='0000000000000010') # DC SDN Switch 2
 
         # Public Services
-        h_web1 = self.addHost('h_web1', ip='10.0.4.11/24', mac='00:00:00:00:04:11')
-        h_web2 = self.addHost('h_web2', ip='10.0.4.12/24', mac='00:00:00:00:04:12')
-        h_app  = self.addHost('h_app', ip='10.0.4.13/24', mac='00:00:00:00:04:13')
+        h_web1 = self.addHost('h_web1', ip='10.0.4.11/8', mac='00:00:00:00:04:11')
+        h_web2 = self.addHost('h_web2', ip='10.0.4.12/8', mac='00:00:00:00:04:12')
+        h_app  = self.addHost('h_app', ip='10.0.4.13/8', mac='00:00:00:00:04:13')
 
         self.addLink(s_dc1, h_web1, bw=1000, delay='1ms')
         self.addLink(s_dc1, h_web2, bw=1000, delay='1ms')
         self.addLink(s_dc1, h_app, bw=1000, delay='1ms')
 
         # Internal Services
-        h_db         = self.addHost('h_db', ip='10.0.4.21/24', mac='00:00:00:00:04:21')
-        h_erp        = self.addHost('h_erp', ip='10.0.4.22/24', mac='00:00:00:00:04:22')
-        h_fileserver = self.addHost('h_fileser', ip='10.0.4.23/24', mac='00:00:00:00:04:23')
+        h_db         = self.addHost('h_db', ip='10.0.4.21/8', mac='00:00:00:00:04:21')
+        h_erp        = self.addHost('h_erp', ip='10.0.4.22/8', mac='00:00:00:00:04:22')
+        h_fileserver = self.addHost('h_fileser', ip='10.0.4.23/8', mac='00:00:00:00:04:23')
 
         self.addLink(s_dc2, h_db, bw=1000, delay='1ms')
         self.addLink(s_dc2, h_erp, bw=1000, delay='1ms')
@@ -139,9 +139,9 @@ class PBL4ComplexTopoV1(Topo):
         # ----------------------------------------------------------------------
         # 5. REMOTE SITE A
         # ----------------------------------------------------------------------
-        h_a1      = self.addHost('h_a1', ip='10.0.5.10/24', mac='00:00:00:00:05:10')
-        h_a2      = self.addHost('h_a2', ip='10.0.5.20/24', mac='00:00:00:00:05:20')
-        h_traf_a  = self.addHost('h_traf_a', ip='10.0.5.30/24', mac='00:00:00:00:05:30')
+        h_a1      = self.addHost('h_a1', ip='10.0.5.10/8', mac='00:00:00:00:05:10')
+        h_a2      = self.addHost('h_a2', ip='10.0.5.20/8', mac='00:00:00:00:05:20')
+        h_traf_a  = self.addHost('h_traf_a', ip='10.0.5.30/8', mac='00:00:00:00:05:30')
         s_acc_a   = self.addSwitch('s11', dpid='0000000000000011') # Access SW A
         s_edge_a  = self.addSwitch('s12', dpid='0000000000000012') # SDN Edge SW A
 
@@ -153,9 +153,9 @@ class PBL4ComplexTopoV1(Topo):
         # ----------------------------------------------------------------------
         # 6. REMOTE SITE B
         # ----------------------------------------------------------------------
-        h_b1      = self.addHost('h_b1', ip='10.0.6.10/24', mac='00:00:00:00:06:10')
-        h_b2      = self.addHost('h_b2', ip='10.0.6.20/24', mac='00:00:00:00:06:20')
-        h_traf_b  = self.addHost('h_traf_b', ip='10.0.6.30/24', mac='00:00:00:00:06:30')
+        h_b1      = self.addHost('h_b1', ip='10.0.6.10/8', mac='00:00:00:00:06:10')
+        h_b2      = self.addHost('h_b2', ip='10.0.6.20/8', mac='00:00:00:00:06:20')
+        h_traf_b  = self.addHost('h_traf_b', ip='10.0.6.30/8', mac='00:00:00:00:06:30')
         s_acc_b   = self.addSwitch('s13', dpid='0000000000000013') # Access SW B
         s_edge_b  = self.addSwitch('s14', dpid='0000000000000014') # SDN Edge SW B
 
