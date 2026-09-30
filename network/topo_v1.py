@@ -214,6 +214,13 @@ def create_topology():
         return
 
     setLogLevel('info')
+    info('*** Dọn dẹp các cổng mạng rác dư thừa từ phiên làm việc trước...\n')
+    try:
+        from mininet.clean import Cleanup
+        Cleanup.cleanup()
+    except Exception:
+        pass
+
     info('*** Đang tạo cấu trúc mạng PBL4 Topology Version 1...\n')
     topo = PBL4ComplexTopoV1()
 
