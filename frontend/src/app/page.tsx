@@ -28,6 +28,34 @@ export default function Home() {
   const [state, setState] = useState<NetworkState | null>(null);
   const [activeTab, setActiveTab] = useState('Dashboard');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+
+  useEffect(() => {
+    const savedTheme = localStorage.getItem('pbl4_theme') as 'dark' | 'light';
+    if (savedTheme) {
+      setTheme(savedTheme);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (theme === 'light') {
+      document.documentElement.classList.add('light');
+      document.documentElement.classList.remove('dark');
+      document.body.classList.add('light');
+      document.body.classList.remove('dark');
+    } else {
+      document.documentElement.classList.add('dark');
+      document.documentElement.classList.remove('light');
+      document.body.classList.add('dark');
+      document.body.classList.remove('light');
+    }
+  }, [theme]);
+
+  const handleToggleTheme = () => {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(nextTheme);
+    localStorage.setItem('pbl4_theme', nextTheme);
+  };
 
   const fetchState = async () => {
     try {
@@ -41,7 +69,7 @@ export default function Home() {
 
   useEffect(() => {
     fetchState();
-    const interval = setInterval(fetchState, 1000);
+    const interval = setInterval(fetchState, 500);
     return () => clearInterval(interval);
   }, []);
 
@@ -74,7 +102,7 @@ export default function Home() {
 
   if (!state || state.history.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh]">
+      <div className={`flex flex-col items-center justify-center min-h-[60vh] ${theme === 'light' ? 'light' : ''}`}>
         <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4" />
         <p className="text-gray-400 text-sm">Đang khởi động NOC Console & Hệ thống mô phỏng SDN AI...</p>
       </div>
@@ -84,7 +112,9 @@ export default function Home() {
   const latestMetric = state.history[state.history.length - 1];
 
   return (
-    <main className="min-h-screen p-4 md:p-6 bg-[#080d1a] text-slate-100 font-sans">
+    <main className={`min-h-screen p-4 md:p-6 transition-colors duration-300 font-sans ${
+      theme === 'light' ? 'bg-slate-100 text-slate-900 light' : 'bg-[#080d1a] text-slate-100 dark'
+    }`}>
       {/* 1. ENTERPRISE HEADER & NAV BAR (4 CORE PAGES) */}
       <Header
         mode={state.mode}
@@ -93,6 +123,8 @@ export default function Home() {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
 
       {/* SETTINGS POPUP MODAL */}

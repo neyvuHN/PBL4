@@ -111,58 +111,58 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
       {subTab === 'AI' && (
         <div className="space-y-6">
           {/* Active AI Recommendation Card */}
-          <div className="glass-panel p-6 rounded-xl border border-indigo-500/30 bg-indigo-950/10 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-indigo-500/20 pb-3">
+          <div className="glass-panel p-6 rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/50 dark:bg-indigo-950/10 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-indigo-200 dark:border-indigo-500/20 pb-3">
               <div className="flex items-center gap-2">
-                <Bot className="w-5 h-5 text-indigo-400" />
-                <h3 className="text-sm font-bold text-slate-100">
+                <Bot className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                   Đề Xuất Chuyển Hướng Lưu Lượng Từ AI Predictor
                 </h3>
               </div>
-              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/30">
                 CHỜ PHÊ DUYỆT (PENDING APPROVAL)
               </span>
             </div>
 
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Mô hình AI phát hiện tuyến <code className="text-rose-400">Primary WAN2 (S16)</code> dự kiến đạt 92% tải sau 10 phút. Đề xuất tự động chuyển một phần luồng lưu lượng sang tuyến <code className="text-amber-300">Backup WAN3 (S17)</code> để giải tỏa nghẽn.
+            <p className="text-xs text-slate-800 dark:text-slate-300 leading-relaxed font-medium">
+              Mô hình AI phát hiện tuyến <code className="text-rose-700 dark:text-rose-400 font-bold">Primary WAN2 (S16)</code> dự kiến đạt 92% tải sau 10 phút. Đề xuất tự động chuyển một phần luồng lưu lượng sang tuyến <code className="text-amber-700 dark:text-amber-300 font-bold">Backup WAN3 (S17)</code> để giải tỏa nghẽn.
             </p>
 
             {/* Path Comparison Table */}
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-800 text-xs text-gray-400 uppercase tracking-wider bg-slate-950/70">
-                    <th className="py-2.5 px-4">Thuộc tính</th>
-                    <th className="py-2.5 px-4">Tuyến Hiện Tại</th>
-                    <th className="py-2.5 px-4">Tuyến Đề Xuất (AI)</th>
-                    <th className="py-2.5 px-4 text-right">Mức Độ Tác Động</th>
+                  <tr className="border-b border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-gray-400 uppercase tracking-wider bg-slate-100 dark:bg-slate-950/70">
+                    <th className="py-2.5 px-4 font-bold">Thuộc tính</th>
+                    <th className="py-2.5 px-4 font-bold">Tuyến Hiện Tại</th>
+                    <th className="py-2.5 px-4 font-bold">Tuyến Đề Xuất (AI)</th>
+                    <th className="py-2.5 px-4 text-right font-bold">Mức Độ Tác Động</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/80 text-xs font-mono">
-                  <tr className="hover:bg-slate-900/50">
-                    <td className="py-2.5 px-4 font-semibold text-gray-300">Đường Đi (Path)</td>
-                    <td className="py-2.5 px-4 text-blue-400">WAN2 Path B (S12 &rarr; S16 &rarr; Core S7)</td>
-                    <td className="py-2.5 px-4 text-amber-400 font-bold">Backup WAN3 (S12 &rarr; S17 &rarr; Core S7)</td>
-                    <td className="py-2.5 px-4 text-right text-emerald-400 font-sans">Giảm tải tuyến chính</td>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80 text-xs font-mono">
+                  <tr className="hover:bg-slate-50 dark:hover:bg-slate-900/50">
+                    <td className="py-2.5 px-4 font-bold text-slate-900 dark:text-gray-300 font-sans">Đường Đi (Path)</td>
+                    <td className="py-2.5 px-4 text-blue-700 dark:text-blue-400 font-bold">WAN2 Path B (S12 &rarr; S16 &rarr; Core S7)</td>
+                    <td className="py-2.5 px-4 text-amber-700 dark:text-amber-400 font-bold">Backup WAN3 (S12 &rarr; S17 &rarr; Core S7)</td>
+                    <td className="py-2.5 px-4 text-right text-emerald-700 dark:text-emerald-400 font-sans font-bold">Giảm tải tuyến chính</td>
                   </tr>
-                  <tr className="hover:bg-slate-900/50">
-                    <td className="py-2.5 px-4 font-semibold text-gray-300">Link Cần Tránh</td>
-                    <td className="py-2.5 px-4 text-rose-400">Link S12 &rarr; S16 (92% Tải)</td>
-                    <td className="py-2.5 px-4 text-emerald-400">Không có nghẽn</td>
-                    <td className="py-2.5 px-4 text-right text-emerald-400 font-sans">Tránh rơi gói</td>
+                  <tr className="hover:bg-slate-50 dark:hover:bg-slate-900/50">
+                    <td className="py-2.5 px-4 font-bold text-slate-900 dark:text-gray-300 font-sans">Link Cần Tránh</td>
+                    <td className="py-2.5 px-4 text-rose-700 dark:text-rose-400 font-bold">Link S12 &rarr; S16 (92% Tải)</td>
+                    <td className="py-2.5 px-4 text-emerald-700 dark:text-emerald-400 font-bold">Không có nghẽn</td>
+                    <td className="py-2.5 px-4 text-right text-emerald-700 dark:text-emerald-400 font-sans font-bold">Tránh rơi gói</td>
                   </tr>
-                  <tr className="hover:bg-slate-900/50">
-                    <td className="py-2.5 px-4 font-semibold text-gray-300">Mức Tải Dự Kiến</td>
-                    <td className="py-2.5 px-4 text-rose-400 font-bold">92% Capacity</td>
-                    <td className="py-2.5 px-4 text-emerald-400 font-bold">25% Capacity</td>
-                    <td className="py-2.5 px-4 text-right text-emerald-400 font-sans">Giảm 67% tải nghẽn</td>
+                  <tr className="hover:bg-slate-50 dark:hover:bg-slate-900/50">
+                    <td className="py-2.5 px-4 font-bold text-slate-900 dark:text-gray-300 font-sans">Mức Tải Dự Kiến</td>
+                    <td className="py-2.5 px-4 text-rose-700 dark:text-rose-400 font-bold">92% Capacity</td>
+                    <td className="py-2.5 px-4 text-emerald-700 dark:text-emerald-400 font-bold">25% Capacity</td>
+                    <td className="py-2.5 px-4 text-right text-emerald-700 dark:text-emerald-400 font-sans font-bold">Giảm 67% tải nghẽn</td>
                   </tr>
-                  <tr className="hover:bg-slate-900/50">
-                    <td className="py-2.5 px-4 font-semibold text-gray-300">Độ Trễ Dự Kiến</td>
-                    <td className="py-2.5 px-4 text-slate-300">10 ms</td>
-                    <td className="py-2.5 px-4 text-slate-300">30 ms (+20ms)</td>
-                    <td className="py-2.5 px-4 text-right text-gray-400 font-sans">Tăng độ trễ nhẹ</td>
+                  <tr className="hover:bg-slate-50 dark:hover:bg-slate-900/50">
+                    <td className="py-2.5 px-4 font-bold text-slate-900 dark:text-gray-300 font-sans">Độ Trễ Dự Kiến</td>
+                    <td className="py-2.5 px-4 text-slate-800 dark:text-slate-300 font-medium">10 ms</td>
+                    <td className="py-2.5 px-4 text-slate-800 dark:text-slate-300 font-medium">30 ms (+20ms)</td>
+                    <td className="py-2.5 px-4 text-right text-slate-600 dark:text-gray-400 font-sans">Tăng độ trễ nhẹ</td>
                   </tr>
                 </tbody>
               </table>
@@ -180,9 +180,9 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
 
               <button
                 onClick={handleRollback}
-                className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-gray-200 font-bold text-xs border border-slate-700 flex items-center gap-2 transition"
+                className="px-4 py-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-gray-200 font-bold text-xs border border-slate-300 dark:border-slate-700 flex items-center gap-2 transition"
               >
-                <RefreshCw className="w-4 h-4 text-blue-400" />
+                <RefreshCw className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 KHÔI PHỤC (ROLLBACK TO PRIMARY)
               </button>
             </div>
@@ -194,18 +194,18 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
       {subTab === 'MANUAL' && (
         <div className="space-y-6">
           {/* Main Manual Configuration Panel */}
-          <div className="glass-panel p-6 rounded-xl border border-gray-800 space-y-6 shadow-2xl">
-            <div className="border-b border-gray-800 pb-3 flex items-center justify-between">
+          <div className="glass-panel p-6 rounded-xl border border-slate-200 dark:border-gray-800 space-y-6 shadow-2xl">
+            <div className="border-b border-slate-200 dark:border-gray-800 pb-3 flex items-center justify-between">
               <div>
-                <h3 className="text-base font-bold text-slate-100 flex items-center gap-2">
-                  <Sliders className="w-5 h-5 text-amber-400" />
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Sliders className="w-5 h-5 text-amber-500" />
                   Manual Traffic Engineering
                 </h3>
-                <p className="text-xs text-gray-400 mt-0.5">
+                <p className="text-xs text-slate-600 dark:text-gray-400 mt-0.5 font-medium">
                   Bố cục cấu hình trang điều phối thủ công – Chọn luồng lưu lượng và tuyến đường mong muốn
                 </p>
               </div>
-              <span className="px-2.5 py-1 rounded-md text-[11px] font-mono font-bold bg-amber-500/10 text-amber-300 border border-amber-500/30">
+              <span className="px-2.5 py-1 rounded-md text-[11px] font-mono font-bold bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/30">
                 SDN OpenFlow 1.3 Active
               </span>
             </div>
@@ -215,13 +215,13 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
               <div className="lg:col-span-7 space-y-5">
                 {/* 1. Source Dropdown */}
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1.5">
+                  <label className="block text-xs font-bold text-slate-800 dark:text-gray-300 mb-1.5">
                     Source – Thiết bị nguồn
                   </label>
                   <select
                     value={manualSource}
                     onChange={(e) => setManualSource(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 focus:outline-none focus:border-amber-500 transition font-mono"
+                    className="w-full px-3.5 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500 transition font-mono font-semibold"
                   >
                     <option value="s12">R1 (s12 Edge SW A - Remote Site A)</option>
                     <option value="s14">R2 (s14 Edge SW B - Remote Site B)</option>
@@ -234,13 +234,13 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
 
                 {/* 2. Destination Dropdown */}
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1.5">
+                  <label className="block text-xs font-bold text-slate-800 dark:text-gray-300 mb-1.5">
                     Destination – Thiết bị đích
                   </label>
                   <select
                     value={manualDest}
                     onChange={(e) => setManualDest(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 focus:outline-none focus:border-amber-500 transition font-mono"
+                    className="w-full px-3.5 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500 transition font-mono font-semibold"
                   >
                     <option value="s7">R5 (s7 Core SDN SW1 - Main Site)</option>
                     <option value="s8">s8 (Core SDN SW2 - Main Site)</option>
@@ -253,13 +253,13 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
 
                 {/* 3. Traffic Flow Dropdown */}
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-1.5">
+                  <label className="block text-xs font-bold text-slate-800 dark:text-gray-300 mb-1.5">
                     Traffic Flow – Luồng cần điều phối
                   </label>
                   <select
                     value={manualFlow}
                     onChange={(e) => setManualFlow(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 focus:outline-none focus:border-amber-500 transition font-mono"
+                    className="w-full px-3.5 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500 transition font-mono font-semibold"
                   >
                     <option value="web">Web traffic – TCP/443 (HTTPS)</option>
                     <option value="api">REST API traffic – TCP/8080</option>
@@ -272,7 +272,7 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
 
                 {/* 4. Path Selection Radio Options */}
                 <div>
-                  <label className="block text-xs font-semibold text-gray-300 mb-2">
+                  <label className="block text-xs font-bold text-slate-800 dark:text-gray-300 mb-2">
                     Đường đi muốn sử dụng
                   </label>
                   <div className="space-y-2.5">
@@ -280,8 +280,8 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
                       onClick={() => setManualPath('PATH_1')}
                       className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition ${
                         manualPath === 'PATH_1'
-                          ? 'bg-blue-600/20 border-blue-500 text-blue-100 shadow-md'
-                          : 'bg-slate-900/80 border-slate-800 text-gray-400 hover:border-slate-700'
+                          ? 'bg-blue-50 border-blue-500 text-blue-900 dark:bg-blue-600/20 dark:border-blue-500 dark:text-blue-100 shadow-md'
+                          : 'bg-white border-slate-300 text-slate-700 dark:bg-slate-900/80 dark:border-slate-800 dark:text-gray-400 hover:border-slate-400 dark:hover:border-slate-700'
                       }`}
                     >
                       <div className="flex items-center gap-3">
@@ -293,11 +293,11 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
                           className="w-4 h-4 text-blue-600 accent-blue-500"
                         />
                         <div>
-                          <span className="text-xs font-bold font-mono">Tuyến 1 – R1 &rarr; R3 &rarr; R5</span>
-                          <p className="text-[11px] text-gray-400 mt-0.5">Primary WAN2 (s12 &rarr; s16 &rarr; s7)</p>
+                          <span className="text-xs font-bold font-mono text-slate-900 dark:text-slate-100">Tuyến 1 – R1 &rarr; R3 &rarr; R5</span>
+                          <p className="text-[11px] text-slate-600 dark:text-gray-400 mt-0.5 font-medium">Primary WAN2 (s12 &rarr; s16 &rarr; s7)</p>
                         </div>
                       </div>
-                      <span className="text-[10px] font-mono px-2 py-1 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                      <span className="text-[10px] font-mono px-2 py-1 rounded font-bold bg-blue-100 text-blue-800 border border-blue-300 dark:bg-blue-500/20 dark:text-blue-300 dark:border-blue-500/30">
                         50 Mbps / 10ms
                       </span>
                     </label>
@@ -306,8 +306,8 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
                       onClick={() => setManualPath('PATH_2')}
                       className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition ${
                         manualPath === 'PATH_2'
-                          ? 'bg-amber-600/20 border-amber-500 text-amber-100 shadow-md'
-                          : 'bg-slate-900/80 border-slate-800 text-gray-400 hover:border-slate-700'
+                          ? 'bg-amber-50 border-amber-500 text-amber-900 dark:bg-amber-600/20 dark:border-amber-500 dark:text-amber-100 shadow-md'
+                          : 'bg-white border-slate-300 text-slate-700 dark:bg-slate-900/80 dark:border-slate-800 dark:text-gray-400 hover:border-slate-400 dark:hover:border-slate-700'
                       }`}
                     >
                       <div className="flex items-center gap-3">
@@ -319,11 +319,11 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
                           className="w-4 h-4 text-amber-600 accent-amber-500"
                         />
                         <div>
-                          <span className="text-xs font-bold font-mono">Tuyến 2 – R1 &rarr; R2 &rarr; R4 &rarr; R5</span>
-                          <p className="text-[11px] text-gray-400 mt-0.5">Backup WAN3 (s12 &rarr; s17 &rarr; s7)</p>
+                          <span className="text-xs font-bold font-mono text-slate-900 dark:text-slate-100">Tuyến 2 – R1 &rarr; R2 &rarr; R4 &rarr; R5</span>
+                          <p className="text-[11px] text-slate-600 dark:text-gray-400 mt-0.5 font-medium">Backup WAN3 (s12 &rarr; s17 &rarr; s7)</p>
                         </div>
                       </div>
-                      <span className="text-[10px] font-mono px-2 py-1 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                      <span className="text-[10px] font-mono px-2 py-1 rounded font-bold bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/30">
                         10 Mbps / 30ms
                       </span>
                     </label>
@@ -334,30 +334,30 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
               {/* Impact Analysis & Constraints Column */}
               <div className="lg:col-span-5 space-y-5 flex flex-col justify-between">
                 {/* Impact Analysis Preview Box */}
-                <div className="p-4 rounded-xl bg-slate-900/90 border border-gray-800 space-y-3">
-                  <h4 className="text-xs font-bold text-slate-200 flex items-center gap-2">
-                    <Eye className="w-4 h-4 text-cyan-400" />
+                <div className="p-4 rounded-xl bg-white dark:bg-slate-900/90 border border-slate-300 dark:border-gray-800 space-y-3 shadow-sm">
+                  <h4 className="text-xs font-bold text-slate-900 dark:text-slate-200 flex items-center gap-2">
+                    <Eye className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
                     Impact Analysis (Ước Lượng Tải Tác Động)
                   </h4>
 
                   <div className="space-y-2 text-xs font-mono">
-                    <div className="flex justify-between items-center p-2 rounded bg-slate-950/60 border border-slate-800">
-                      <span className="text-gray-400">Primary WAN2 Load:</span>
-                      <span className={manualPath === 'PATH_2' ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                    <div className="flex justify-between items-center p-2 rounded bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+                      <span className="text-slate-700 dark:text-gray-400 font-medium font-sans">Primary WAN2 Load:</span>
+                      <span className={manualPath === 'PATH_2' ? 'text-emerald-700 dark:text-emerald-400 font-extrabold' : 'text-rose-700 dark:text-rose-400 font-extrabold'}>
                         {manualPath === 'PATH_2' ? '85% → 20% (-65%)' : '85% (Unchanged)'}
                       </span>
                     </div>
 
-                    <div className="flex justify-between items-center p-2 rounded bg-slate-950/60 border border-slate-800">
-                      <span className="text-gray-400">Backup WAN3 Load:</span>
-                      <span className={manualPath === 'PATH_2' ? 'text-amber-400 font-bold' : 'text-gray-400'}>
+                    <div className="flex justify-between items-center p-2 rounded bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+                      <span className="text-slate-700 dark:text-gray-400 font-medium font-sans">Backup WAN3 Load:</span>
+                      <span className={manualPath === 'PATH_2' ? 'text-amber-700 dark:text-amber-400 font-extrabold' : 'text-slate-600 dark:text-gray-400 font-bold'}>
                         {manualPath === 'PATH_2' ? '5% → 45% (+40%)' : '5% (Idle)'}
                       </span>
                     </div>
 
-                    <div className="flex justify-between items-center p-2 rounded bg-slate-950/60 border border-slate-800">
-                      <span className="text-gray-400">Latency Expectation:</span>
-                      <span className="text-slate-200 font-bold">
+                    <div className="flex justify-between items-center p-2 rounded bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+                      <span className="text-slate-700 dark:text-gray-400 font-medium font-sans">Latency Expectation:</span>
+                      <span className="text-slate-900 dark:text-slate-200 font-extrabold">
                         {manualPath === 'PATH_2' ? '30 ms (+20ms)' : '10 ms'}
                       </span>
                     </div>
@@ -365,19 +365,19 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
                 </div>
 
                 {/* Path Constraints Settings */}
-                <div className="p-4 rounded-xl bg-slate-900/90 border border-gray-800 space-y-3">
-                  <h4 className="text-xs font-bold text-slate-200 flex items-center gap-2">
-                    <Shield className="w-4 h-4 text-indigo-400" />
+                <div className="p-4 rounded-xl bg-white dark:bg-slate-900/90 border border-slate-300 dark:border-gray-800 space-y-3 shadow-sm">
+                  <h4 className="text-xs font-bold text-slate-900 dark:text-slate-200 flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                     Path Constraints & QoS Rules
                   </h4>
 
                   <div className="space-y-2.5">
                     <div>
-                      <label className="block text-[11px] text-gray-400 mb-1">Max Latency Constraint</label>
+                      <label className="block text-[11px] text-slate-700 dark:text-gray-400 mb-1 font-medium">Max Latency Constraint</label>
                       <select
                         value={manualMaxLatency}
                         onChange={(e) => setManualMaxLatency(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-gray-200 focus:outline-none"
+                        className="w-full px-3 py-1.5 rounded bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-gray-200 focus:outline-none font-medium"
                       >
                         <option value="15">Max Latency &le; 15 ms</option>
                         <option value="30">Max Latency &le; 30 ms</option>
@@ -385,12 +385,12 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
                       </select>
                     </div>
 
-                    <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer pt-1">
+                    <label className="flex items-center gap-2 text-xs text-slate-800 dark:text-gray-300 cursor-pointer pt-1 font-medium">
                       <input
                         type="checkbox"
                         checked={manualExcludeCongested}
                         onChange={(e) => setManualExcludeCongested(e.target.checked)}
-                        className="rounded bg-slate-950 border-slate-800 text-amber-500 accent-amber-500"
+                        className="rounded bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-800 text-amber-600 accent-amber-500"
                       />
                       Loại trừ các link đang bị nghẽn (Exclude Congested Links)
                     </label>
@@ -398,11 +398,11 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
                 </div>
 
                 {/* Info Verification Warning Box */}
-                <div className="p-3.5 rounded-xl bg-blue-950/20 border border-blue-500/30 text-xs text-blue-200 flex items-start gap-2.5">
-                  <AlertTriangle className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                <div className="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-500/30 text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
                   <div>
                     <span className="font-bold">Kiểm tra trước khi áp dụng:</span>
-                    <p className="text-[11px] text-blue-300/80 mt-0.5 leading-relaxed">
+                    <p className="text-[11px] text-blue-800 dark:text-blue-300/80 mt-0.5 leading-relaxed font-medium">
                       Cần xác minh tuyến tồn tại, các link còn đủ dung lượng, chính sách định tuyến và khả năng hỗ trợ của controller.
                     </p>
                   </div>
@@ -411,15 +411,15 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
             </div>
 
             {/* Action Buttons: Apply & Cancel */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-gray-800">
-              <span className="text-[11px] text-gray-400 font-mono">
-                Status: {manualStatus === 'APPLYING' ? <span className="text-amber-400 animate-pulse font-bold">Verifying OpenFlow Route...</span> : manualStatus === 'SUCCESS' ? <span className="text-emerald-400 font-bold">Policy Applied</span> : <span className="text-gray-400">Idle / Ready</span>}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-gray-800">
+              <span className="text-[11px] text-slate-700 dark:text-gray-400 font-mono font-medium">
+                Status: {manualStatus === 'APPLYING' ? <span className="text-amber-600 dark:text-amber-400 animate-pulse font-bold">Verifying OpenFlow Route...</span> : manualStatus === 'SUCCESS' ? <span className="text-emerald-600 dark:text-emerald-400 font-bold">Policy Applied</span> : <span className="text-slate-600 dark:text-gray-400">Idle / Ready</span>}
               </span>
 
               <div className="flex items-center gap-3">
                 <button
                   onClick={handleCancelManual}
-                  className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-gray-300 font-bold text-xs border border-slate-700 transition"
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-800 dark:text-gray-300 font-bold text-xs border border-slate-300 dark:border-slate-700 transition"
                 >
                   Hủy bỏ (Cancel)
                 </button>
@@ -447,7 +447,7 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
 
         <div className="p-4 rounded-xl bg-slate-950 font-mono text-xs text-slate-300 border border-slate-800 space-y-1.5">
           <div className="text-emerald-400 font-bold">[SDN_ORCHESTRATOR] Active Path: {activePath} | Policy: {activePolicy}</div>
-          <div className="text-cyan-300">OpenFlow 1.3 Command: OFPT_FLOW_MOD (dpid=0000000000000007, table_id=0, priority=100, actions=output:{activePath === 'BACKUP' ? 3 : 2})</div>
+          <div className="text-cyan-300">OpenFlow 1.3 Command: OFPT_FLOW_MOD (dpid=0000000000000012 [Edge SW A], priority=100, match=in_port:1, actions=output:{activePath === 'BACKUP' ? 3 : 2} [WAN {activePath === 'BACKUP' ? 'Path B / Backup (s16/s17)' : 'Path A (s15)'}])</div>
           {lastActionMsg && <div className="text-amber-300 pt-1 border-t border-slate-800 font-sans">{lastActionMsg}</div>}
         </div>
       </div>

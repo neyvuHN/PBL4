@@ -16,12 +16,13 @@ export const DeviceUtilizationTable: React.FC<DeviceUtilizationTableProps> = ({
   bandwidth,
 }) => {
   const devices = [
-    { name: 'Switch S15 (WAN1 Path A)', role: 'SDN WAN Switch', ip: '10.0.0.15', dpid: '0000..0015', availability: 100, util: activePath === 'PRIMARY' ? 35 : 10, status: 'Online' },
-    { name: 'Switch S16 (WAN2 Path B)', role: 'SDN WAN Switch', ip: '10.0.0.16', dpid: '0000..0016', availability: 100, util: activePath === 'PRIMARY' ? Math.min(98, Math.round((bandwidth / 50) * 100)) : 5, status: activePath === 'PRIMARY' && bandwidth > 40 ? 'High Load' : 'Online' },
-    { name: 'Switch S17 (WAN3 Backup)', role: 'SDN WAN Switch', ip: '10.0.0.17', dpid: '0000..0017', availability: 100, util: activePath === 'BACKUP' ? Math.min(98, Math.round((bandwidth / 10) * 100)) : 2, status: activePath === 'BACKUP' ? 'Active Route' : 'Idle' },
-    { name: 'Core Switch S7 (Main)', role: 'Core SDN SW1', ip: '10.0.0.7', dpid: '0000..0007', availability: 100, util: 42, status: 'Online' },
+    { name: 'Switch S15 (WAN1 Path A)', role: 'SDN WAN Switch', ip: '10.0.0.15', dpid: '0000..0015', availability: 100, util: activePath === 'PRIMARY' ? Math.min(99, Math.round((bandwidth / 20) * 100)) : 8, status: activePath === 'PRIMARY' ? (bandwidth > 18 ? 'High Load' : 'Active Route') : 'Standby' },
+    { name: 'Switch S16 (WAN2 Path B)', role: 'SDN WAN Switch', ip: '10.0.0.16', dpid: '0000..0016', availability: 100, util: activePath === 'BACKUP' ? Math.min(99, Math.round((bandwidth / 50) * 100)) : 5, status: activePath === 'BACKUP' ? (bandwidth > 40 ? 'High Load' : 'Active Route') : 'Standby' },
+    { name: 'Switch S17 (WAN3 Backup)', role: 'SDN WAN Switch', ip: '10.0.0.17', dpid: '0000..0017', availability: 100, util: activePath === 'BACKUP' ? Math.min(99, Math.round((bandwidth / 10) * 100)) : 2, status: activePath === 'BACKUP' ? 'Active Route' : 'Idle' },
+    { name: 'Edge Switch S12 (Site A)', role: 'SDN Edge Switch', ip: '10.0.0.12', dpid: '0000..0012', availability: 100, util: bandwidth > 0 ? Math.min(99, Math.round((bandwidth / 100) * 100)) : 15, status: 'Online' },
+    { name: 'Core Switch S7 (Main Core)', role: 'Core SDN SW1', ip: '10.0.0.7', dpid: '0000..0007', availability: 100, util: 42, status: 'Online' },
     { name: 'DC Switch S9 (Public DC)', role: 'DC SDN SW1', ip: '10.0.0.9', dpid: '0000..0009', availability: 100, util: 58, status: 'Online' },
-    { name: 'TrafGen Site A (h_traf_a)', role: 'Traffic Generator', ip: '10.0.5.30', dpid: 'Host', availability: 100, util: isSpikeActive ? 95 : 12, status: isSpikeActive ? 'Traffic Surge' : 'Normal' },
+    { name: 'TrafGen Site A (h_traf_a)', role: 'Traffic Generator', ip: '10.0.5.30', dpid: 'Host', availability: 100, util: bandwidth > 15 || isSpikeActive ? 95 : 12, status: bandwidth > 15 || isSpikeActive ? 'Traffic Surge' : 'Normal' },
   ];
 
   return (

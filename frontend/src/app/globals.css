@@ -3,30 +3,244 @@
 @tailwind utilities;
 
 :root {
-  --background: #090d16;
+  --background: #080d1a;
   --foreground: #f3f4f6;
+}
+
+.light,
+html.light,
+body.light {
+  --background: #f1f5f9;
+  --foreground: #0f172a;
+  background-color: #f1f5f9 !important;
+  color: #0f172a !important;
+}
+
+html.dark,
+body.dark {
+  background-color: #080d1a !important;
+  color: #f3f4f6 !important;
 }
 
 body {
   color: var(--foreground);
-  background: var(--background);
+  background-color: var(--background);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
   overflow-x: hidden;
+  transition: background-color 0.3s ease, color 0.3s ease;
 }
 
-/* Glassmorphism utilities */
+/* Glassmorphism utilities - Dark Mode (Default) */
 .glass-panel {
   background: rgba(17, 24, 39, 0.75);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+  transition: background 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
 }
 
 .glass-card {
   background: rgba(31, 41, 55, 0.6);
   backdrop-filter: blur(8px);
   border: 1px solid rgba(255, 255, 255, 0.06);
+  transition: background 0.3s ease, border-color 0.3s ease;
+}
+
+/* Glassmorphism utilities - Light Mode */
+.light .glass-panel {
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.06), 0 8px 10px -6px rgba(15, 23, 42, 0.03);
+}
+
+.light .glass-card {
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(8px);
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+/* Light Mode Text Overrides - High Contrast Readability */
+.light .text-slate-100,
+.light .text-slate-200,
+.light .text-gray-200,
+.light .text-gray-100 {
+  color: #0f172a !important;
+}
+
+.light .text-slate-300,
+.light .text-gray-300 {
+  color: #1e293b !important;
+}
+
+.light .text-gray-400,
+.light .text-slate-400 {
+  color: #334155 !important;
+}
+
+.light .text-gray-500,
+.light .text-slate-500 {
+  color: #475569 !important;
+}
+
+/* Colored Text Contrast Boost in Light Mode */
+.light .text-emerald-300,
+.light .text-emerald-400 {
+  color: #047857 !important;
+}
+
+.light .text-blue-300,
+.light .text-blue-400 {
+  color: #1d4ed8 !important;
+}
+
+.light .text-cyan-300,
+.light .text-cyan-400 {
+  color: #0369a1 !important;
+}
+
+.light .text-amber-300,
+.light .text-amber-400 {
+  color: #b45309 !important;
+}
+
+.light .text-purple-300,
+.light .text-purple-400 {
+  color: #6b21a8 !important;
+}
+
+.light .text-rose-300,
+.light .text-rose-400 {
+  color: #be123c !important;
+}
+
+.light .text-indigo-300,
+.light .text-indigo-400 {
+  color: #3730a3 !important;
+}
+
+/* Light Mode Background Overrides */
+.light .bg-slate-950,
+.light .bg-slate-950\/90,
+.light .bg-slate-950\/70,
+.light .bg-slate-950\/60,
+.light .bg-slate-900,
+.light .bg-slate-900\/90,
+.light .bg-slate-900\/80,
+.light .bg-slate-900\/60,
+.light .bg-slate-900\/50,
+.light .bg-slate-900\/40,
+.light .bg-slate-800,
+.light .bg-slate-800\/80,
+.light .bg-slate-800\/60,
+.light .bg-slate-800\/50,
+.light .bg-slate-700,
+.light .bg-gray-800 {
+  background-color: #f8fafc !important;
+}
+
+/* Container accent backgrounds in Light Mode */
+.light .bg-blue-950\/70,
+.light .bg-blue-950\/20,
+.light .bg-blue-950\/10 {
+  background-color: #eff6ff !important;
+  border-color: #bfdbfe !important;
+}
+
+.light .bg-indigo-950\/10 {
+  background-color: #eef2ff !important;
+  border-color: #c7d2fe !important;
+}
+
+.light .bg-purple-950\/20 {
+  background-color: #f3e8ff !important;
+  border-color: #e9d5ff !important;
+}
+
+.light .bg-rose-950\/20 {
+  background-color: #fff1f2 !important;
+  border-color: #fecdd3 !important;
+}
+
+/* Light Mode Border Overrides */
+.light .border-slate-800,
+.light .border-slate-800\/80,
+.light .border-slate-800\/60,
+.light .border-slate-700,
+.light .border-gray-800,
+.light .border-gray-700,
+.light .border-gray-900 {
+  border-color: #cbd5e1 !important;
+}
+
+/* Light Mode Inputs, Selects & Modals */
+.light input,
+.light select,
+.light textarea {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.light select option {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+
+.light input::placeholder,
+.light textarea::placeholder {
+  color: #64748b !important;
+}
+
+/* Table Light Mode Adjustments */
+.light table th {
+  background-color: #f1f5f9 !important;
+  color: #0f172a !important;
+  font-weight: 700 !important;
+  border-bottom: 2px solid #cbd5e1 !important;
+}
+
+.light table td {
+  color: #0f172a !important;
+  border-color: #e2e8f0 !important;
+}
+
+.light table tr:hover {
+  background-color: #f8fafc !important;
+}
+
+/* Heatmap Tiles Light Mode Overrides */
+.light .bg-emerald-500\/20,
+.light .bg-emerald-500\/10 {
+  background-color: #d1fae5 !important;
+  border-color: #6ee7b7 !important;
+  color: #065f46 !important;
+}
+
+.light .bg-amber-500\/25,
+.light .bg-amber-500\/10 {
+  background-color: #fef3c7 !important;
+  border-color: #fcd34d !important;
+  color: #92400e !important;
+}
+
+.light .bg-blue-500\/25,
+.light .bg-blue-500\/10 {
+  background-color: #dbeafe !important;
+  border-color: #93c5fd !important;
+  color: #1e40af !important;
+}
+
+.light .bg-rose-500\/30,
+.light .bg-rose-500\/20,
+.light .bg-rose-500\/10 {
+  background-color: #ffe4e6 !important;
+  border-color: #fca5a5 !important;
+  color: #991b1b !important;
 }
 
 /* Glow effects */
@@ -56,6 +270,10 @@ body {
   background: rgba(15, 23, 42, 0.6);
 }
 
+.light ::-webkit-scrollbar-track {
+  background: rgba(226, 232, 240, 0.8);
+}
+
 ::-webkit-scrollbar-thumb {
   background: rgba(59, 130, 246, 0.4);
   border-radius: 4px;
@@ -64,3 +282,4 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(59, 130, 246, 0.7);
 }
+

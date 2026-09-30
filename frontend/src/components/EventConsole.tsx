@@ -10,39 +10,39 @@ interface EventConsoleProps {
 
 export const EventConsole: React.FC<EventConsoleProps> = ({ logs }) => {
   return (
-    <div className="glass-panel p-4 rounded-xl border border-gray-800 flex flex-col h-[320px]">
-      <div className="flex items-center justify-between mb-3 border-b border-gray-800 pb-2">
-        <h2 className="text-sm font-bold text-gray-200 flex items-center gap-2">
-          <Terminal className="w-4 h-4 text-emerald-400" />
+    <div className="glass-panel p-4 rounded-xl border border-slate-200 dark:border-gray-800 flex flex-col h-[320px] shadow-sm">
+      <div className="flex items-center justify-between mb-3 border-b border-slate-200 dark:border-gray-800 pb-2">
+        <h2 className="text-sm font-bold text-slate-900 dark:text-gray-200 flex items-center gap-2">
+          <Terminal className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           SDN Controller & AI Orchestration Log Console
         </h2>
-        <span className="text-[11px] text-gray-500 font-mono">
+        <span className="text-[11px] text-slate-500 dark:text-gray-500 font-mono font-medium">
           {logs.length} events logged
         </span>
       </div>
 
       <div className="flex-1 overflow-y-auto space-y-2 pr-1 font-mono text-xs">
         {logs.map(log => {
-          let badgeColor = 'bg-blue-500/10 text-blue-400 border-blue-500/30';
+          let badgeColor = 'bg-blue-100 text-blue-900 border-blue-300 dark:bg-blue-500/10 dark:text-blue-400 dark:border-blue-500/30';
           let Icon = Info;
 
           if (log.type === 'WARNING') {
-            badgeColor = 'bg-rose-500/10 text-rose-400 border-rose-500/30';
+            badgeColor = 'bg-rose-100 text-rose-900 border-rose-300 dark:bg-rose-500/10 dark:text-rose-400 dark:border-rose-500/30';
             Icon = AlertTriangle;
           } else if (log.type === 'ORCHESTRATE') {
-            badgeColor = 'bg-amber-500/10 text-amber-400 border-amber-500/30';
+            badgeColor = 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/30';
             Icon = Zap;
           } else if (log.type === 'SUCCESS') {
-            badgeColor = 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30';
+            badgeColor = 'bg-emerald-100 text-emerald-900 border-emerald-300 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/30';
             Icon = CheckCircle2;
           }
 
           return (
             <div
               key={log.id}
-              className="p-2.5 rounded-lg bg-slate-950/70 border border-gray-800/80 flex items-start gap-2.5 transition-all hover:border-gray-700"
+              className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-gray-800/80 flex items-start gap-2.5 transition-all hover:border-slate-300 dark:hover:border-gray-700"
             >
-              <span className="text-[10px] text-gray-500 whitespace-nowrap pt-0.5">
+              <span className="text-[10px] text-slate-500 dark:text-gray-500 whitespace-nowrap pt-0.5 font-semibold">
                 [{log.timestamp}]
               </span>
 
@@ -52,11 +52,11 @@ export const EventConsole: React.FC<EventConsoleProps> = ({ logs }) => {
               </span>
 
               <div className="flex-1">
-                <p className="text-gray-200 font-semibold text-[11px] leading-tight">
+                <p className="text-slate-900 dark:text-gray-200 font-bold text-[11px] leading-tight">
                   {log.message}
                 </p>
                 {log.details && (
-                  <p className="text-gray-400 text-[10px] mt-1 leading-relaxed">
+                  <p className="text-slate-600 dark:text-gray-400 text-[10px] mt-1 leading-relaxed font-medium">
                     {log.details}
                   </p>
                 )}
