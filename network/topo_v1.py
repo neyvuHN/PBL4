@@ -15,6 +15,7 @@ Tệp Python mô phỏng sơ đồ mạng Mininet dựa trên mã PlantUML chu�
 """
 
 import sys
+import os
 
 # Đảm bảo in Tiếng Việt trên Windows console không bị lỗi charmap codec
 if hasattr(sys.stdout, 'reconfigure'):
@@ -32,7 +33,28 @@ try:
     from mininet.log import setLogLevel, info
 except ImportError:
     # Hỗ trợ chạy thử hoặc xem thông tin trên môi trường không có Mininet (Windows)
-    Topo = object
+    class Topo:
+        def __init__(self, *args, **kwargs):
+            self._switches = []
+            self._hosts = []
+            self._links = []
+            self.build(*args, **kwargs)
+        def addSwitch(self, name, **opts):
+            self._switches.append(name)
+            return name
+        def addHost(self, name, **opts):
+            self._hosts.append(name)
+            return name
+        def addLink(self, node1, node2, **opts):
+            self._links.append((node1, node2))
+            return (node1, node2)
+        def switches(self):
+            return self._switches
+        def hosts(self):
+            return self._hosts
+        def links(self):
+            return self._links
+
     Mininet = None
     RemoteController = None
     OVSKernelSwitch = None
@@ -96,8 +118,12 @@ class PBL4ComplexTopoV1(Topo):
         s_core1 = self.addSwitch('s7', dpid='0000000000000007') # Core SDN Switch 1
         s_core2 = self.addSwitch('s8', dpid='0000000000000008') # Core SDN Switch 2
 
+        # Bổ sung Host DPI
+        h_dpi = self.addHost('h_dpi', ip='10.0.7.10/8', mac='00:00:00:00:07:10')
+
         self.addLink(s_main_access, s_core1, bw=1000, delay='1ms')
         self.addLink(s_main_access, s_core2, bw=1000, delay='1ms')
+        self.addLink(h_dpi, s_core1, bw=1000, delay='1ms') # Nối DPI vào s7
 
         # ----------------------------------------------------------------------
         # 4. MAIN DATA CENTER
@@ -202,6 +228,15 @@ topos = {
 }
 
 
+def setup_port_mirroring():
+    # Mirror toàn bộ port trên s7 đẩy sang port nối với h_dpi (ví dụ: s7-eth3)
+    os.system("ovs-vsctl -- set Bridge s7 mirrors=@m -- --id=@s7-eth3 get Port s7-eth3 -- --id=@m create Mirror name=dpi_mirror select-all=true output-port=@s7-eth3")
+
+def start_dpi(net):
+    h_dpi = net.get('h_dpi')
+    if h_dpi:
+        h_dpi.cmd('python3 network/dpi_engine.py &')
+
 def create_topology():
     """Khởi chạy mạng Mininet topo_v1 kết nối với Ryu Controller."""
     if Mininet is None:
@@ -234,6 +269,10 @@ def create_topology():
 
     info('*** Đang khởi chạy Mininet Network...\n')
     net.start()
+
+    # Cấu hình Port Mirroring và khởi chạy DPI Engine
+    setup_port_mirroring()
+    start_dpi(net)
 
     info(f'*** Đã kết nối thành công tới Ryu SDN Controller tại {CONTROLLER_IP}:{CONTROLLER_PORT}\n')
     info('*** Bắt đầu CLI giao diện Mininet...\n')
