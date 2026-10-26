@@ -17,7 +17,7 @@ Dự án được chuẩn hóa và phân chia thành **5 phân hệ chức năng
 │   └── checkpoints/              # File weights mô hình đã train (.pt / .onnx)
 │
 ├── network/                      # Phân hệ Giả lập Mạng (Network Member)
-│   ├── topo.py                   # Script khởi tạo topology mạng Mininet (Primary & Backup Paths)
+│   ├── topo_v1.py                # Script khởi tạo topology mạng Mininet (17 Switches & WAN)
 │   ├── traffic_generator.py      # Script chạy iPerf3 / Scapy tạo lưu lượng động
 │   └── config.py                 # Cấu hình IP, Port, băng thông mặc định & ngưỡng chuyển mạch
 │
@@ -120,11 +120,11 @@ ryu-manager controller/ryu_app.py --verbose
 Lưu ý: Yêu cầu môi trường Linux/WSL2 có quyền `root` (sudo) và đã cài đặt Mininet & iPerf3.
 
 ```bash
-# 1. Khởi tạo Topology Mininet 2 nhánh
-sudo python3 -m network.topo
+# 1. Khởi tạo Topology Mininet 17 Switches (topo_v1)
+sudo PYTHONPATH=. python3 topo_v1.py
 
-# 2. Sinh lưu lượng tải đột biến trên Host h2
-python3 -m network.traffic_generator
+# 2. Sinh lưu lượng tải đột biến trong Mininet CLI
+mininet> h_traf_a iperf3 -c 10.0.4.11 -u -b 65M -t 60
 ```
 
 ---

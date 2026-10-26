@@ -65,15 +65,15 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
   });
 
   return (
-    <div className="glass-panel p-6 rounded-xl border border-gray-800 shadow-2xl">
+    <div className="glass-panel p-6 rounded-xl border border-slate-200 dark:border-gray-800 shadow-2xl">
       {/* Header & Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-6 border-b border-gray-800 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-6 border-b border-slate-200 dark:border-gray-800 pb-4">
         <div>
-          <h2 className="text-lg font-bold text-slate-100 flex items-center gap-2">
-            <Server className="w-5 h-5 text-blue-400" />
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Server className="w-5 h-5 text-blue-600 dark:text-blue-400" />
             Devices & Links Inventory (Full OpenFlow DPID Registry)
           </h2>
-          <p className="text-xs text-gray-400 mt-1">
+          <p className="text-xs text-slate-600 dark:text-gray-400 mt-1 font-medium">
             Danh sách quản lý toàn bộ {allDevices.length} Switches, Routers, Firewalls và Server Hosts thuộc topo_v1
           </p>
         </div>
@@ -81,22 +81,22 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
         {/* Search & Zone Filter */}
         <div className="flex items-center gap-3">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-slate-500 dark:text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
               placeholder="Search Name, IP, DPID..."
-              className="pl-8 pr-4 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 placeholder-gray-500 focus:outline-none focus:border-blue-500 w-56"
+              className="pl-8 pr-4 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-200 placeholder-slate-400 dark:placeholder-gray-500 focus:outline-none focus:border-blue-500 w-56 font-medium"
             />
           </div>
 
-          <div className="flex items-center gap-1 bg-slate-900 border border-slate-700 rounded-lg p-1 text-xs">
-            <Filter className="w-3.5 h-3.5 text-gray-400 ml-1.5" />
+          <div className="flex items-center gap-1 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-1 text-xs">
+            <Filter className="w-3.5 h-3.5 text-slate-500 dark:text-gray-400 ml-1.5" />
             <select
               value={filterZone}
               onChange={e => setFilterZone(e.target.value)}
-              className="bg-transparent text-gray-200 text-xs focus:outline-none pr-2 cursor-pointer"
+              className="bg-transparent text-slate-900 dark:text-gray-200 text-xs focus:outline-none pr-2 cursor-pointer font-medium"
             >
               <option value="ALL">All Zones</option>
               <option value="DMZ">DMZ / Edge</option>
@@ -110,53 +110,53 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
       </div>
 
       {/* Device Table */}
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
         <table className="w-full text-left border-collapse">
           <thead>
-            <tr className="border-b border-slate-800 text-xs text-gray-400 uppercase tracking-wider bg-slate-950/70">
-              <th className="py-3 px-4">Device Name</th>
-              <th className="py-3 px-4">Role</th>
-              <th className="py-3 px-4">IP Address</th>
-              <th className="py-3 px-4">OpenFlow DPID</th>
-              <th className="py-3 px-4">Zone</th>
-              <th className="py-3 px-4">Availability SLA</th>
-              <th className="py-3 px-4">Interface Load %</th>
-              <th className="py-3 px-4 text-right">Status</th>
+            <tr className="border-b border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-gray-400 uppercase tracking-wider bg-slate-100 dark:bg-slate-950/70">
+              <th className="py-3 px-4 font-bold">Device Name</th>
+              <th className="py-3 px-4 font-bold">Role</th>
+              <th className="py-3 px-4 font-bold">IP Address</th>
+              <th className="py-3 px-4 font-bold">OpenFlow DPID</th>
+              <th className="py-3 px-4 font-bold">Zone</th>
+              <th className="py-3 px-4 font-bold">Availability SLA</th>
+              <th className="py-3 px-4 font-bold">Interface Load %</th>
+              <th className="py-3 px-4 text-right font-bold">Status</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/80 text-xs font-mono">
+          <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80 text-xs font-mono">
             {filteredDevices.map(dev => {
-              let statusBadge = 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30';
+              let statusBadge = 'bg-emerald-100 text-emerald-900 border-emerald-300 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/30';
               if (dev.status === 'Surge Src' || dev.status === 'Traffic Surge' || dev.status === 'High Load') {
-                statusBadge = 'bg-rose-500/10 text-rose-400 border-rose-500/30 animate-pulse';
+                statusBadge = 'bg-rose-100 text-rose-900 border-rose-300 dark:bg-rose-500/10 dark:text-rose-400 dark:border-rose-500/30 animate-pulse';
               } else if (dev.status === 'Active Route' || dev.status === 'Active Backup') {
-                statusBadge = 'bg-amber-500/10 text-amber-400 border-amber-500/30';
+                statusBadge = 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/30';
               }
 
               return (
-                <tr key={dev.id} className="hover:bg-slate-900/60 transition">
-                  <td className="py-2.5 px-4 font-semibold text-slate-200">{dev.name}</td>
-                  <td className="py-2.5 px-4 text-gray-400 font-sans">{dev.role}</td>
-                  <td className="py-2.5 px-4 text-emerald-400">{dev.ip}</td>
-                  <td className="py-2.5 px-4 text-cyan-300">{dev.dpid}</td>
-                  <td className="py-2.5 px-4 text-amber-300 font-sans text-[11px]">{dev.zone}</td>
+                <tr key={dev.id} className="hover:bg-slate-50 dark:hover:bg-slate-900/60 transition">
+                  <td className="py-2.5 px-4 font-bold text-slate-900 dark:text-slate-200">{dev.name}</td>
+                  <td className="py-2.5 px-4 text-slate-600 dark:text-gray-400 font-sans font-medium">{dev.role}</td>
+                  <td className="py-2.5 px-4 text-emerald-700 dark:text-emerald-400 font-bold">{dev.ip}</td>
+                  <td className="py-2.5 px-4 text-cyan-700 dark:text-cyan-300 font-bold">{dev.dpid}</td>
+                  <td className="py-2.5 px-4 text-amber-700 dark:text-amber-300 font-sans text-[11px] font-bold">{dev.zone}</td>
                   <td className="py-2.5 px-4">
                     <div className="flex items-center gap-2">
-                      <div className="w-16 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                      <div className="w-16 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                         <div className="h-full bg-emerald-500" style={{ width: `${dev.availability}%` }} />
                       </div>
-                      <span className="text-emerald-400 font-bold text-[10px]">{dev.availability}%</span>
+                      <span className="text-emerald-700 dark:text-emerald-400 font-bold text-[10px]">{dev.availability}%</span>
                     </div>
                   </td>
                   <td className="py-2.5 px-4">
                     <div className="flex items-center gap-2">
-                      <div className="w-20 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                      <div className="w-20 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                         <div
                           className={`h-full ${dev.util > 80 ? 'bg-rose-500' : dev.util > 50 ? 'bg-amber-500' : 'bg-blue-500'}`}
                           style={{ width: `${dev.util}%` }}
                         />
                       </div>
-                      <span>{dev.util}%</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">{dev.util}%</span>
                     </div>
                   </td>
                   <td className="py-2.5 px-4 text-right font-sans">

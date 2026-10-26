@@ -33,9 +33,10 @@ system_state = {
 
 async def ryu_polling_loop():
     """Vòng lặp tự động đọc chỉ số từ Ryu Controller (cổng 8080) và cập nhật system_state."""
+    log_counter = 0
     while True:
         try:
-            telemetry = monitor_instance.get_network_telemetry()
+            telemetry = await asyncio.to_thread(monitor_instance.get_network_telemetry)
             if telemetry.get("is_connected"):
                 bw = telemetry.get("max_bandwidth_mbps", 0.0)
                 system_state["status"] = "online"
@@ -67,9 +68,18 @@ async def ryu_polling_loop():
                         system_state["active_path"] = "PRIMARY"
                         flow_manager_instance.reroute_path(dpid="1", target_port=2)
                         flow_manager_instance.reroute_path(dpid="12", target_port=2)
-        except Exception:
-            pass
-        await asyncio.sleep(1.0)
+
+                log_counter += 1
+                if log_counter % 2 == 0:  # In log thông số mỗi 1 giây
+                    sw_cnt = telemetry.get("active_switches", 0)
+                    print(f"[Backend Telemetry] BW: {bw:.2f} Mbps | Pred: {predicted:.2f} Mbps | Path: {system_state['active_path']} | Switches: {sw_cnt}", flush=True)
+            else:
+                log_counter += 1
+                if log_counter % 4 == 0:  # In cảnh báo chưa kết nối Ryu mỗi 2 giây
+                    print("[Backend Telemetry] Warning: Ryu Controller (http://localhost:8080) not connected yet.", flush=True)
+        except Exception as e:
+            print(f"[Backend Telemetry Error] {e}", flush=True)
+        await asyncio.sleep(0.5)
 
 
 @router.get("/status", response_model=NetworkStatusResponse)

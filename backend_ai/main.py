@@ -3,6 +3,15 @@ Backend Entry Point: FastAPI Application
 Khởi chạy hệ thống điều phối mạng tự trị và cung cấp REST API/WebSocket cho Frontend Web NOC.
 """
 
+import sys
+
+# Ensure UTF-8 output on Windows console
+if hasattr(sys.stdout, 'reconfigure'):
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+
 import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI

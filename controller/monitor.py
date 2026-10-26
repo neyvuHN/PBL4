@@ -6,6 +6,7 @@ Thu thập số liệu thống kê OpenFlow (Flow stats, Port stats, Byte count,
 import time
 import requests
 from typing import Dict, Any, List
+from concurrent.futures import ThreadPoolExecutor
 
 
 class ControllerMonitor:
@@ -13,30 +14,43 @@ class ControllerMonitor:
 
     def __init__(self, ryu_base_url: str = "http://localhost:8080"):
         self.base_url = ryu_base_url
-        self.prev_bytes_map: Dict[str, int] = {}
-        self.prev_time_map: Dict[str, float] = {}
+        self.session = requests.Session()
+        self.prev_port_map: Dict[str, tuple] = {}  # key: "dpid_port", val: (rx_bytes, tx_bytes, time)
         self.prev_byte_count = 0
         self.prev_timestamp = time.time()
         self.is_connected = False
+        self.cached_switches: List[str] = []
+        self.last_switches_fetch: float = 0.0
+        self.active_dpids: List[str] = []
+        self.last_full_scan: float = 0.0
 
     def get_switches(self) -> List[str]:
-        """Lấy danh sách các DPID của Switch đang kết nối tới Ryu Controller."""
+        """Lấy danh sách các DPID của Switch đang kết nối tới Ryu Controller (cache 5s)."""
+        now = time.time()
+        if now - self.last_switches_fetch < 5.0 and self.cached_switches:
+            return self.cached_switches
+
         url = f"{self.base_url}/stats/switches"
         try:
-            res = requests.get(url, timeout=1.5)
+            res = self.session.get(url, timeout=1.5)
             if res.status_code == 200:
                 switches = res.json()
                 if isinstance(switches, list) and len(switches) > 0:
-                    return [str(s) for s in switches]
+                    self.cached_switches = [str(s) for s in switches]
+                    self.last_switches_fetch = now
+                    return self.cached_switches
         except Exception:
             pass
-        return [str(i) for i in range(1, 18)]
+        fallback = [str(i) for i in range(1, 18)]
+        self.cached_switches = fallback
+        self.last_switches_fetch = now
+        return fallback
 
     def get_port_stats(self, dpid: str = "1") -> List[Dict[str, Any]]:
         """Lấy thông số Port Stats từ OpenFlow Switch."""
         url = f"{self.base_url}/stats/port/{dpid}"
         try:
-            res = requests.get(url, timeout=1.5)
+            res = self.session.get(url, timeout=1.5)
             if res.status_code == 200:
                 data = res.json()
                 if isinstance(data, dict):
@@ -53,34 +67,57 @@ class ControllerMonitor:
         return []
 
     def get_network_telemetry(self) -> Dict[str, Any]:
-        """Thu thập chỉ số băng thông đỉnh thực tế từ tất cả các Switch trong mạng."""
-        switches = self.get_switches()
+        """Thu thập chỉ số băng thông đỉnh thực tế từ tất cả các Port của Switch (Per-Port Delta)."""
         now = time.time()
+        if now - self.last_full_scan > 10.0 or not self.active_dpids:
+            switches = self.get_switches()
+            self.last_full_scan = now
+        else:
+            switches = self.active_dpids
+
         max_bw = 0.0
         active_switch_count = 0
+        new_active_dpids = []
 
-        for dpid in switches:
-            port_stats = self.get_port_stats(dpid)
+        def fetch_switch_stats(dpid_str: str):
+            return dpid_str, self.get_port_stats(dpid_str)
+
+        with ThreadPoolExecutor(max_workers=min(len(switches), 16)) as executor:
+            stats_results = list(executor.map(fetch_switch_stats, switches))
+
+        for dpid, port_stats in stats_results:
             if port_stats:
                 active_switch_count += 1
-                total_bytes = sum(
-                    stat.get("rx_bytes", 0) + stat.get("tx_bytes", 0)
-                    for stat in port_stats
-                    if str(stat.get("port_no")) not in ("4294967294", "LOCAL")
-                )
-                prev_bytes = self.prev_bytes_map.get(dpid, 0)
-                prev_time = self.prev_time_map.get(dpid, now)
-                dt = max(0.1, now - prev_time)
+                if dpid not in new_active_dpids:
+                    new_active_dpids.append(dpid)
 
-                if prev_bytes > 0 and total_bytes >= prev_bytes:
-                    bytes_delta = total_bytes - prev_bytes
-                    # Chia 2 vì tổng rx + tx trên cả 2 đầu liên kết
-                    mbps = round(((bytes_delta * 8) / (dt * 1e6)) / 2.0, 2)
-                    if mbps > max_bw:
-                        max_bw = mbps
+                for stat in port_stats:
+                    port_no = str(stat.get("port_no", ""))
+                    if port_no in ("4294967294", "LOCAL", "LOCAL_PORT", ""):
+                        continue
 
-                self.prev_bytes_map[dpid] = total_bytes
-                self.prev_time_map[dpid] = now
+                    rx_bytes = stat.get("rx_bytes", 0)
+                    tx_bytes = stat.get("tx_bytes", 0)
+                    port_key = f"{dpid}_{port_no}"
+
+                    if port_key in self.prev_port_map:
+                        prev_rx, prev_tx, prev_t = self.prev_port_map[port_key]
+                        dt = max(0.1, now - prev_t)
+
+                        if rx_bytes >= prev_rx and tx_bytes >= prev_tx:
+                            rx_delta = rx_bytes - prev_rx
+                            tx_delta = tx_bytes - prev_tx
+                            rx_mbps = round((rx_delta * 8.0) / (dt * 1e6), 2)
+                            tx_mbps = round((tx_delta * 8.0) / (dt * 1e6), 2)
+                            port_mbps = max(rx_mbps, tx_mbps)
+
+                            if port_mbps > max_bw:
+                                max_bw = port_mbps
+
+                    self.prev_port_map[port_key] = (rx_bytes, tx_bytes, now)
+
+        if new_active_dpids:
+            self.active_dpids = new_active_dpids
 
         self.is_connected = (active_switch_count > 0)
         return {
