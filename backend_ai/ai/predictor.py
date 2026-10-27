@@ -4,8 +4,16 @@ Nạp mô hình đã huấn luyện từ checkpoint (`data/checkpoints/`) và ch
 """
 
 import os
+import sys
 import torch
 from typing import List
+
+if hasattr(sys.stdout, 'reconfigure'):
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+
 from backend_ai.ai.model import LSTMForecaster
 
 
@@ -16,6 +24,7 @@ class TrafficPredictor:
         self.checkpoint_path = checkpoint_path
         self.model = LSTMForecaster()
         self.model.eval()
+        self.has_checkpoint = False
         self._load_weights()
 
     def _load_weights(self):
@@ -23,27 +32,37 @@ class TrafficPredictor:
         if os.path.exists(self.checkpoint_path):
             try:
                 self.model.load_state_dict(torch.load(self.checkpoint_path))
-                print(f"[AI Predictor] Đã nạp thành công checkpoint từ {self.checkpoint_path}")
+                self.has_checkpoint = True
+                print(f"[AI Predictor] Loaded checkpoint from {self.checkpoint_path}")
             except Exception as e:
-                print(f"[AI Predictor] Lỗi khi nạp checkpoint: {e}. Sử dụng mô hình khởi tạo mặc định.")
+                print(f"[AI Predictor] Error loading checkpoint: {e}. Using heuristic mode.")
         else:
-            print(f"[AI Predictor] Chưa tìm thấy checkpoint tại {self.checkpoint_path}, chạy chế độ dự báo Heuristic.")
+            print(f"[AI Predictor] Checkpoint not found at {self.checkpoint_path}, running in Heuristic mode.")
 
     def predict(self, recent_sequence: List[float]) -> float:
         """Thực hiện suy luận (Inference) từ chuỗi băng thông gần nhất."""
         if not recent_sequence:
-            return 25.0
+            return 0.0
 
-        # Nếu có đủ độ dài dữ liệu, sử dụng PyTorch tensor
-        try:
-            seq_tensor = torch.tensor(recent_sequence, dtype=torch.float32).unsqueeze(0).unsqueeze(-1)
-            with torch.no_grad():
-                pred = self.model(seq_tensor).item()
-                return max(0.0, round(float(pred), 2))
-        except Exception:
-            # Fallback heuristic calculation: Trung bình trượt + nhiễu nhẹ
-            avg_bw = sum(recent_sequence) / len(recent_sequence)
-            return round(avg_bw * 1.05, 2)
+        last_bw = recent_sequence[-1]
+
+        if self.has_checkpoint:
+            try:
+                seq_tensor = torch.tensor(recent_sequence, dtype=torch.float32).unsqueeze(0).unsqueeze(-1)
+                with torch.no_grad():
+                    pred = self.model(seq_tensor).item()
+                    return max(0.0, round(float(pred), 1))
+            except Exception:
+                pass
+
+        # Heuristic Predictor (Moving Average + Trend Growth)
+        if len(recent_sequence) >= 2:
+            trend = (recent_sequence[-1] - recent_sequence[0]) / len(recent_sequence)
+        else:
+            trend = 0.0
+
+        predicted = last_bw + (trend * 1.5) + (2.5 if last_bw > 5.0 else 0.5)
+        return max(0.0, round(predicted, 1))
 
 
 # Singleton predictor instance

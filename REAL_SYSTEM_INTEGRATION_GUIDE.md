@@ -84,7 +84,7 @@ Tài liệu này hướng dẫn chi tiết cách kết nối bản **Prototype N
    * Copy 2 dòng lệnh sau dán vào tab mới:
    ```bash
    cd "/mnt/d/02_Coding_Workspaces/Learn/School/Semester 5/PBL4" (tùy thư mục mỗi người)
-   sudo PYTHONPATH=. python3 network/topo.py 
+   sudo PYTHONPATH=. python3 network/topo_v1.py 
    ```
 
 5. **Kiểm tra & Sinh lưu lượng trong Mininet CLI (Terminal 2)**:

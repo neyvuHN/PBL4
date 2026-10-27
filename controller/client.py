@@ -37,17 +37,12 @@ class ControllerClient:
         """Chạy vòng lặp đẩy dữ liệu liên tục."""
         print(f"[Controller Client] Bắt đầu vòng lặp telemetry tới {self.backend_url}...")
         while True:
-            port_stats = self.monitor.get_port_stats(dpid="1")
-            if self.monitor.is_connected and port_stats:
-                total_bytes = sum(
-                    stat.get("rx_bytes", 0)
-                    for stat in port_stats
-                    if str(stat.get("port_no")) not in ("4294967294", "LOCAL")
-                )
-                bw = self.monitor.calculate_throughput_mbps(total_bytes)
+            telemetry = self.monitor.get_network_telemetry()
+            if telemetry.get("is_connected"):
+                effective_bw = telemetry.get("max_bandwidth_mbps", 0.0)
+                port_stats = self.monitor.get_port_stats(dpid="12") or self.monitor.get_port_stats(dpid="1")
                 packet_loss = self.monitor.calculate_packet_loss(port_stats)
-                latency = self.monitor.calculate_latency_ms(throughput_mbps=bw, base_latency_ms=5.0, link_capacity_mbps=10.0)
-                effective_bw = bw
+                latency = self.monitor.calculate_latency_ms(throughput_mbps=effective_bw, base_latency_ms=5.0, link_capacity_mbps=50.0)
             else:
                 effective_bw = 0.0
                 packet_loss = 0.0
