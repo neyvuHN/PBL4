@@ -1,0 +1,158 @@
+"""
+Unit tests for Ryu Topology Discovery and Raw Topology Parsing (Phase 1).
+Tests both fallback mode and mock live Ryu REST responses.
+"""
+
+import unittest
+from unittest.mock import patch, MagicMock
+from controller.monitor import ControllerMonitor
+
+
+class TestRawTopology(unittest.TestCase):
+
+    def setUp(self):
+        self.monitor = ControllerMonitor()
+
+    def test_dpid_and_port_parsing(self):
+        """Kiểm tra độ chính xác của hàm chuẩn hóa DPID và Port."""
+        # Int DPID
+        hex_16, int_id, short_name = self.monitor._parse_dpid(12)
+        self.assertEqual(int_id, 12)
+        self.assertEqual(hex_16, "000000000000000c")
+        self.assertEqual(short_name, "s12")
+
+        # 16-hex string DPID
+        hex_16, int_id, short_name = self.monitor._parse_dpid("0000000000000010")
+        self.assertEqual(int_id, 16)
+        self.assertEqual(hex_16, "0000000000000010")
+        self.assertEqual(short_name, "s16")
+
+        # "s7" string format
+        hex_16, int_id, short_name = self.monitor._parse_dpid("s7")
+        self.assertEqual(int_id, 7)
+        self.assertEqual(hex_16, "0000000000000007")
+        self.assertEqual(short_name, "s7")
+
+        # Port parsing
+        self.assertEqual(self.monitor._parse_port(3), 3)
+        self.assertEqual(self.monitor._parse_port("3"), 3)
+        self.assertEqual(self.monitor._parse_port("00000003"), 3)
+        self.assertEqual(self.monitor._parse_port("0000000a"), 10)
+        self.assertEqual(self.monitor._parse_port("LOCAL"), -1)
+
+    def test_default_fallback_topology(self):
+        """Kiểm tra fallback topology khi chưa có kết nối tới Ryu."""
+        orig_url = self.monitor.base_url
+        self.monitor.base_url = "http://127.0.0.1:59999"
+        try:
+            topo = self.monitor.get_raw_topology(force_refresh=True)
+            self.assertFalse(topo["is_live_connected"])
+            self.assertTrue(topo["is_stale"])
+        finally:
+            self.monitor.base_url = orig_url
+        self.assertEqual(topo["raw_switches_count"], 17)
+        self.assertEqual(topo["raw_links_count"], 27)
+        self.assertGreaterEqual(topo["raw_hosts_count"], 14)
+
+        # Kiểm tra cấu trúc Switch
+        sw1 = next(s for s in topo["switches"] if s["name"] == "s1")
+        self.assertEqual(sw1["dpid_int"], 1)
+        self.assertEqual(sw1["dpid"], "0000000000000001")
+
+        # Kiểm tra link s12 - s16 (WAN2 Path B)
+        link_wan2 = next((l for l in topo["links"] if l["pair_key"] == "12-16"), None)
+        self.assertIsNotNone(link_wan2)
+        self.assertEqual(link_wan2["source"], "s12")
+        self.assertEqual(link_wan2["target"], "s16")
+
+    @patch("requests.Session.get")
+    def test_live_ryu_topology_parsing(self, mock_get):
+        """Giả lập phản hồi từ Ryu REST API để kiểm thử live discovery."""
+        mock_switches = [
+            {
+                "dpid": "000000000000000c",
+                "ports": [
+                    {"dpid": "000000000000000c", "port_no": "00000001", "name": "s12-eth1", "hw_addr": "00:00:00:00:00:12"},
+                    {"dpid": "000000000000000c", "port_no": "00000002", "name": "s12-eth2", "hw_addr": "00:00:00:00:00:12"},
+                    {"dpid": "000000000000000c", "port_no": "00000003", "name": "s12-eth3", "hw_addr": "00:00:00:00:00:12"}
+                ]
+            },
+            {
+                "dpid": "0000000000000010",
+                "ports": [
+                    {"dpid": "0000000000000010", "port_no": "00000001", "name": "s16-eth1", "hw_addr": "00:00:00:00:00:16"}
+                ]
+            }
+        ]
+
+        mock_links = [
+            {
+                "src": {"dpid": "000000000000000c", "port_no": "00000003", "name": "s12-eth3"},
+                "dst": {"dpid": "0000000000000010", "port_no": "00000001", "name": "s16-eth1"}
+            }
+        ]
+
+        mock_hosts = [
+            {
+                "mac": "00:00:00:00:05:30",
+                "ipv4": ["10.0.5.30"],
+                "port": {"dpid": "000000000000000c", "port_no": "00000001"}
+            }
+        ]
+
+        def side_effect(url, **kwargs):
+            resp = MagicMock()
+            resp.status_code = 200
+            if "/v1.0/topology/switches" in url:
+                resp.json.return_value = mock_switches
+            elif "/v1.0/topology/links" in url:
+                resp.json.return_value = mock_links
+            elif "/v1.0/topology/hosts" in url or "/v1.0/topology/custom_hosts" in url:
+                resp.json.return_value = mock_hosts
+            else:
+                resp.status_code = 404
+                resp.json.return_value = {}
+            return resp
+
+        mock_get.side_effect = side_effect
+
+        topo = self.monitor.get_raw_topology(force_refresh=True)
+
+        self.assertTrue(topo["is_live_connected"])
+        self.assertFalse(topo["is_stale"])
+        self.assertEqual(topo["raw_switches_count"], 2)
+        self.assertEqual(topo["raw_links_count"], 1)
+        self.assertEqual(topo["raw_hosts_count"], 1)
+
+        # Kiểm tra parse Switch s12
+        sw12 = next(s for s in topo["switches"] if s["name"] == "s12")
+        self.assertEqual(sw12["dpid_int"], 12)
+        self.assertEqual(len(sw12["ports"]), 3)
+
+        # Kiểm tra parse Link s12 <-> s16 (một chiều do mock chỉ có 1 hướng)
+        link = topo["links"][0]
+        self.assertEqual(link["source"], "s12")
+        self.assertEqual(link["target"], "s16")
+        self.assertEqual(link["src_port"], 3)
+        self.assertEqual(link["dst_port"], 1)
+        self.assertFalse(link["is_bidirectional"])
+
+        # Thêm chiều ngược lại s16 -> s12 để kiểm tra 2 chiều
+        mock_links.append({
+            "src": {"dpid": "0000000000000010", "port_no": "00000001", "name": "s16-eth1"},
+            "dst": {"dpid": "000000000000000c", "port_no": "00000003", "name": "s12-eth3"}
+        })
+        topo_bi = self.monitor.get_raw_topology(force_refresh=True)
+        self.assertEqual(topo_bi["raw_links_count"], 2)
+        self.assertTrue(topo_bi["links"][0]["is_bidirectional"])
+        self.assertTrue(topo_bi["links"][1]["is_bidirectional"])
+
+        # Kiểm tra parse Host
+        host = topo["hosts"][0]
+        self.assertEqual(host["mac"], "00:00:00:00:05:30")
+        self.assertEqual(host["attached_switch"], "s12")
+        self.assertEqual(host["attached_port"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

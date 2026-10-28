@@ -17,9 +17,51 @@ try:
     from ryu.controller.handler import MAIN_DISPATCHER, CONFIG_DISPATCHER, set_ev_cls
     from ryu.ofproto import ofproto_v1_3
     from ryu.lib.packet import packet, ethernet, arp, ipv4, ether_types
+    from ryu import cfg
+    CONF = cfg.CONF
+    try:
+        CONF.set_default('observe_links', True)
+    except Exception:
+        pass
 except ImportError:
     app_manager = None
     ofproto_v1_3 = None
+
+try:
+    from ryu.app.wsgi import ControllerBase, WSGIApplication, route, Response
+    import json
+    WSGI_AVAILABLE = True
+except ImportError:
+    WSGI_AVAILABLE = False
+
+
+if WSGI_AVAILABLE:
+    class SdnHostRestController(ControllerBase):
+        """REST Controller cung cấp danh sách host đã học qua ARP snooping phục vụ Topology Aggregator."""
+        def __init__(self, req, link, data, **config):
+            super(SdnHostRestController, self).__init__(req, link, data, **config)
+            self.controller_app = data['controller_app']
+
+        @route('sdn_custom_topology', '/v1.0/topology/custom_hosts', methods=['GET'])
+        def get_custom_hosts(self, req, **kwargs):
+            hosts = []
+            mac_to_ip = {v: k for k, v in self.controller_app.ip_to_mac.items()}
+            for mac, loc in self.controller_app.host_locations.items():
+                dpid, port = loc
+                ip = mac_to_ip.get(mac)
+                hosts.append({
+                    'mac': mac,
+                    'ipv4': [ip] if ip else [],
+                    'ipv6': [],
+                    'port': {
+                        'dpid': f"{int(dpid):016x}",
+                        'port_no': f"{int(port):08x}",
+                        'hw_addr': mac,
+                        'name': f"s{dpid}-eth{port}"
+                    }
+                })
+            body = json.dumps(hosts)
+            return Response(content_type='application/json', body=body)
 
 
 class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
@@ -28,10 +70,19 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
     Kiểm soát hoàn toàn luồng dữ liệu multi-switch với BFS Routing & ARP Proxy.
     """
     OFP_VERSIONS = [ofproto_v1_3.OFP_VERSION] if ofproto_v1_3 else []
+    _CONTEXTS = {
+        'wsgi': WSGIApplication
+    } if WSGI_AVAILABLE else {}
 
     def __init__(self, *args, **kwargs):
         if app_manager:
             super(AutonomousSdnController, self).__init__(*args, **kwargs)
+            if WSGI_AVAILABLE and 'wsgi' in kwargs:
+                wsgi = kwargs['wsgi']
+                try:
+                    wsgi.register(SdnHostRestController, {'controller_app': self})
+                except Exception as e:
+                    print(f"[Ryu SDN Controller] Lỗi đăng ký SdnHostRestController: {e}")
         print("[Ryu SDN Controller] Khởi tạo Bộ Điều Khiển SDN Tự Trị (Strict Zero-Flood Mode & Multi-Switch Routing)...")
 
         # Bảng Datapath kết nối: {dpid: datapath}
@@ -264,13 +315,16 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             src = eth.src
             dpid = datapath.id
 
-            # Học vị trí host linh hoạt
-            if src not in self.host_locations:
-                self.host_locations[src] = (dpid, in_port)
+            # Học và cập nhật vị trí host linh hoạt (hỗ trợ cả host mới xuất hiện lẫn host đổi cổng / Roaming)
+            self.host_locations[src] = (dpid, in_port)
 
             # XỬ LÝ GÓI ARP (SDN ARP PROXY)
             arp_pkt = pkt.get_protocol(arp.arp)
             if arp_pkt:
+                # Dynamic ARP Snooping: Học IP -> MAC
+                if arp_pkt.src_ip and src:
+                    self.ip_to_mac[arp_pkt.src_ip] = src
+
                 target_ip = arp_pkt.dst_ip
                 target_mac = self.ip_to_mac.get(target_ip) or (dst if dst != 'ff:ff:ff:ff:ff:ff' else None)
 
@@ -296,6 +350,11 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     return
                 return
 
+            # Dynamic IP Snooping: Cập nhật IP nguồn vào bảng ip_to_mac
+            ip_pkt = pkt.get_protocol(ipv4.ipv4)
+            if ip_pkt and ip_pkt.src and src:
+                self.ip_to_mac[ip_pkt.src] = src
+
             # XỬ LÝ GÓI IP UNICAST & THIẾT LẬP ROUTE DỌC TUYẾN MẠNG
             if dst in self.host_locations:
                 target_dpid, target_port = self.host_locations[dst]
@@ -320,4 +379,4 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
 
 if __name__ == "__main__":
-    print("[Ryu Controller Main] Script này được khởi chạy qua lệnh: ryu-manager controller/ryu_app.py ryu.app.ofctl_rest")
+    print("[Ryu Controller Main] Script này được khởi chạy qua lệnh: ryu-manager controller/ryu_app.py ryu.app.ofctl_rest ryu.app.rest_topology")

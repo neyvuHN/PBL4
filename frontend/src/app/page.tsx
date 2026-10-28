@@ -12,6 +12,7 @@ import { AiPredictionView } from '@/components/AiPredictionView';
 import { TrafficEngineeringView } from '@/components/TrafficEngineeringView';
 import { SettingsModal } from '@/components/SettingsModal';
 import { NetworkMetric, LogEntry, RoutingPath, PolicyMode, ActivePolicy } from '@/lib/simulator';
+import { TopologyData } from '@/lib/defaultTopology';
 
 interface NetworkState {
   history: NetworkMetric[];
@@ -22,6 +23,7 @@ interface NetworkState {
   activePolicy: ActivePolicy;
   primaryCapacity: number;
   backupCapacity: number;
+  topology?: TopologyData;
 }
 
 export default function Home() {
@@ -153,6 +155,7 @@ export default function Home() {
               predictedBandwidth={latestMetric.predictedBandwidth}
               isSpikeActive={state.isSpikeActive}
               mode={state.mode}
+              topology={state.topology}
             />
           </div>
 
@@ -177,6 +180,7 @@ export default function Home() {
               predictedBandwidth={latestMetric.predictedBandwidth}
               isSpikeActive={state.isSpikeActive}
               mode={state.mode}
+              topology={state.topology}
             />
           </div>
 

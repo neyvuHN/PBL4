@@ -1,0 +1,343 @@
+{
+  "version": "1.0.0",
+  "description": "Enterprise Network Topology Metadata Specification for PBL4 SDN Orchestrator",
+  "zones": {
+    "DMZ": {
+      "display_name": "DMZ / Internet Edge",
+      "order": 1,
+      "color_theme": "blue",
+      "description": "Vùng biên tiếp nhận lưu lượng từ người dùng Internet và Firewall"
+    },
+    "REMOTE_A": {
+      "display_name": "Remote Branch Site A",
+      "order": 2,
+      "color_theme": "emerald",
+      "description": "Chi nhánh A bao gồm máy trạm nhân viên và nguồn traffic spike"
+    },
+    "REMOTE_B": {
+      "display_name": "Remote Branch Site B",
+      "order": 2,
+      "color_theme": "purple",
+      "description": "Chi nhánh B phụ trách khối văn phòng phụ trợ"
+    },
+    "WAN": {
+      "display_name": "SDN Multipath WAN",
+      "order": 3,
+      "color_theme": "amber",
+      "description": "Hạ tầng truyền dẫn liên kết chi nhánh với trung tâm dữ liệu"
+    },
+    "MAIN_OFFICE": {
+      "display_name": "Main Site Core LAN",
+      "order": 4,
+      "color_theme": "indigo",
+      "description": "Mạng lõi trụ sở chính và các phòng ban HR, Sales, IT"
+    },
+    "DATA_CENTER": {
+      "display_name": "Enterprise Data Center",
+      "order": 5,
+      "color_theme": "cyan",
+      "description": "Khu vực máy chủ ứng dụng, ERP, Database nội bộ"
+    },
+    "UNASSIGNED": {
+      "display_name": "Discovered / Unassigned Zone",
+      "order": 6,
+      "color_theme": "gray",
+      "description": "Vùng đệm chứa các thiết bị mới tự động phát hiện chưa phân loại"
+    }
+  },
+  "devices": {
+    "1": {
+      "dpid": "0000000000000001",
+      "label": "ISP / Internet GW",
+      "sublabel": "Edge S1",
+      "type": "switch",
+      "zone": "DMZ",
+      "tier": 1
+    },
+    "2": {
+      "dpid": "0000000000000002",
+      "label": "Edge Router",
+      "sublabel": "Gateway S2",
+      "type": "switch",
+      "zone": "DMZ",
+      "tier": 2
+    },
+    "3": {
+      "dpid": "0000000000000003",
+      "label": "Firewall Gateway",
+      "sublabel": "Security S3",
+      "type": "firewall",
+      "zone": "DMZ",
+      "tier": 3,
+      "is_critical": true
+    },
+    "4": {
+      "dpid": "0000000000000004",
+      "label": "OVS Edge SW",
+      "sublabel": "DMZ Switch S4",
+      "type": "switch",
+      "zone": "DMZ",
+      "tier": 4
+    },
+    "5": {
+      "dpid": "0000000000000005",
+      "label": "Load Balancer",
+      "sublabel": "Reverse Proxy S5",
+      "type": "lb",
+      "zone": "DMZ",
+      "tier": 5
+    },
+    "6": {
+      "dpid": "0000000000000006",
+      "label": "Office Access SW",
+      "sublabel": "LAN S6",
+      "type": "switch",
+      "zone": "MAIN_OFFICE",
+      "tier": 1
+    },
+    "7": {
+      "dpid": "0000000000000007",
+      "label": "Core SDN SW1",
+      "sublabel": "Master Core",
+      "type": "core",
+      "zone": "MAIN_OFFICE",
+      "tier": 3,
+      "is_critical": true
+    },
+    "8": {
+      "dpid": "0000000000000008",
+      "label": "Core SDN SW2",
+      "sublabel": "Backup Core",
+      "type": "core",
+      "zone": "MAIN_OFFICE",
+      "tier": 3,
+      "is_critical": true
+    },
+    "9": {
+      "dpid": "0000000000000009",
+      "label": "DC SDN SW1",
+      "sublabel": "Public Services",
+      "type": "core",
+      "zone": "DATA_CENTER",
+      "tier": 2,
+      "is_critical": true
+    },
+    "10": {
+      "dpid": "0000000000000010",
+      "label": "DC SDN SW2",
+      "sublabel": "Internal Services",
+      "type": "core",
+      "zone": "DATA_CENTER",
+      "tier": 2,
+      "is_critical": true
+    },
+    "11": {
+      "dpid": "0000000000000011",
+      "label": "Access SW A",
+      "sublabel": "Site A S11",
+      "type": "switch",
+      "zone": "REMOTE_A",
+      "tier": 1
+    },
+    "12": {
+      "dpid": "0000000000000012",
+      "label": "Edge SW A",
+      "sublabel": "WAN Ingress S12",
+      "type": "switch",
+      "zone": "REMOTE_A",
+      "tier": 2
+    },
+    "13": {
+      "dpid": "0000000000000013",
+      "label": "Access SW B",
+      "sublabel": "Site B S13",
+      "type": "switch",
+      "zone": "REMOTE_B",
+      "tier": 1
+    },
+    "14": {
+      "dpid": "0000000000000014",
+      "label": "Edge SW B",
+      "sublabel": "WAN Ingress S14",
+      "type": "switch",
+      "zone": "REMOTE_B",
+      "tier": 2
+    },
+    "15": {
+      "dpid": "0000000000000015",
+      "label": "WAN1 (Path A)",
+      "sublabel": "20Mbps • 20ms",
+      "type": "wan",
+      "zone": "WAN",
+      "tier": 2
+    },
+    "16": {
+      "dpid": "0000000000000016",
+      "label": "WAN2 (Path B)",
+      "sublabel": "50Mbps • 10ms",
+      "type": "wan",
+      "zone": "WAN",
+      "tier": 2
+    },
+    "17": {
+      "dpid": "0000000000000017",
+      "label": "WAN3 (Backup)",
+      "sublabel": "10Mbps • 30ms",
+      "type": "wan",
+      "zone": "WAN",
+      "tier": 2
+    },
+    "ext_usr": {
+      "label": "External User",
+      "sublabel": "Internet Client",
+      "type": "host",
+      "zone": "DMZ",
+      "ip": "10.0.1.10",
+      "mac": "00:00:00:00:01:10"
+    },
+    "ext_traf": {
+      "label": "Ext Traffic Gen",
+      "sublabel": "Surge Src",
+      "type": "host",
+      "zone": "DMZ",
+      "ip": "10.0.1.20",
+      "mac": "00:00:00:00:01:20"
+    },
+    "h_hr": {
+      "label": "HR Workstation",
+      "sublabel": "Employee LAN",
+      "type": "host",
+      "zone": "MAIN_OFFICE",
+      "ip": "10.0.3.10",
+      "mac": "00:00:00:00:03:10"
+    },
+    "h_sales": {
+      "label": "Sales Workstation",
+      "sublabel": "Employee LAN",
+      "type": "host",
+      "zone": "MAIN_OFFICE",
+      "ip": "10.0.3.20",
+      "mac": "00:00:00:00:03:20"
+    },
+    "h_it": {
+      "label": "IT Workstation",
+      "sublabel": "Employee LAN",
+      "type": "host",
+      "zone": "MAIN_OFFICE",
+      "ip": "10.0.3.30",
+      "mac": "00:00:00:00:03:30"
+    },
+    "h_web1": {
+      "label": "Web Server 1",
+      "sublabel": "Public HTTP",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.0.4.11",
+      "mac": "00:00:00:00:04:11"
+    },
+    "h_web2": {
+      "label": "Web Server 2",
+      "sublabel": "Public HTTP",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.0.4.12",
+      "mac": "00:00:00:00:04:12"
+    },
+    "h_app": {
+      "label": "App Server",
+      "sublabel": "API Backend",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.0.4.13",
+      "mac": "00:00:00:00:04:13"
+    },
+    "h_db": {
+      "label": "Database Server",
+      "sublabel": "PostgreSQL Master",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.0.4.21",
+      "mac": "00:00:00:00:04:21"
+    },
+    "h_erp": {
+      "label": "ERP Server",
+      "sublabel": "Internal Core",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.0.4.22",
+      "mac": "00:00:00:00:04:22"
+    },
+    "h_fileser": {
+      "label": "File Server",
+      "sublabel": "NFS Storage",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.0.4.23",
+      "mac": "00:00:00:00:04:23"
+    },
+    "h_a1": {
+      "label": "Employee A1",
+      "sublabel": "Branch Site A",
+      "type": "host",
+      "zone": "REMOTE_A",
+      "ip": "10.0.5.10",
+      "mac": "00:00:00:00:05:10"
+    },
+    "h_a2": {
+      "label": "Employee A2",
+      "sublabel": "Branch Site A",
+      "type": "host",
+      "zone": "REMOTE_A",
+      "ip": "10.0.5.20",
+      "mac": "00:00:00:00:05:20"
+    },
+    "h_traf_a": {
+      "label": "TrafGen A",
+      "sublabel": "Spike Src A",
+      "type": "host",
+      "zone": "REMOTE_A",
+      "ip": "10.0.5.30",
+      "mac": "00:00:00:00:05:30"
+    },
+    "h_b1": {
+      "label": "Employee B1",
+      "sublabel": "Branch Site B",
+      "type": "host",
+      "zone": "REMOTE_B",
+      "ip": "10.0.6.10",
+      "mac": "00:00:00:00:06:10"
+    },
+    "h_b2": {
+      "label": "Employee B2",
+      "sublabel": "Branch Site B",
+      "type": "host",
+      "zone": "REMOTE_B",
+      "ip": "10.0.6.20",
+      "mac": "00:00:00:00:06:20"
+    },
+    "h_traf_b": {
+      "label": "TrafGen B",
+      "sublabel": "Spike Src B",
+      "type": "host",
+      "zone": "REMOTE_B",
+      "ip": "10.0.6.30",
+      "mac": "00:00:00:00:06:30"
+    }
+  },
+  "link_profiles": {
+    "12-15": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_PRIMARY_A" },
+    "12-16": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_PRIMARY_B" },
+    "12-17": { "bandwidth": "10M", "delay": "30ms", "role": "WAN_BACKUP" },
+    "14-15": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_BRANCH_B_A" },
+    "14-16": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_BRANCH_B_B" },
+    "14-17": { "bandwidth": "10M", "delay": "30ms", "role": "WAN_BRANCH_B_BACKUP" },
+    "15-7": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_CORE1" },
+    "15-8": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_CORE2" },
+    "16-7": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_CORE1" },
+    "16-8": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_CORE2" },
+    "17-7": { "bandwidth": "10M", "delay": "30ms", "role": "WAN_CORE1" },
+    "17-8": { "bandwidth": "10M", "delay": "30ms", "role": "WAN_CORE2" },
+    "default_access": { "bandwidth": "100M", "delay": "1ms", "role": "ACCESS" },
+    "default_core": { "bandwidth": "1000M", "delay": "0.1ms", "role": "CORE" }
+  }
+}

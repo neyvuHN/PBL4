@@ -4,7 +4,7 @@ Chuẩn hóa dữ liệu JSON đầu vào / đầu ra cho Telemetry, Prediction,
 """
 
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import Optional, List, Dict
 
 
 class TelemetryData(BaseModel):
@@ -44,3 +44,70 @@ class NetworkStatusResponse(BaseModel):
     active_path: str
     mode: str
     surge_active: bool = False
+
+
+# ==============================================================================
+# Dynamic Topology Schemas (Phase 2 - Section 5 API Contract)
+# ==============================================================================
+
+class ZoneInfo(BaseModel):
+    """Thông tin phân vùng logic mạng."""
+    id: str
+    name: str
+    order: int
+    color: str
+    description: Optional[str] = None
+
+
+class TopologyNode(BaseModel):
+    """Thông tin thiết bị mạng sau khi hợp nhất Ryu Discovery + Metadata."""
+    id: str
+    dpid: Optional[str] = None
+    label: str
+    sublabel: Optional[str] = ""
+    type: str = "switch"  # host | switch | core | firewall | lb | server | wan
+    zone: str = "UNASSIGNED"
+    tier: Optional[int] = 1
+    status: str = "online"
+    ip: Optional[str] = None
+    mac: Optional[str] = None
+    load_percent: Optional[float] = 0.0
+    is_unconfigured: bool = False
+    warning_message: Optional[str] = None
+    is_critical: Optional[bool] = False
+
+
+class TopologyLink(BaseModel):
+    """Thông tin liên kết đường truyền mạng."""
+    id: str
+    source: str
+    target: str
+    src_port: Optional[int] = None
+    dst_port: Optional[int] = None
+    capacity: str = "100M"
+    delay: Optional[str] = "1ms"
+    current_traffic_mbps: float = 0.0
+    is_congested: bool = False
+    is_bidirectional: bool = True
+
+
+class ActiveFlowPath(BaseModel):
+    """Đường đi luồng lưu lượng hiện thời do AI Policy Engine điều phối."""
+    flow_id: str
+    source: str
+    target: str
+    links: List[Dict[str, str]]
+    state: str = "NORMAL"
+    highlight_color: str = "#3b82f6"
+
+
+class TopologyResponse(BaseModel):
+    """Payload đồ thị thống nhất trả về cho Frontend Web NOC (/api/network/topology)."""
+    timestamp: float
+    is_live_connected: bool
+    is_stale: bool = False
+    zones: List[ZoneInfo]
+    warnings: List[str] = []
+    nodes: List[TopologyNode]
+    links: List[TopologyLink]
+    active_flow_paths: List[ActiveFlowPath] = []

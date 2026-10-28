@@ -5,10 +5,12 @@ Cung cấp RESTful APIs phục vụ SDN Controller và Web Dashboard Frontend Ne
 
 import asyncio
 from fastapi import APIRouter
-from typing import Dict, Any, List
-from backend_ai.schemas import TelemetryData, ControlRequest, NetworkStatusResponse, PredictionResponse
+from backend_ai.schemas import (
+    TelemetryData, ControlRequest, NetworkStatusResponse, PredictionResponse, TopologyResponse
+)
 from backend_ai.ai.predictor import predictor_instance
 from backend_ai.decision.policy import policy_engine
+from backend_ai.services.topology_service import topology_service
 from controller.monitor import ControllerMonitor
 from controller.flow_manager import FlowManager
 
@@ -16,6 +18,7 @@ router = APIRouter(prefix="/api/network", tags=["Network Telemetry & Control"])
 
 monitor_instance = ControllerMonitor()
 flow_manager_instance = FlowManager()
+topology_service.monitor = monitor_instance
 
 # Bộ nhớ tạm in-memory theo dõi trạng thái hệ thống
 system_state = {
@@ -95,6 +98,20 @@ def get_network_status():
         mode=system_state["mode"],
         surge_active=system_state["surge_active"]
     )
+
+
+@router.get("/topology", response_model=TopologyResponse)
+def get_network_topology(force_refresh: bool = False):
+    """
+    Lấy bức tranh đồ thị mạng động thống nhất (Unified Dynamic Topology Graph).
+    Hợp nhất đồ thị vật lý thô từ Ryu LLDP/ARP với Semantic Metadata và AI Policy Engine.
+    """
+    topo = topology_service.get_unified_topology(
+        active_path=system_state["active_path"],
+        current_bandwidth=system_state["current_bandwidth"],
+        force_refresh=force_refresh
+    )
+    return topo
 
 
 @router.post("/telemetry")

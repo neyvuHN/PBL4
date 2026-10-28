@@ -1,11 +1,11 @@
-"""
-AI Inference Predictor Module
-Nạp mô hình đã huấn luyện từ checkpoint (`data/checkpoints/`) và chạy dự báo real-time.
-"""
-
 import os
 import sys
-import torch
+try:
+    import torch
+    TORCH_AVAILABLE = True
+except ImportError:
+    torch = None
+    TORCH_AVAILABLE = False
 from typing import List
 
 if hasattr(sys.stdout, 'reconfigure'):
@@ -29,7 +29,7 @@ class TrafficPredictor:
 
     def _load_weights(self):
         """Nạp trọng số mô hình từ checkpoint nếu tồn tại."""
-        if os.path.exists(self.checkpoint_path):
+        if TORCH_AVAILABLE and os.path.exists(self.checkpoint_path):
             try:
                 self.model.load_state_dict(torch.load(self.checkpoint_path))
                 self.has_checkpoint = True
@@ -37,7 +37,7 @@ class TrafficPredictor:
             except Exception as e:
                 print(f"[AI Predictor] Error loading checkpoint: {e}. Using heuristic mode.")
         else:
-            print(f"[AI Predictor] Checkpoint not found at {self.checkpoint_path}, running in Heuristic mode.")
+            print(f"[AI Predictor] Checkpoint not found or PyTorch unavailable, running in Heuristic mode.")
 
     def predict(self, recent_sequence: List[float]) -> float:
         """Thực hiện suy luận (Inference) từ chuỗi băng thông gần nhất."""

@@ -1,17 +1,41 @@
 import { NextResponse } from 'next/server';
 import { simulator } from '@/lib/simulator';
+import { getDefaultTopology, TopologyData } from '@/lib/defaultTopology';
 
 export async function GET() {
+  let topologyData: TopologyData | null = null;
+
   try {
-    const res = await fetch('http://localhost:8000/api/network/status', { cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
+    const [statusRes, topoRes] = await Promise.all([
+      fetch('http://localhost:8000/api/network/status', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(1500),
+      }),
+      fetch('http://localhost:8000/api/network/topology', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(1500),
+      }),
+    ]);
+
+    if (statusRes.ok) {
+      const data = await statusRes.json();
       simulator.pushRealMetric(data);
+    }
+
+    if (topoRes.ok) {
+      topologyData = await topoRes.json();
     }
   } catch (err) {
     // Nếu Python Backend offline, tự động fallback về simulator local
   }
-  return NextResponse.json(simulator.getState());
+
+  const state = simulator.getState();
+  const finalTopology = topologyData || getDefaultTopology(state.activePath);
+
+  return NextResponse.json({
+    ...state,
+    topology: finalTopology,
+  });
 }
 
 export async function POST(request: Request) {

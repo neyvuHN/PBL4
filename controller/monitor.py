@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 
 class ControllerMonitor:
-    """Module thu thập chỉ số mạng từ Ryu Controller REST API."""
+    """Module thu thập chỉ số mạng và khám phá đồ thị topology từ Ryu Controller REST API."""
 
     def __init__(self, ryu_base_url: str = "http://localhost:8080"):
         self.base_url = ryu_base_url
@@ -24,11 +24,361 @@ class ControllerMonitor:
         self.active_dpids: List[str] = []
         self.last_full_scan: float = 0.0
 
+        # Cache cho Topology Discovery
+        self.cached_topology: Dict[str, Any] | None = None
+        self.last_topology_fetch: float = 0.0
+        self.topology_cache_ttl: float = 2.0  # Giới hạn gọi REST 2 giây/lần tránh quá tải Controller
+
+    def _parse_dpid(self, val: Any) -> tuple[str, int, str]:
+        """
+        Chuẩn hóa DPID sang (hex_16, int_id, short_name).
+        Hỗ trợ: int 1, chuỗi hex '0000000000000001', '0x1', 's1', chuỗi thập phân '1'.
+        """
+        if val is None:
+            return "0000000000000000", 0, "s0"
+
+        if isinstance(val, int):
+            # Ryu OpenFlow DPID integers 16..23 map to switches s10..s17 in topo_v1.py
+            if 16 <= val <= 23:
+                sw_num = val - 6
+                return f"{val:016x}", sw_num, f"s{sw_num}"
+            return f"{val:016x}", val, f"s{val}"
+
+        s = str(val).strip()
+        if '-' in s:
+            s = s.split('-')[0]
+
+        if s.lower().startswith("s") and s[1:].isdigit():
+            num = int(s[1:])
+            return f"{num:016x}", num, f"s{num}"
+
+        try:
+            int_val = int(s, 16)
+            return f"{int_val:016x}", int_val, f"s{int_val}"
+        except Exception:
+            pass
+
+        try:
+            int_val = int(s)
+            return f"{int_val:016x}", int_val, f"s{int_val}"
+        except Exception:
+            return s, 0, f"s_{s}"
+
+    def _parse_port(self, val: Any) -> int:
+        """Chuẩn hóa Port sang số nguyên (xử lý cả dạng hex '00000001' và decimal int)."""
+        if val is None:
+            return 0
+        if isinstance(val, int):
+            return val
+        s = str(val).strip()
+        if s in ("LOCAL", "LOCAL_PORT", "4294967294", "fffffffe"):
+            return -1
+        try:
+            if s.startswith("0x") or (len(s) == 8 and all(c in "0123456789abcdefABCDEF" for c in s)):
+                return int(s, 16)
+            return int(s)
+        except Exception:
+            return 0
+
+    def get_topology_switches(self) -> List[Dict[str, Any]]:
+        """Lấy danh sách các Switch và Port từ endpoint /v1.0/topology/switches của ryu.app.rest_topology."""
+        url = f"{self.base_url}/v1.0/topology/switches"
+        try:
+            res = self.session.get(url, timeout=1.5)
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, list) and len(data) > 0:
+                    return data
+        except Exception:
+            pass
+
+        # Fallback sang /stats/switches từ ofctl_rest nếu rest_topology chưa sẵn sàng
+        url_stats = f"{self.base_url}/stats/switches"
+        try:
+            res = self.session.get(url_stats, timeout=1.5)
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, list) and len(data) > 0:
+                    sw_list = []
+                    for s in data:
+                        hex_d, int_d, _ = self._parse_dpid(s)
+                        sw_list.append({"dpid": hex_d, "ports": []})
+                    return sw_list
+        except Exception:
+            pass
+
+        return []
+
+    def get_topology_links(self) -> List[Dict[str, Any]]:
+        """Lấy danh sách liên kết giữa các Switch từ endpoint /v1.0/topology/links."""
+        url = f"{self.base_url}/v1.0/topology/links"
+        try:
+            res = self.session.get(url, timeout=1.5)
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, list):
+                    return data
+        except Exception:
+            pass
+        return []
+
+    def get_topology_hosts(self) -> List[Dict[str, Any]]:
+        """Lấy danh sách Host từ /v1.0/topology/hosts hoặc custom ARP cache /v1.0/topology/custom_hosts."""
+        hosts = []
+        # 1. Thử custom ARP cache từ AutonomousSdnController
+        url_custom = f"{self.base_url}/v1.0/topology/custom_hosts"
+        try:
+            res = self.session.get(url_custom, timeout=1.5)
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, list) and len(data) > 0:
+                    hosts.extend(data)
+        except Exception:
+            pass
+
+        # 2. Thử endpoint chuẩn của ryu.app.rest_topology
+        url_std = f"{self.base_url}/v1.0/topology/hosts"
+        try:
+            res = self.session.get(url_std, timeout=1.5)
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, list):
+                    existing_macs = {h.get("mac") for h in hosts}
+                    for h in data:
+                        if h.get("mac") not in existing_macs:
+                            hosts.append(h)
+        except Exception:
+            pass
+
+        return hosts
+
+    def get_default_fallback_topology(self) -> Dict[str, Any]:
+        """Tạo dữ liệu Topology dự phòng chuẩn hóa (topo_v1: 17 switches, 27 links, 14 hosts)."""
+        now = time.time()
+        switches = []
+        for i in range(1, 18):
+            switches.append({
+                "dpid": f"{i:016d}",
+                "dpid_int": i,
+                "name": f"s{i}",
+                "ports": []
+            })
+
+        # Danh sách 27 liên kết switch <-> switch chuẩn theo topo_v1.py
+        raw_links_spec = [
+            (1, 3, 2, 1), (2, 2, 3, 1), (3, 2, 4, 1), (4, 2, 5, 1),
+            (5, 2, 9, 5), (5, 3, 10, 5), (6, 4, 7, 1), (6, 5, 8, 1),
+            (7, 2, 9, 6), (7, 3, 10, 6), (8, 2, 9, 7), (8, 3, 10, 7),
+            (9, 4, 10, 4), (11, 4, 12, 1), (13, 4, 14, 1),
+            (12, 2, 15, 1), (12, 3, 16, 1), (12, 4, 17, 1),
+            (14, 2, 15, 2), (14, 3, 16, 2), (14, 4, 17, 2),
+            (15, 3, 7, 4), (15, 4, 8, 4),
+            (16, 3, 7, 5), (16, 4, 8, 5),
+            (17, 3, 7, 6), (17, 4, 8, 6),
+        ]
+        links = []
+        for u, u_port, v, v_port in raw_links_spec:
+            links.append({
+                "id": f"link_s{u}_p{u_port}_s{v}_p{v_port}",
+                "pair_key": f"{min(u, v)}-{max(u, v)}",
+                "source": f"s{u}",
+                "target": f"s{v}",
+                "src_dpid": f"{u:016d}",
+                "src_dpid_int": u,
+                "src_port": u_port,
+                "src_name": f"s{u}-eth{u_port}",
+                "dst_dpid": f"{v:016d}",
+                "dst_dpid_int": v,
+                "dst_port": v_port,
+                "dst_name": f"s{v}-eth{v_port}",
+                "is_bidirectional": True
+            })
+
+        # Danh sách 14 host chuẩn theo topo_v1.py
+        hosts_spec = [
+            ("00:00:00:00:01:10", ["10.0.1.10"], 1, 1),
+            ("00:00:00:00:01:20", ["10.0.1.20"], 1, 2),
+            ("00:00:00:00:03:10", ["10.0.3.10"], 6, 1),
+            ("00:00:00:00:03:20", ["10.0.3.20"], 6, 2),
+            ("00:00:00:00:03:30", ["10.0.3.30"], 6, 3),
+            ("00:00:00:00:04:11", ["10.0.4.11"], 9, 1),
+            ("00:00:00:00:04:12", ["10.0.4.12"], 9, 2),
+            ("00:00:00:00:04:13", ["10.0.4.13"], 9, 3),
+            ("00:00:00:00:04:21", ["10.0.4.21"], 10, 1),
+            ("00:00:00:00:04:22", ["10.0.4.22"], 10, 2),
+            ("00:00:00:00:04:23", ["10.0.4.23"], 10, 3),
+            ("00:00:00:00:05:10", ["10.0.5.10"], 11, 1),
+            ("00:00:00:00:05:20", ["10.0.5.20"], 11, 2),
+            ("00:00:00:00:05:30", ["10.0.5.30"], 11, 3),
+            ("00:00:00:00:06:10", ["10.0.6.10"], 13, 1),
+            ("00:00:00:00:06:20", ["10.0.6.20"], 13, 2),
+            ("00:00:00:00:06:30", ["10.0.6.30"], 13, 3),
+        ]
+        hosts = []
+        for mac, ips, dp_int, port_no in hosts_spec:
+            hosts.append({
+                "mac": mac,
+                "ipv4": ips,
+                "attached_switch": f"s{dp_int}",
+                "attached_dpid": f"{dp_int:016d}",
+                "attached_dpid_int": dp_int,
+                "attached_port": port_no
+            })
+
+        return {
+            "timestamp": now,
+            "is_live_connected": False,
+            "is_stale": True,
+            "switches": switches,
+            "links": links,
+            "hosts": hosts,
+            "raw_switches_count": len(switches),
+            "raw_links_count": len(links),
+            "raw_hosts_count": len(hosts)
+        }
+
+    def get_raw_topology(self, force_refresh: bool = False) -> Dict[str, Any]:
+        """
+        Khám phá đồ thị mạng thô từ Ryu REST Topology API (/v1.0/topology/switches, /v1.0/topology/links).
+        Bổ sung Zero-Config Fallback & Cache Topology nếu Ryu Controller chưa sẵn sàng hoặc bị mất kết nối.
+        """
+        now = time.time()
+        if not force_refresh and self.cached_topology and (now - self.last_topology_fetch < self.topology_cache_ttl):
+            return self.cached_topology
+
+        raw_switches = self.get_topology_switches()
+        raw_links = self.get_topology_links()
+        raw_hosts = self.get_topology_hosts()
+
+        if raw_switches:
+            self.is_connected = True
+            normalized_switches = []
+            for sw in raw_switches:
+                hex_dpid, int_dpid, sw_name = self._parse_dpid(sw.get("dpid"))
+                ports = []
+                for p in sw.get("ports", []):
+                    p_no = self._parse_port(p.get("port_no"))
+                    if p_no > 0:
+                        ports.append({
+                            "port_no": p_no,
+                            "name": p.get("name", f"{sw_name}-eth{p_no}"),
+                            "hw_addr": p.get("hw_addr", "")
+                        })
+                normalized_switches.append({
+                    "dpid": hex_dpid,
+                    "dpid_int": int_dpid,
+                    "name": sw_name,
+                    "ports": ports
+                })
+
+            # Tập hợp các cặp (src_int, dst_int) để kiểm tra tính đối xứng 2 chiều (Bidirectional Link Validation)
+            link_pairs = set()
+            for lk in raw_links:
+                s_d = self._parse_dpid(lk.get("src", {}).get("dpid"))[1]
+                d_d = self._parse_dpid(lk.get("dst", {}).get("dpid"))[1]
+                link_pairs.add((s_d, d_d))
+
+            normalized_links = []
+            for lk in raw_links:
+                src_obj = lk.get("src", {})
+                dst_obj = lk.get("dst", {})
+                src_hex, src_int, src_name = self._parse_dpid(src_obj.get("dpid"))
+                dst_hex, dst_int, dst_name = self._parse_dpid(dst_obj.get("dpid"))
+                src_port = self._parse_port(src_obj.get("port_no"))
+                dst_port = self._parse_port(dst_obj.get("port_no"))
+
+                u = min(src_int, dst_int)
+                v = max(src_int, dst_int)
+                link_id = f"link_s{src_int}_p{src_port}_s{dst_int}_p{dst_port}"
+                is_bidirectional = (dst_int, src_int) in link_pairs
+
+                normalized_links.append({
+                    "id": link_id,
+                    "pair_key": f"{u}-{v}",
+                    "source": src_name,
+                    "target": dst_name,
+                    "src_dpid": src_hex,
+                    "src_dpid_int": src_int,
+                    "src_port": src_port,
+                    "src_name": src_obj.get("name", f"{src_name}-eth{src_port}"),
+                    "dst_dpid": dst_hex,
+                    "dst_dpid_int": dst_int,
+                    "dst_port": dst_port,
+                    "dst_name": dst_obj.get("name", f"{dst_name}-eth{dst_port}"),
+                    "is_bidirectional": is_bidirectional
+                })
+
+            normalized_hosts = []
+            seen_macs = set()
+            for h in raw_hosts:
+                mac = h.get("mac", "")
+                if mac and mac in seen_macs:
+                    continue
+                if mac:
+                    seen_macs.add(mac)
+
+                ipv4 = h.get("ipv4", [])
+                p_info = h.get("port", {})
+                dp_hex, dp_int, dp_name = self._parse_dpid(p_info.get("dpid"))
+                p_no = self._parse_port(p_info.get("port_no"))
+
+                normalized_hosts.append({
+                    "mac": mac,
+                    "ipv4": ipv4,
+                    "attached_switch": dp_name,
+                    "attached_dpid": dp_hex,
+                    "attached_dpid_int": dp_int,
+                    "attached_port": p_no
+                })
+
+            topo_data = {
+                "timestamp": now,
+                "is_live_connected": True,
+                "is_stale": False,
+                "switches": normalized_switches,
+                "links": normalized_links,
+                "hosts": normalized_hosts,
+                "raw_switches_count": len(normalized_switches),
+                "raw_links_count": len(normalized_links),
+                "raw_hosts_count": len(normalized_hosts)
+            }
+            self.cached_topology = topo_data
+            self.last_topology_fetch = now
+            return topo_data
+
+        # Fallback khi Ryu Controller chưa kết nối hoặc đang khởi động lại
+        self.is_connected = False
+        if self.cached_topology:
+            stale_topo = dict(self.cached_topology)
+            stale_topo["is_live_connected"] = False
+            stale_topo["is_stale"] = True
+            stale_topo["timestamp"] = now
+            return stale_topo
+
+        return self.get_default_fallback_topology()
+
     def get_switches(self) -> List[str]:
         """Lấy danh sách các DPID của Switch đang kết nối tới Ryu Controller (cache 5s)."""
         now = time.time()
         if now - self.last_switches_fetch < 5.0 and self.cached_switches:
             return self.cached_switches
+
+        # Thử lấy từ /v1.0/topology/switches trước
+        url_topo = f"{self.base_url}/v1.0/topology/switches"
+        try:
+            res = self.session.get(url_topo, timeout=1.5)
+            if res.status_code == 200:
+                sw_list = res.json()
+                if isinstance(sw_list, list) and len(sw_list) > 0:
+                    dpids = []
+                    for sw in sw_list:
+                        _, int_id, _ = self._parse_dpid(sw.get("dpid"))
+                        dpids.append(str(int_id))
+                    self.cached_switches = dpids
+                    self.last_switches_fetch = now
+                    return dpids
+        except Exception:
+            pass
 
         url = f"{self.base_url}/stats/switches"
         try:
@@ -179,5 +529,9 @@ class ControllerMonitor:
 
 if __name__ == "__main__":
     monitor = ControllerMonitor()
-    print("[Controller Monitor] Initialized:", monitor.get_port_stats())
+    raw_topo = monitor.get_raw_topology()
+    print(f"[Controller Monitor] Initialized | Live Connected: {raw_topo['is_live_connected']}")
+    print(f"  Switches count: {raw_topo['raw_switches_count']}")
+    print(f"  Links count: {raw_topo['raw_links_count']}")
+    print(f"  Hosts count: {raw_topo['raw_hosts_count']}")
 

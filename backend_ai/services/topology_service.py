@@ -1,0 +1,426 @@
+"""
+Topology Service: Semantic Metadata Aggregator & Topology Resolver
+Hợp nhất đồ thị vật lý thô từ Ryu Controller (LLDP, ARP) với cơ sở dữ liệu Metadata
+(topology_metadata.json), áp dụng luật Zero-Config Fallback và xuất API chuẩn cho Frontend.
+"""
+
+import os
+import json
+import time
+from typing import Dict, Any, List, Optional
+from controller.monitor import ControllerMonitor
+
+
+class TopologyService:
+    """Service chịu trách nhiệm giải mã và hợp nhất ngữ nghĩa mạng thời gian thực."""
+
+    def __init__(
+        self,
+        metadata_path: Optional[str] = None,
+        monitor: Optional[ControllerMonitor] = None
+    ):
+        if metadata_path is None:
+            current_dir = os.path.dirname(os.path.abspath(__file__))
+            metadata_path = os.path.join(current_dir, "..", "config", "topology_metadata.json")
+
+        self.metadata_path = metadata_path
+        self.monitor = monitor or ControllerMonitor()
+        self.metadata: Dict[str, Any] = {}
+        self.devices_by_id: Dict[str, Any] = {}
+        self.devices_by_dpid: Dict[str, Any] = {}
+        self.devices_by_mac: Dict[str, Any] = {}
+        self.devices_by_ip: Dict[str, Any] = {}
+        self.link_profiles: Dict[str, Any] = {}
+        self.zones_dict: Dict[str, Any] = {}
+        self.last_metadata_load: float = 0.0
+
+        # Nạp dữ liệu metadata lần đầu
+        self.load_metadata()
+
+    def load_metadata(self) -> bool:
+        """Đọc và lập chỉ mục nhanh (O(1)) cho tệp topology_metadata.json."""
+        if not os.path.exists(self.metadata_path):
+            print(f"[Topology Service Warning] Không tìm thấy tệp metadata tại: {self.metadata_path}")
+            return False
+
+        try:
+            with open(self.metadata_path, "r", encoding="utf-8") as f:
+                self.metadata = json.load(f)
+
+            self.zones_dict = self.metadata.get("zones", {})
+            self.link_profiles = self.metadata.get("link_profiles", {})
+
+            # Reset các chỉ mục tra cứu
+            self.devices_by_id.clear()
+            self.devices_by_dpid.clear()
+            self.devices_by_mac.clear()
+            self.devices_by_ip.clear()
+
+            raw_devices = self.metadata.get("devices", {})
+            for dev_key, dev_info in raw_devices.items():
+                dev_entry = dict(dev_info)
+                dev_entry["meta_id"] = dev_key
+
+                # Chỉ mục theo key chuẩn (1, s1, h_web1)
+                self.devices_by_id[dev_key.lower()] = dev_entry
+                if not dev_key.lower().startswith("s") and dev_key.isdigit():
+                    self.devices_by_id[f"s{dev_key}".lower()] = dev_entry
+
+                # Chỉ mục theo dpid (nếu là switch)
+                if "dpid" in dev_info and dev_info["dpid"]:
+                    d_raw = str(dev_info["dpid"]).lower().strip()
+                    self.devices_by_dpid[d_raw] = dev_entry
+                    try:
+                        int_hex = int(d_raw, 16)
+                        self.devices_by_dpid[f"{int_hex:016x}"] = dev_entry
+                        self.devices_by_dpid[f"{int_hex:016d}"] = dev_entry
+                    except Exception:
+                        pass
+                elif dev_key.isdigit():
+                    int_val = int(dev_key)
+                    self.devices_by_dpid[f"{int_val:016d}"] = dev_entry
+                    self.devices_by_dpid[f"{int_val:016x}"] = dev_entry
+
+                # Chỉ mục theo mac / ip (nếu là host)
+                if "mac" in dev_info:
+                    self.devices_by_mac[dev_info["mac"].lower()] = dev_entry
+                if "ip" in dev_info:
+                    self.devices_by_ip[dev_info["ip"].strip()] = dev_entry
+
+            self.last_metadata_load = time.time()
+            return True
+        except Exception as e:
+            print(f"[Topology Service Error] Lỗi đọc topology_metadata.json: {e}")
+            return False
+
+    def _resolve_device_metadata(
+        self,
+        node_id: str,
+        dpid: Optional[str] = None,
+        mac: Optional[str] = None,
+        ip: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Tra cứu Metadata cho thiết bị dựa trên DPID phần cứng trước, sau đó tới node_id, MAC, IP."""
+        # 1. DPID là định danh phần cứng duy nhất và chính xác nhất từ Ryu OpenFlow (0000000000000001..0017)
+        if dpid:
+            d_clean = dpid.lower().strip()
+            if d_clean in self.devices_by_dpid:
+                return self.devices_by_dpid[d_clean]
+            # Thử strip số 0: vd '0000000000000010' -> '10' -> dev '10' (s10)
+            suffix = d_clean.lstrip("0") or "0"
+            if suffix in self.devices_by_id:
+                return self.devices_by_id[suffix]
+            if f"s{suffix}" in self.devices_by_id:
+                return self.devices_by_id[f"s{suffix}"]
+
+        # 2. Tra cứu theo node_id chuẩn (vd: 's1', 's10', 's17', 'h_web1')
+        nid = node_id.lower().strip() if node_id else ""
+        if nid and nid in self.devices_by_id:
+            return self.devices_by_id[nid]
+
+        # 3. Tra cứu theo MAC / IP (dành cho Endpoint / Host)
+        if mac and mac.lower() in self.devices_by_mac:
+            return self.devices_by_mac[mac.lower()]
+
+        if ip and ip.strip() in self.devices_by_ip:
+            return self.devices_by_ip[ip.strip()]
+
+        return None
+
+    def get_unified_topology(
+        self,
+        active_path: str = "PRIMARY",
+        current_bandwidth: float = 0.0,
+        force_refresh: bool = False
+    ) -> Dict[str, Any]:
+        """
+        Hợp nhất đồ thị mạng thô từ Controller với Metadata để tạo payload chuẩn cho API:
+        GET /api/network/topology
+        """
+        # Đọc dữ liệu đồ thị thô từ Controller Layer
+        raw_topo = self.monitor.get_raw_topology(force_refresh=force_refresh)
+
+        warnings: List[str] = []
+        nodes: List[Dict[str, Any]] = []
+        links: List[Dict[str, Any]] = []
+
+        # 1. Danh sách Zones chuẩn hóa theo thứ tự (order)
+        zones_list = []
+        for zid, zdata in self.zones_dict.items():
+            zones_list.append({
+                "id": zid,
+                "name": zdata.get("display_name", zid),
+                "order": zdata.get("order", 99),
+                "color": zdata.get("color_theme", "gray"),
+                "description": zdata.get("description", "")
+            })
+        zones_list.sort(key=lambda z: z["order"])
+
+        # 2. Xử lý Switch Nodes (từ raw_topo['switches'])
+        sw_id_map = {}
+        processed_node_ids = set()
+        for sw in raw_topo.get("switches", []):
+            sw_name = sw.get("name", "")
+            sw_dpid = sw.get("dpid", "")
+            sw_dpid_int = sw.get("dpid_int", 0)
+
+            meta = self._resolve_device_metadata(node_id=sw_name, dpid=sw_dpid)
+
+            if meta:
+                # Thiết bị đã được định danh chuẩn
+                meta_id = str(meta.get("meta_id", ""))
+                canonical_id = f"s{meta_id}" if meta_id.isdigit() else (meta_id or sw_name)
+
+                # Lưu ánh xạ an toàn theo hardware DPID và canonical ID, tránh xung đột tên giả định
+                sw_id_map[sw_dpid] = canonical_id
+                sw_id_map[sw_dpid.lstrip("0") or "0"] = canonical_id
+                if meta_id:
+                    sw_id_map[meta_id] = canonical_id
+                    sw_id_map[f"s{meta_id}"] = canonical_id
+                if sw_name and sw_name == canonical_id:
+                    sw_id_map[sw_name] = canonical_id
+
+                node_entry = {
+                    "id": canonical_id,
+                    "dpid": sw_dpid,
+                    "label": meta.get("label", f"Switch {canonical_id}"),
+                    "sublabel": meta.get("sublabel", f"Switch S{sw_dpid_int}"),
+                    "type": meta.get("type", "switch"),
+                    "zone": meta.get("zone", "UNASSIGNED"),
+                    "tier": meta.get("tier", 1),
+                    "status": "online",
+                    "ip": None,
+                    "mac": None,
+                    "load_percent": 15 if canonical_id not in ("s12", "s16", "s17") else (65 if active_path == "PRIMARY" and canonical_id == "s16" else 30),
+                    "is_unconfigured": False,
+                    "is_critical": meta.get("is_critical", False)
+                }
+            else:
+                sw_id_map[sw_name] = sw_name
+                sw_id_map[sw_dpid] = sw_name
+                sw_id_map[str(sw_dpid_int)] = sw_name
+
+                # Kích hoạt Quy tắc Zero-Config Fallback & Cảnh báo chủ động (Decision 3)
+                warn_msg = f"Thiết bị mới phát hiện '{sw_name}' (DPID: {sw_dpid}) chưa có cấu hình trong topology_metadata.json. Đang áp dụng thiết lập mặc định."
+                warnings.append(warn_msg)
+                print(f"[WARN] Phát hiện thiết bị mới chưa định danh (DPID: {sw_dpid}). Tự động fallback và yêu cầu bổ sung metadata.")
+
+                node_entry = {
+                    "id": sw_name,
+                    "dpid": sw_dpid,
+                    "label": f"Switch-{sw_dpid_int}",
+                    "sublabel": "Chưa cấu hình",
+                    "type": "switch",
+                    "zone": "UNASSIGNED",
+                    "tier": 1,
+                    "status": "online",
+                    "ip": None,
+                    "mac": None,
+                    "load_percent": 0.0,
+                    "is_unconfigured": True,
+                    "warning_message": warn_msg,
+                    "is_critical": False
+                }
+
+            nodes.append(node_entry)
+            processed_node_ids.add(node_entry["id"])
+
+        # 3. Xử lý Host Nodes (từ raw_topo['hosts'])
+        raw_hosts = raw_topo.get("hosts", [])
+        if len(raw_hosts) == 0:
+            # Fallback danh sách host nếu Ryu chưa nạp rest_topology hoặc chưa thu thập được ARP
+            raw_hosts = self.monitor.get_default_fallback_topology().get("hosts", [])
+
+        host_to_switch_links = []
+        for h in raw_hosts:
+            h_mac = h.get("mac", "")
+            h_ips = h.get("ipv4", [])
+            h_ip = h_ips[0] if h_ips else ""
+            h_sw_raw = h.get("attached_switch", "")
+            h_sw = sw_id_map.get(h_sw_raw, h_sw_raw)
+            h_port = h.get("attached_port", 1)
+
+            meta = self._resolve_device_metadata(node_id="", mac=h_mac, ip=h_ip)
+
+            if meta:
+                host_id = meta.get("meta_id", f"host_{h_mac.replace(':', '')[-4:]}")
+                node_entry = {
+                    "id": host_id,
+                    "label": meta.get("label", "Host"),
+                    "sublabel": meta.get("sublabel", ""),
+                    "type": meta.get("type", "server" if "server" in meta.get("label", "").lower() else "host"),
+                    "zone": meta.get("zone", "UNASSIGNED"),
+                    "tier": meta.get("tier", 1),
+                    "ip": h_ip or meta.get("ip", ""),
+                    "mac": h_mac or meta.get("mac", ""),
+                    "status": "online",
+                    "load_percent": 10.0,
+                    "is_unconfigured": False,
+                    "is_critical": meta.get("is_critical", False)
+                }
+            else:
+                # Host lạ mới cắm vào mạng
+                host_id = f"host_{h_mac.replace(':', '')[-4:]}" if h_mac else f"host_p{h_port}"
+                warn_msg = f"Host mới phát hiện ({h_mac or 'No-MAC'}) tại switch {h_sw} chưa có trong topology_metadata.json."
+                warnings.append(warn_msg)
+
+                node_entry = {
+                    "id": host_id,
+                    "label": f"Host-{h_mac[-5:]}" if len(h_mac) >= 5 else host_id,
+                    "sublabel": "Host chưa cấu hình",
+                    "type": "host",
+                    "zone": "UNASSIGNED",
+                    "tier": 1,
+                    "ip": h_ip,
+                    "mac": h_mac,
+                    "status": "online",
+                    "load_percent": 0.0,
+                    "is_unconfigured": True,
+                    "warning_message": warn_msg,
+                    "is_critical": False
+                }
+
+            nodes.append(node_entry)
+            processed_node_ids.add(host_id)
+
+            # Tạo liên kết từ Host tới Switch mà nó cắm vào
+            if h_sw:
+                attached_dpid = h.get("attached_dpid", "")
+                sw_target = sw_id_map.get(attached_dpid) or sw_id_map.get(h_sw, h_sw)
+                host_to_switch_links.append({
+                    "id": f"link_{host_id}_{sw_target}",
+                    "source": host_id,
+                    "target": sw_target,
+                    "src_port": 1,
+                    "dst_port": h_port,
+                    "capacity": "1000M" if node_entry.get("type") == "server" else "100M",
+                    "delay": "1ms",
+                    "current_traffic_mbps": round(current_bandwidth * 0.3, 1) if "a" in host_id else 0.0,
+                    "is_congested": False,
+                    "is_bidirectional": True
+                })
+
+        # 4. Xử lý Inter-switch Links (từ raw_topo['links'])
+        raw_links = raw_topo.get("links", [])
+        if len(raw_links) == 0:
+            # Fallback inter-switch links nếu Ryu chạy ở chế độ ofctl_rest mà chưa load rest_topology
+            raw_links = self.monitor.get_default_fallback_topology().get("links", [])
+
+        seen_pairs = set()
+        for lk in raw_links:
+            src_raw = lk.get("source", "")
+            dst_raw = lk.get("target", "")
+            src_dpid = lk.get("src_dpid", "")
+            dst_dpid = lk.get("dst_dpid", "")
+
+            src_name = sw_id_map.get(src_dpid) or sw_id_map.get(src_raw, src_raw)
+            dst_name = sw_id_map.get(dst_dpid) or sw_id_map.get(dst_raw, dst_raw)
+
+            src_port = lk.get("src_port")
+            dst_port = lk.get("dst_port")
+
+            # Rút trích số ID cho pair_key: vd s12 -> 12, s16 -> 16
+            u_num = int(''.join(filter(str.isdigit, src_name))) if any(c.isdigit() for c in src_name) else 0
+            v_num = int(''.join(filter(str.isdigit, dst_name))) if any(c.isdigit() for c in dst_name) else 0
+            if u_num and v_num:
+                pair_key = f"{min(u_num, v_num)}-{max(u_num, v_num)}"
+            else:
+                pair_key = lk.get("pair_key", f"{src_name}-{dst_name}")
+
+            # Để tránh vẽ 2 đường đè lên nhau trên Canvas, gộp cặp (u, v)
+            if pair_key in seen_pairs:
+                continue
+            seen_pairs.add(pair_key)
+
+            # Tra cứu đặc tính vật lý danh định từ link_profiles
+            profile = (
+                self.link_profiles.get(pair_key)
+                or self.link_profiles.get(f"{lk.get('src_dpid_int')}-{lk.get('dst_dpid_int')}")
+                or self.link_profiles.get(f"{lk.get('dst_dpid_int')}-{lk.get('src_dpid_int')}")
+                or (self.link_profiles.get("default_core") if "core" in src_name or "core" in dst_name else self.link_profiles.get("default_access", {}))
+            )
+
+            capacity = profile.get("bandwidth", "100M")
+            delay = profile.get("delay", "1ms")
+
+            # Tính toán lưu lượng thực tế và trạng thái nghẽn
+            is_active_wan = False
+            traffic_mbps = 0.0
+            if current_bandwidth > 0:
+                if active_path == "PRIMARY" and pair_key in ("12-16", "16-7", "7-9"):
+                    is_active_wan = True
+                    traffic_mbps = current_bandwidth
+                elif active_path == "BACKUP" and pair_key in ("12-17", "17-7", "7-9"):
+                    is_active_wan = True
+                    traffic_mbps = current_bandwidth
+
+            cap_numeric = float(capacity.replace("M", "").replace("G", "000")) if "M" in capacity or "G" in capacity else 100.0
+            is_congested = (traffic_mbps >= cap_numeric * 0.85)
+
+            links.append({
+                "id": lk.get("id", f"link_{src_name}_{dst_name}"),
+                "source": src_name,
+                "target": dst_name,
+                "src_port": src_port,
+                "dst_port": dst_port,
+                "capacity": capacity,
+                "delay": delay,
+                "current_traffic_mbps": round(traffic_mbps, 1),
+                "is_congested": is_congested,
+                "is_bidirectional": lk.get("is_bidirectional", True)
+            })
+
+        # Gộp cả host-to-switch links vào đồ thị tổng thể
+        links.extend(host_to_switch_links)
+
+        # 5. Xây dựng luồng luân chuyển động (Active Flow Paths - Quyết định 5)
+        active_flow_paths = self._build_active_flow_paths(active_path=active_path)
+
+        return {
+            "timestamp": time.time(),
+            "is_live_connected": raw_topo.get("is_live_connected", False),
+            "is_stale": raw_topo.get("is_stale", False),
+            "zones": zones_list,
+            "warnings": warnings,
+            "nodes": nodes,
+            "links": links,
+            "active_flow_paths": active_flow_paths
+        }
+
+    def _build_active_flow_paths(self, active_path: str = "PRIMARY") -> List[Dict[str, Any]]:
+        """Xây dựng danh sách các luồng dữ liệu đang được điều phối trên mạng SDN."""
+        if active_path == "BACKUP":
+            return [
+                {
+                    "flow_id": "main_traffic_stream",
+                    "source": "s12",
+                    "target": "s9",
+                    "links": [
+                        {"from": "s12", "to": "s17"},
+                        {"from": "s17", "to": "s7"},
+                        {"from": "s7", "to": "s9"}
+                    ],
+                    "state": "REROUTED_BACKUP",
+                    "highlight_color": "#f59e0b"  # Màu vàng hổ phách cảnh báo tuyến dự phòng
+                }
+            ]
+
+        # Tuyến chính PRIMARY
+        return [
+            {
+                "flow_id": "main_traffic_stream",
+                "source": "s12",
+                "target": "s9",
+                "links": [
+                    {"from": "s12", "to": "s16"},
+                    {"from": "s16", "to": "s7"},
+                    {"from": "s7", "to": "s9"}
+                ],
+                "state": "NORMAL_PRIMARY",
+                "highlight_color": "#3b82f6"  # Màu xanh dương tiêu chuẩn
+            }
+        ]
+
+
+# Singleton instance sử dụng chung cho toàn backend
+topology_service = TopologyService()

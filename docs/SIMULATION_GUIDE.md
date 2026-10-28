@@ -58,8 +58,8 @@ Hệ thống được chia thành 4 phân hệ chính chạy trên 4 Terminal ri
   # Kích hoạt venv Ryu
   source ryu-env/bin/activate
 
-  # Khởi chạy Ryu Controller App cùng REST Engine
-  ryu-manager controller/ryu_app.py ryu.app.ofctl_rest --verbose
+  # Khởi chạy Ryu Controller App cùng REST Engine & Topology Discovery
+  ryu-manager controller/ryu_app.py ryu.app.ofctl_rest ryu.app.rest_topology --verbose
   ```
   *(Khi khởi chạy thành công, Terminal 1 sẽ báo lắng nghe trên port 6653 và 8080).*
 
