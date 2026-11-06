@@ -17,17 +17,17 @@ router = APIRouter(prefix="/api/network", tags=["Network Telemetry & Control"])
 monitor_instance = ControllerMonitor()
 flow_manager_instance = FlowManager()
 
-# Bộ nhớ tạm in-memory theo dõi trạng thái hệ thống
+# Bộ nhớ tạm in-memory theo dõi trạng thái hệ thống (Pure Real Data Mode)
 system_state = {
-    "status": "online",
+    "status": "waiting_for_controller",
     "current_bandwidth": 0.0,
     "predicted_bandwidth": 0.0,
-    "latency_ms": 10.0,
+    "latency_ms": 0.0,
     "packet_loss": 0.0,
     "active_path": "PRIMARY",
     "mode": "AUTO_AI",
     "surge_active": False,
-    "history": [0.0] * 5
+    "history": []
 }
 
 
@@ -38,8 +38,14 @@ async def ryu_polling_loop():
             telemetry = monitor_instance.get_network_telemetry()
             if telemetry.get("is_connected"):
                 bw = telemetry.get("max_bandwidth_mbps", 0.0)
+                port_stats = monitor_instance.get_port_stats("12") or monitor_instance.get_port_stats("1")
+                real_loss = monitor_instance.calculate_packet_loss(port_stats)
+                real_latency = monitor_instance.calculate_latency_ms(throughput_mbps=bw, base_latency_ms=5.0, link_capacity_mbps=50.0)
+
                 system_state["status"] = "online"
                 system_state["current_bandwidth"] = bw
+                system_state["latency_ms"] = real_latency
+                system_state["packet_loss"] = real_loss
 
                 system_state["history"].append(bw)
                 if len(system_state["history"]) > 20:
@@ -47,10 +53,6 @@ async def ryu_polling_loop():
 
                 predicted = predictor_instance.predict(system_state["history"])
                 system_state["predicted_bandwidth"] = predicted
-
-                # Tính latency và packet loss dựa trên băng thông thật
-                system_state["latency_ms"] = round(10.0 + (bw / 100.0) ** 2 * 40.0, 1)
-                system_state["packet_loss"] = round((bw - 85.0) * 0.1, 2) if bw > 85 else 0.0
 
                 # Đánh giá Policy tự động nếu ở chế độ AUTO_AI
                 if system_state["mode"] == "AUTO_AI":
@@ -67,6 +69,13 @@ async def ryu_polling_loop():
                         system_state["active_path"] = "PRIMARY"
                         flow_manager_instance.reroute_path(dpid="1", target_port=2)
                         flow_manager_instance.reroute_path(dpid="12", target_port=2)
+            else:
+                # Khi Ryu Controller chưa bật, không tự bịa số liệu:
+                system_state["status"] = "waiting_for_controller"
+                system_state["current_bandwidth"] = 0.0
+                system_state["predicted_bandwidth"] = 0.0
+                system_state["latency_ms"] = 0.0
+                system_state["packet_loss"] = 0.0
         except Exception:
             pass
         await asyncio.sleep(1.0)

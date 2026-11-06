@@ -1,0 +1,22 @@
+/mnt/d/Project - based learning/PBL 4/PBL4/ryu-env/lib/python3.14/site-packages/ryu/lib/hub.py:30: EventletDeprecationWarning: 
+Eventlet is deprecated. It is currently being maintained in bugfix mode, and
+we strongly recommend against using it for new projects.
+
+If you are already using Eventlet, we recommend migrating to a different
+framework.  For more detail see
+https://eventlet.readthedocs.io/en/latest/asyncio/migration.html
+
+  import eventlet
+2 RLock(s) were not greened, to fix this error make sure you run eventlet.monkey_patch() before importing any other modules.
+loading app controller/ryu_app.py
+loading app ryu.app.ofctl_rest
+loading app ryu.controller.ofp_handler
+instantiating app None of DPSet
+creating context dpset
+creating context wsgi
+instantiating app controller/ryu_app.py of AutonomousSdnController
+instantiating app ryu.app.ofctl_rest of RestStatsApi
+instantiating app ryu.controller.ofp_handler of OFPHandler
+(2674) wsgi starting up on http://0.0.0.0:8080
+(2674) accepted ('127.0.0.1', 58230)
+127.0.0.1 - - [28/Oct/2026 05:59:22] "GET /stats/switches HTTP/1.1" 200 191 0.002629

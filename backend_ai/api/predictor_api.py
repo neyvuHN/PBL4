@@ -1,21 +1,33 @@
-from fastapi import FastAPI
-import torch
+"""
+FastAPI Microservice: Predictor API
+Cung cấp REST Endpoint dự báo phân bổ 6 lớp QoS bằng mô hình RNN-BLSTM
+"""
 
-app = FastAPI()
+from fastapi import FastAPI
+from backend_ai.ai.predictor import predictor_instance
+
+app = FastAPI(title="PBL4 - QoS Prediction Microservice", version="2.0.0")
+
 
 @app.get("/api/predict_qos")
 def predict_qos():
-    # Model inference integration here
-    preds = [5.0, 10.0, 25.0, 5.0, 2.0, 8.0]
+    """
+    Endpoint trả về dự đoán lưu lượng của 6 lớp QoS (Mbps)
+    sử dụng mô hình deep learning RNN-BLSTM đã huấn luyện.
+    """
+    result = predictor_instance.predict_qos_classes()
+    return result
+
+
+@app.get("/health")
+def health_check():
     return {
-        "qos1": preds[0],
-        "qos2": preds[1],
-        "qos3": preds[2],
-        "qos4": preds[3],
-        "qos5": preds[4],
-        "qos6": preds[5],
-        "total_demand": sum(preds)
+        "status": "healthy",
+        "has_blstm_checkpoint": predictor_instance.has_blstm_weights,
+        "has_lstm_checkpoint": predictor_instance.has_lstm_weights,
+        "device": str(predictor_instance.device)
     }
+
 
 if __name__ == "__main__":
     import uvicorn

@@ -43,17 +43,13 @@ class NetworkSimulator {
     const now = Date.now();
     for (let i = 25; i >= 0; i--) {
       const time = new Date(now - i * 1000).toLocaleTimeString();
-      const bw = Number((32 + Math.sin((now - i * 1000) / 4000) * 8 + (Math.random() * 4 - 2)).toFixed(1));
-      const pred = Number((bw + 3.5 + (Math.random() * 2 - 1)).toFixed(1));
-      const load = Number((Math.min(100, (bw / 50) * 100)).toFixed(1));
-
       this.history.push({
         timestamp: time,
-        actualBandwidth: bw,
-        predictedBandwidth: pred,
-        latency: Math.round(10 + Math.pow(bw / 50, 2) * 12),
+        actualBandwidth: 0.0,
+        predictedBandwidth: 0.0,
+        latency: 0,
         packetLoss: 0,
-        primaryPathLoad: load,
+        primaryPathLoad: 0,
         backupPathLoad: 0,
       });
     }
@@ -61,95 +57,26 @@ class NetworkSimulator {
 
   public tick(): NetworkMetric {
     if (this.isRealMode) {
-      // Nếu có dữ liệu thật từ Python Backend/Ryu, không tự tạo giả lập
+      // Dữ liệu thời gian thực được đẩy trực tiếp từ Python Backend & Ryu Controller
       if (Date.now() - this.lastRealTime > 5000) {
-        this.isRealMode = false; // Fallback về simulator nếu backend ngắt kết nối > 5s
+        this.isRealMode = false; // Ngắt kết nối nếu quá 5s không nhận được tín hiệu
       } else {
-        return this.history[this.history.length - 1] || {
-          timestamp: new Date().toLocaleTimeString(),
-          actualBandwidth: 30,
-          predictedBandwidth: 33.5,
-          latency: 10,
-          packetLoss: 0,
-          primaryPathLoad: 60,
-          backupPathLoad: 0,
-        };
+        return this.history[this.history.length - 1];
       }
     }
 
     const now = new Date().toLocaleTimeString();
-    const lastMetric = this.history[this.history.length - 1] || { actualBandwidth: 30 };
 
-    // 1. Compute Actual Traffic (Local Fallback Simulator)
-    let targetTraffic = 30;
-    if (this.isSpikeActive) {
-      targetTraffic = this.spikeMagnitude + (Math.random() * 12 - 6);
-    } else {
-      // Realistic enterprise network baseline traffic (~28 - 42 Mbps)
-      const timeFactor = Math.sin(Date.now() / 3500) * 8;
-      targetTraffic = 34 + timeFactor + (Math.random() * 6 - 3);
-    }
-
-    const actualBandwidth = Number(
-      (lastMetric.actualBandwidth * 0.4 + targetTraffic * 0.6).toFixed(1)
-    );
-
-    const recentWindow = this.history.slice(-5).map(h => h.actualBandwidth);
-    const trend = recentWindow.length >= 2 
-      ? (recentWindow[recentWindow.length - 1] - recentWindow[0]) / recentWindow.length 
-      : 0;
-    
-    let predicted = actualBandwidth + (trend * 3.5);
-    if (this.isSpikeActive && actualBandwidth > 50) {
-      predicted += 15;
-    }
-    const predictedBandwidth = Number(Math.max(0, predicted).toFixed(1));
-
-    let activeCap = this.activePath === 'PRIMARY' ? this.primaryCapacity : this.backupCapacity;
-    if (this.activePolicy === 'QOS_SCALE' && this.activePath === 'PRIMARY') {
-      activeCap = 150;
-    }
-
-    let loadRatio = activeCap > 0 ? actualBandwidth / activeCap : 0;
-    let latency = Math.round(10 + Math.pow(loadRatio, 2.5) * 45);
-    let packetLoss = loadRatio > 1.0 ? Number(((loadRatio - 0.95) * 12).toFixed(1)) : 0.0;
-
-    const CONGESTION_THRESHOLD = 85; // Mbps
-
-    if (this.mode === 'AUTO_AI') {
-      if ((predictedBandwidth >= CONGESTION_THRESHOLD || actualBandwidth >= CONGESTION_THRESHOLD) && this.activePolicy === 'NORMAL') {
-        this.executePolicy('REROUTE', 'AI Predictor phát hiện nguy cơ nghẽn tải (Băng thông > 85 Mbps).');
-      }
-
-      if (!this.isSpikeActive && actualBandwidth < 30 && this.activePolicy !== 'NORMAL') {
-        this.normalCountAfterSpike++;
-        if (this.normalCountAfterSpike >= 5) {
-          this.executePolicy('NORMAL', 'Lưu lượng mạng đã ổn định. Khôi phục về tuyến chính Primary Path.');
-          this.normalCountAfterSpike = 0;
-        }
-      } else {
-        this.normalCountAfterSpike = 0;
-      }
-    }
-
-    let primaryLoad = 0;
-    let backupLoad = 0;
-    if (this.activePath === 'PRIMARY') {
-      primaryLoad = Number(Math.min(100, (actualBandwidth / activeCap) * 100).toFixed(1));
-      backupLoad = 0;
-    } else {
-      backupLoad = Number(Math.min(100, (actualBandwidth / this.backupCapacity) * 100).toFixed(1));
-      primaryLoad = 0;
-    }
-
+    // CHẾ ĐỘ DỮ LIỆU THẬT (PURE REAL-DATA MODE):
+    // Khi Backend / Ryu Controller chưa gửi telemetry, hiển thị đúng 0 Mbps, không tự sinh số ảo Math.sin
     const metric: NetworkMetric = {
       timestamp: now,
-      actualBandwidth,
-      predictedBandwidth,
-      latency,
-      packetLoss,
-      primaryPathLoad: primaryLoad,
-      backupPathLoad: backupLoad,
+      actualBandwidth: 0.0,
+      predictedBandwidth: 0.0,
+      latency: 0,
+      packetLoss: 0,
+      primaryPathLoad: 0,
+      backupPathLoad: 0,
     };
 
     this.history.push(metric);

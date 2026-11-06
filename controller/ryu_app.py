@@ -56,6 +56,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             '10.0.6.10': '00:00:00:00:06:10', # h_b1
             '10.0.6.20': '00:00:00:00:06:20', # h_b2
             '10.0.6.30': '00:00:00:00:06:30', # h_traf_b
+            '10.0.7.10': '00:00:00:00:07:10', # h_dpi
         }
 
         # Bảng vị trí Host trong mạng: {mac: (dpid, port)}
@@ -77,6 +78,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             '00:00:00:00:06:10': (13, 1),
             '00:00:00:00:06:20': (13, 2),
             '00:00:00:00:06:30': (13, 3),
+            '00:00:00:00:07:10': (7, 2), # h_dpi on s7 port 2
         }
 
         # Ma trận liên kết giữa các Switch: {(u_dpid, v_dpid): out_port_u}
@@ -97,9 +99,9 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             (6, 7): 4, (7, 6): 1,
             (6, 8): 5, (8, 6): 1,
 
-            # s7 <-> s9, s10
-            (7, 9): 2, (9, 7): 6,
-            (7, 10): 3, (10, 7): 6,
+            # s7 <-> s9, s10 (Port 2 là h_dpi, nên s9=3, s10=4)
+            (7, 9): 3, (9, 7): 6,
+            (7, 10): 4, (10, 7): 6,
 
             # s8 <-> s9, s10
             (8, 9): 2, (9, 8): 7,
@@ -125,13 +127,13 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             (14, 17): 4, (17, 14): 2,
 
             # WANs <-> Core 1 (s7) & Core 2 (s8)
-            (15, 7): 3, (7, 15): 4,
+            (15, 7): 3, (7, 15): 5,
             (15, 8): 4, (8, 15): 4,
 
-            (16, 7): 3, (7, 16): 5,
+            (16, 7): 3, (7, 16): 6,
             (16, 8): 4, (8, 16): 5,
 
-            (17, 7): 3, (7, 17): 6,
+            (17, 7): 3, (7, 17): 7,
             (17, 8): 4, (8, 17): 6,
         }
 

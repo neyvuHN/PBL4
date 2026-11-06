@@ -11,5 +11,21 @@ class TestAIModel(unittest.TestCase):
         output = model(dummy_input)
         self.assertEqual(output.shape, (16, 6))
 
+    def test_predictor_with_checkpoints(self):
+        from backend_ai.ai.predictor import predictor_instance
+        self.assertTrue(predictor_instance.has_blstm_weights)
+        self.assertTrue(predictor_instance.has_lstm_weights)
+
+        # Test single bandwidth prediction
+        bw = predictor_instance.predict([20.0, 30.0, 45.0, 55.0, 70.0])
+        self.assertIsInstance(bw, float)
+        self.assertGreater(bw, 0.0)
+
+        # Test 6-class QoS prediction
+        qos = predictor_instance.predict_qos_classes()
+        self.assertIn("qos1", qos)
+        self.assertIn("total_demand", qos)
+        self.assertGreater(qos["total_demand"], 0.0)
+
 if __name__ == '__main__':
     unittest.main()
