@@ -9,6 +9,7 @@ import json
 import time
 from typing import Dict, Any, List, Optional
 from controller.monitor import ControllerMonitor
+from backend_ai.services.path_tracer import FlowPathTracer
 
 
 class TopologyService:
@@ -25,6 +26,7 @@ class TopologyService:
 
         self.metadata_path = metadata_path
         self.monitor = monitor or ControllerMonitor()
+        self.path_tracer = FlowPathTracer(monitor=self.monitor)
         self.metadata: Dict[str, Any] = {}
         self.devices_by_id: Dict[str, Any] = {}
         self.devices_by_dpid: Dict[str, Any] = {}
@@ -286,7 +288,11 @@ class TopologyService:
             # Tạo liên kết từ Host tới Switch mà nó cắm vào
             if h_sw:
                 attached_dpid = h.get("attached_dpid", "")
-                sw_target = sw_id_map.get(attached_dpid) or sw_id_map.get(h_sw, h_sw)
+                sw_target = (meta.get("attached_switch") if meta and meta.get("attached_switch") else None) or sw_id_map.get(attached_dpid) or sw_id_map.get(h_sw, h_sw)
+
+                # Khởi tạo lưu lượng ban đầu cho host link (sẽ được tự động cập nhật chính xác theo luồng dữ liệu)
+                host_traffic = 0.0
+
                 host_to_switch_links.append({
                     "id": f"link_{host_id}_{sw_target}",
                     "source": host_id,
@@ -295,7 +301,7 @@ class TopologyService:
                     "dst_port": h_port,
                     "capacity": "1000M" if node_entry.get("type") == "server" else "100M",
                     "delay": "1ms",
-                    "current_traffic_mbps": round(current_bandwidth * 0.3, 1) if "a" in host_id else 0.0,
+                    "current_traffic_mbps": round(host_traffic, 1),
                     "is_congested": False,
                     "is_bidirectional": True
                 })
@@ -342,20 +348,12 @@ class TopologyService:
 
             capacity = profile.get("bandwidth", "100M")
             delay = profile.get("delay", "1ms")
+            discovery_status = lk.get("discovery_status", "DISCOVERED")
 
-            # Tính toán lưu lượng thực tế và trạng thái nghẽn
-            is_active_wan = False
-            traffic_mbps = 0.0
-            if current_bandwidth > 0:
-                if active_path == "PRIMARY" and pair_key in ("12-16", "16-7", "7-9"):
-                    is_active_wan = True
-                    traffic_mbps = current_bandwidth
-                elif active_path == "BACKUP" and pair_key in ("12-17", "17-7", "7-9"):
-                    is_active_wan = True
-                    traffic_mbps = current_bandwidth
-
-            cap_numeric = float(capacity.replace("M", "").replace("G", "000")) if "M" in capacity or "G" in capacity else 100.0
-            is_congested = (traffic_mbps >= cap_numeric * 0.85)
+            # Đọc lưu lượng đo đạc thực tế từ Switch Port Stats (nếu có)
+            port_bw_src = self.monitor.get_port_bandwidth(src_dpid, src_port) if self.monitor else 0.0
+            port_bw_dst = self.monitor.get_port_bandwidth(dst_dpid, dst_port) if self.monitor else 0.0
+            measured_bw = max(port_bw_src, port_bw_dst)
 
             links.append({
                 "id": lk.get("id", f"link_{src_name}_{dst_name}"),
@@ -365,16 +363,45 @@ class TopologyService:
                 "dst_port": dst_port,
                 "capacity": capacity,
                 "delay": delay,
-                "current_traffic_mbps": round(traffic_mbps, 1),
-                "is_congested": is_congested,
-                "is_bidirectional": lk.get("is_bidirectional", True)
+                "current_traffic_mbps": round(measured_bw, 1),
+                "is_congested": False,
+                "is_bidirectional": lk.get("is_bidirectional", True),
+                "discovery_status": discovery_status
             })
 
         # Gộp cả host-to-switch links vào đồ thị tổng thể
         links.extend(host_to_switch_links)
 
-        # 5. Xây dựng luồng luân chuyển động (Active Flow Paths - Quyết định 5)
-        active_flow_paths = self._build_active_flow_paths(active_path=active_path)
+        # 5. Lần vết đường chuyển tiếp động bằng FlowPathTracer (Flow-rule-guided Traversal)
+        active_flow = self.path_tracer.trace_flow_path(
+            source_id="h_traf_a",
+            target_id="h_web1",
+            nodes=nodes,
+            links=links,
+            target_ip="10.0.4.11",
+            active_path=active_path
+        )
+        active_flow_paths = [active_flow]
+
+        # Ánh xạ lưu lượng luồng hoạt động lên các liên kết tương ứng trên đường đi
+        active_pair_keys = set()
+        for step in active_flow.get("links", []):
+            u_node = step.get("from", "")
+            v_node = step.get("to", "")
+            active_pair_keys.add(f"{u_node}-{v_node}")
+            active_pair_keys.add(f"{v_node}-{u_node}")
+
+        for lk_entry in links:
+            s_name = lk_entry.get("source", "")
+            t_name = lk_entry.get("target", "")
+            is_in_path = f"{s_name}-{t_name}" in active_pair_keys or f"{t_name}-{s_name}" in active_pair_keys
+
+            # Nếu chưa có đo đạc per-port mà đang có traffic tổng thể, gán cho các link trên đường đi active
+            if lk_entry["current_traffic_mbps"] == 0.0 and is_in_path and current_bandwidth > 0:
+                lk_entry["current_traffic_mbps"] = round(current_bandwidth, 1)
+
+            cap_numeric = float(lk_entry["capacity"].replace("M", "").replace("G", "000")) if any(x in lk_entry["capacity"] for x in ("M", "G")) else 100.0
+            lk_entry["is_congested"] = (lk_entry["current_traffic_mbps"] >= cap_numeric * 0.85)
 
         return {
             "timestamp": time.time(),
@@ -386,40 +413,6 @@ class TopologyService:
             "links": links,
             "active_flow_paths": active_flow_paths
         }
-
-    def _build_active_flow_paths(self, active_path: str = "PRIMARY") -> List[Dict[str, Any]]:
-        """Xây dựng danh sách các luồng dữ liệu đang được điều phối trên mạng SDN."""
-        if active_path == "BACKUP":
-            return [
-                {
-                    "flow_id": "main_traffic_stream",
-                    "source": "s12",
-                    "target": "s9",
-                    "links": [
-                        {"from": "s12", "to": "s17"},
-                        {"from": "s17", "to": "s7"},
-                        {"from": "s7", "to": "s9"}
-                    ],
-                    "state": "REROUTED_BACKUP",
-                    "highlight_color": "#f59e0b"  # Màu vàng hổ phách cảnh báo tuyến dự phòng
-                }
-            ]
-
-        # Tuyến chính PRIMARY
-        return [
-            {
-                "flow_id": "main_traffic_stream",
-                "source": "s12",
-                "target": "s9",
-                "links": [
-                    {"from": "s12", "to": "s16"},
-                    {"from": "s16", "to": "s7"},
-                    {"from": "s7", "to": "s9"}
-                ],
-                "state": "NORMAL_PRIMARY",
-                "highlight_color": "#3b82f6"  # Màu xanh dương tiêu chuẩn
-            }
-        ]
 
 
 # Singleton instance sử dụng chung cho toàn backend

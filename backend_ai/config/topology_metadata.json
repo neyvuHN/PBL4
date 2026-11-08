@@ -193,7 +193,8 @@
       "type": "host",
       "zone": "DMZ",
       "ip": "10.0.1.10",
-      "mac": "00:00:00:00:01:10"
+      "mac": "00:00:00:00:01:10",
+      "attached_switch": "s1"
     },
     "ext_traf": {
       "label": "Ext Traffic Gen",
@@ -201,7 +202,8 @@
       "type": "host",
       "zone": "DMZ",
       "ip": "10.0.1.20",
-      "mac": "00:00:00:00:01:20"
+      "mac": "00:00:00:00:01:20",
+      "attached_switch": "s1"
     },
     "h_hr": {
       "label": "HR Workstation",
@@ -209,7 +211,8 @@
       "type": "host",
       "zone": "MAIN_OFFICE",
       "ip": "10.0.3.10",
-      "mac": "00:00:00:00:03:10"
+      "mac": "00:00:00:00:03:10",
+      "attached_switch": "s6"
     },
     "h_sales": {
       "label": "Sales Workstation",
@@ -217,7 +220,8 @@
       "type": "host",
       "zone": "MAIN_OFFICE",
       "ip": "10.0.3.20",
-      "mac": "00:00:00:00:03:20"
+      "mac": "00:00:00:00:03:20",
+      "attached_switch": "s6"
     },
     "h_it": {
       "label": "IT Workstation",
@@ -225,7 +229,8 @@
       "type": "host",
       "zone": "MAIN_OFFICE",
       "ip": "10.0.3.30",
-      "mac": "00:00:00:00:03:30"
+      "mac": "00:00:00:00:03:30",
+      "attached_switch": "s6"
     },
     "h_web1": {
       "label": "Web Server 1",
@@ -233,7 +238,8 @@
       "type": "server",
       "zone": "DATA_CENTER",
       "ip": "10.0.4.11",
-      "mac": "00:00:00:00:04:11"
+      "mac": "00:00:00:00:04:11",
+      "attached_switch": "s9"
     },
     "h_web2": {
       "label": "Web Server 2",
@@ -241,7 +247,8 @@
       "type": "server",
       "zone": "DATA_CENTER",
       "ip": "10.0.4.12",
-      "mac": "00:00:00:00:04:12"
+      "mac": "00:00:00:00:04:12",
+      "attached_switch": "s9"
     },
     "h_app": {
       "label": "App Server",
@@ -249,7 +256,8 @@
       "type": "server",
       "zone": "DATA_CENTER",
       "ip": "10.0.4.13",
-      "mac": "00:00:00:00:04:13"
+      "mac": "00:00:00:00:04:13",
+      "attached_switch": "s9"
     },
     "h_db": {
       "label": "Database Server",
@@ -257,7 +265,8 @@
       "type": "server",
       "zone": "DATA_CENTER",
       "ip": "10.0.4.21",
-      "mac": "00:00:00:00:04:21"
+      "mac": "00:00:00:00:04:21",
+      "attached_switch": "s10"
     },
     "h_erp": {
       "label": "ERP Server",
@@ -265,7 +274,8 @@
       "type": "server",
       "zone": "DATA_CENTER",
       "ip": "10.0.4.22",
-      "mac": "00:00:00:00:04:22"
+      "mac": "00:00:00:00:04:22",
+      "attached_switch": "s10"
     },
     "h_fileser": {
       "label": "File Server",
@@ -273,7 +283,8 @@
       "type": "server",
       "zone": "DATA_CENTER",
       "ip": "10.0.4.23",
-      "mac": "00:00:00:00:04:23"
+      "mac": "00:00:00:00:04:23",
+      "attached_switch": "s10"
     },
     "h_a1": {
       "label": "Employee A1",
@@ -281,7 +292,8 @@
       "type": "host",
       "zone": "REMOTE_A",
       "ip": "10.0.5.10",
-      "mac": "00:00:00:00:05:10"
+      "mac": "00:00:00:00:05:10",
+      "attached_switch": "s11"
     },
     "h_a2": {
       "label": "Employee A2",
@@ -289,7 +301,8 @@
       "type": "host",
       "zone": "REMOTE_A",
       "ip": "10.0.5.20",
-      "mac": "00:00:00:00:05:20"
+      "mac": "00:00:00:00:05:20",
+      "attached_switch": "s11"
     },
     "h_traf_a": {
       "label": "TrafGen A",
@@ -297,7 +310,8 @@
       "type": "host",
       "zone": "REMOTE_A",
       "ip": "10.0.5.30",
-      "mac": "00:00:00:00:05:30"
+      "mac": "00:00:00:00:05:30",
+      "attached_switch": "s11"
     },
     "h_b1": {
       "label": "Employee B1",
@@ -305,7 +319,8 @@
       "type": "host",
       "zone": "REMOTE_B",
       "ip": "10.0.6.10",
-      "mac": "00:00:00:00:06:10"
+      "mac": "00:00:00:00:06:10",
+      "attached_switch": "s13"
     },
     "h_b2": {
       "label": "Employee B2",
@@ -313,7 +328,8 @@
       "type": "host",
       "zone": "REMOTE_B",
       "ip": "10.0.6.20",
-      "mac": "00:00:00:00:06:20"
+      "mac": "00:00:00:00:06:20",
+      "attached_switch": "s13"
     },
     "h_traf_b": {
       "label": "TrafGen B",
@@ -321,7 +337,8 @@
       "type": "host",
       "zone": "REMOTE_B",
       "ip": "10.0.6.30",
-      "mac": "00:00:00:00:06:30"
+      "mac": "00:00:00:00:06:30",
+      "attached_switch": "s13"
     }
   },
   "link_profiles": {
@@ -331,6 +348,12 @@
     "14-15": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_BRANCH_B_A" },
     "14-16": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_BRANCH_B_B" },
     "14-17": { "bandwidth": "10M", "delay": "30ms", "role": "WAN_BRANCH_B_BACKUP" },
+    "7-15": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_CORE1" },
+    "7-16": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_CORE1" },
+    "7-17": { "bandwidth": "10M", "delay": "30ms", "role": "WAN_CORE1" },
+    "8-15": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_CORE2" },
+    "8-16": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_CORE2" },
+    "8-17": { "bandwidth": "10M", "delay": "30ms", "role": "WAN_CORE2" },
     "15-7": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_CORE1" },
     "15-8": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_CORE2" },
     "16-7": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_CORE1" },

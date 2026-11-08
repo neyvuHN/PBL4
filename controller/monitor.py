@@ -23,6 +23,7 @@ class ControllerMonitor:
         self.last_switches_fetch: float = 0.0
         self.active_dpids: List[str] = []
         self.last_full_scan: float = 0.0
+        self.port_bandwidth_map: Dict[str, float] = {}  # key: "dpid_port", val: bandwidth in Mbps
 
         # Cache cho Topology Discovery
         self.cached_topology: Dict[str, Any] | None = None
@@ -191,7 +192,8 @@ class ControllerMonitor:
                 "dst_dpid_int": v,
                 "dst_port": v_port,
                 "dst_name": f"s{v}-eth{v_port}",
-                "is_bidirectional": True
+                "is_bidirectional": True,
+                "discovery_status": "EXPECTED"
             })
 
         # Danh sách 14 host chuẩn theo topo_v1.py
@@ -305,7 +307,8 @@ class ControllerMonitor:
                     "dst_dpid_int": dst_int,
                     "dst_port": dst_port,
                     "dst_name": dst_obj.get("name", f"{dst_name}-eth{dst_port}"),
-                    "is_bidirectional": is_bidirectional
+                    "is_bidirectional": is_bidirectional,
+                    "discovery_status": "DISCOVERED"
                 })
 
             normalized_hosts = []
@@ -396,6 +399,29 @@ class ControllerMonitor:
         self.last_switches_fetch = now
         return fallback
 
+    def get_flow_stats(self, dpid: str = "1") -> List[Dict[str, Any]]:
+        """
+        Lấy toàn bộ Flow Table của OpenFlow Switch từ Ryu REST API (/stats/flow/<dpid>).
+        Phục vụ Flow-rule-guided Path Tracing và phân tích lưu lượng theo từng flow.
+        """
+        # Chuẩn hóa dpid sang số nguyên cho Ryu API
+        _, int_id, _ = self._parse_dpid(dpid)
+        url = f"{self.base_url}/stats/flow/{int_id}"
+        try:
+            res = self.session.get(url, timeout=1.5)
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, dict):
+                    for k in (int_id, str(int_id), f"{int_id:016d}", f"{int_id:016x}"):
+                        if k in data and isinstance(data[k], list):
+                            return data[k]
+                    for v in data.values():
+                        if isinstance(v, list):
+                            return v
+        except Exception:
+            pass
+        return []
+
     def get_port_stats(self, dpid: str = "1") -> List[Dict[str, Any]]:
         """Lấy thông số Port Stats từ OpenFlow Switch."""
         url = f"{self.base_url}/stats/port/{dpid}"
@@ -460,6 +486,11 @@ class ControllerMonitor:
                             rx_mbps = round((rx_delta * 8.0) / (dt * 1e6), 2)
                             tx_mbps = round((tx_delta * 8.0) / (dt * 1e6), 2)
                             port_mbps = max(rx_mbps, tx_mbps)
+                            self.port_bandwidth_map[port_key] = port_mbps
+                            # Lưu thêm các định dạng key để tra cứu linh hoạt
+                            _, int_dp, sw_name = self._parse_dpid(dpid)
+                            self.port_bandwidth_map[f"{sw_name}_{port_no}"] = port_mbps
+                            self.port_bandwidth_map[f"{int_dp}_{port_no}"] = port_mbps
 
                             if port_mbps > max_bw:
                                 max_bw = port_mbps
@@ -473,8 +504,24 @@ class ControllerMonitor:
         return {
             "max_bandwidth_mbps": max_bw,
             "active_switches": active_switch_count,
-            "is_connected": self.is_connected
+            "is_connected": self.is_connected,
+            "port_bandwidth_map": dict(self.port_bandwidth_map)
         }
+
+    def get_port_bandwidth(self, dpid: Any, port_no: Any) -> float:
+        """Lấy lưu lượng (Mbps) thực tế đo được trên một cổng cụ thể của Switch."""
+        _, int_dp, sw_name = self._parse_dpid(dpid)
+        p_str = str(port_no)
+        candidates = [
+            f"{dpid}_{p_str}",
+            f"{int_dp}_{p_str}",
+            f"{sw_name}_{p_str}",
+            f"{int(int_dp):016d}_{p_str}" if isinstance(int_dp, (int, str)) and str(int_dp).isdigit() else ""
+        ]
+        for c in candidates:
+            if c and c in self.port_bandwidth_map:
+                return self.port_bandwidth_map[c]
+        return 0.0
 
     def calculate_throughput_mbps(self, current_bytes: int) -> float:
         """Tính toán băng thông tức thời Throughput (Mbps)."""

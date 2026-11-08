@@ -42,6 +42,7 @@ export interface TopologyLink {
   role?: string | null;
   status?: 'up' | 'down' | string;
   is_down?: boolean;
+  discovery_status?: 'DISCOVERED' | 'EXPECTED' | 'DOWN' | string;
   is_stale?: boolean;
   predicted_risk?: boolean;
 }
@@ -198,12 +199,15 @@ export function getDefaultActiveFlowPaths(activePath: 'PRIMARY' | 'BACKUP'): Act
     return [
       {
         flow_id: 'main_traffic_stream',
-        source: 's12',
-        target: 's9',
+        source: 'h_traf_a',
+        target: 'h_web1',
         links: [
+          { from: 'h_traf_a', to: 's11' },
+          { from: 's11', to: 's12' },
           { from: 's12', to: 's17' },
           { from: 's17', to: 's7' },
           { from: 's7', to: 's9' },
+          { from: 's9', to: 'h_web1' },
         ],
         state: 'REROUTED_BACKUP',
         highlight_color: '#f59e0b',
@@ -214,12 +218,15 @@ export function getDefaultActiveFlowPaths(activePath: 'PRIMARY' | 'BACKUP'): Act
   return [
     {
       flow_id: 'main_traffic_stream',
-      source: 's12',
-      target: 's9',
+      source: 'h_traf_a',
+      target: 'h_web1',
       links: [
+        { from: 'h_traf_a', to: 's11' },
+        { from: 's11', to: 's12' },
         { from: 's12', to: 's16' },
         { from: 's16', to: 's7' },
         { from: 's7', to: 's9' },
+        { from: 's9', to: 'h_web1' },
       ],
       state: 'PRIMARY',
       highlight_color: '#3b82f6',

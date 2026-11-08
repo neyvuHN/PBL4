@@ -89,6 +89,7 @@ class TopologyLink(BaseModel):
     current_traffic_mbps: float = 0.0
     is_congested: bool = False
     is_bidirectional: bool = True
+    discovery_status: str = "DISCOVERED"  # DISCOVERED | EXPECTED | DOWN
 
 
 class ActiveFlowPath(BaseModel):

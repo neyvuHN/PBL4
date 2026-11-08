@@ -1,24 +1,126 @@
 """
 Network Environment Configuration
 Cấu hình IP, Port, băng thông mặc định và các tham số môi trường giả lập Mininet.
+Đồng bộ 100% với kiến trúc topo mạng 17 Switches trong network/topo_v1.py.
 """
 
-# Controller configuration
+# ==============================================================================
+# 1. CẤU HÌNH SDN CONTROLLER
+# ==============================================================================
 CONTROLLER_IP = "127.0.0.1"
 CONTROLLER_PORT = 6653
 RYU_REST_PORT = 8080
+RYU_REST_URL = f"http://{CONTROLLER_IP}:{RYU_REST_PORT}"
 
-# Topology Hosts IP
-HOST_H1_IP = "10.0.0.1"  # Normal User
-HOST_H2_IP = "10.0.0.2"  # Traffic Generator / Surge Host
-HOST_H3_IP = "10.0.0.3"  # Target Server
+# ==============================================================================
+# 2. DANH SÁCH ĐỊA CHỈ IP & MAC CỦA TẤT CẢ HOSTS (TOPO V1)
+# ==============================================================================
+# Subnet mask toàn mạng quy chuẩn về /8
+NETMASK_CIDR = "/8"
 
-# Bandwidth & Threshold Defaults
-DEFAULT_LINK_BANDWIDTH_MBPS = 100.0  # Dynamic link limit
-SURGE_THRESHOLD_UTILIZATION = 0.85   # 85% bandwidth utilization triggers reroute
-NORMAL_TRAFFIC_RATE_MBPS = 25.0
-SURGE_TRAFFIC_RATE_MBPS = 100.0
+# --- DMZ & Mạng Bên Ngoài (External Network) ---
+EXT_USER_IP = "10.0.1.10"
+EXT_USER_MAC = "00:00:00:00:01:10"
 
-# OpenFlow Switch Ports
-PRIMARY_PATH_PORT = 2  # Switch S1 -> Switch S2
-BACKUP_PATH_PORT = 3   # Switch S1 -> Switch S3
+EXT_TRAFFIC_IP = "10.0.1.20"
+EXT_TRAFFIC_MAC = "00:00:00:00:01:20"
+
+# --- Trụ Sở Chính (Main Site - Employee LAN) ---
+HOST_HR_IP = "10.0.3.10"
+HOST_HR_MAC = "00:00:00:00:03:10"
+
+HOST_SALES_IP = "10.0.3.20"
+HOST_SALES_MAC = "00:00:00:00:03:20"
+
+HOST_IT_IP = "10.0.3.30"
+HOST_IT_MAC = "00:00:00:00:03:30"
+
+# --- Trung Tâm Dữ Liệu (Main Data Center - Public & Internal Services) ---
+# Public Services
+HOST_WEB1_IP = "10.0.4.11"        # Web Server 1 (Máy chủ đích chính trong các kịch bản testbed)
+HOST_WEB1_MAC = "00:00:00:00:04:11"
+
+HOST_WEB2_IP = "10.0.4.12"        # Web Server 2
+HOST_WEB2_MAC = "00:00:00:00:04:12"
+
+HOST_APP_IP = "10.0.4.13"         # App Server
+HOST_APP_MAC = "00:00:00:00:04:13"
+
+# Internal Services
+HOST_DB_IP = "10.0.4.21"          # Database Server
+HOST_DB_MAC = "00:00:00:00:04:21"
+
+HOST_ERP_IP = "10.0.4.22"         # Enterprise Resource Planning Server
+HOST_ERP_MAC = "00:00:00:00:04:22"
+
+HOST_FILESERVER_IP = "10.0.4.23"  # Central Storage / File Server
+HOST_FILESERVER_MAC = "00:00:00:00:04:23"
+
+# --- Chi Nhánh A (Remote Site A) ---
+HOST_A1_IP = "10.0.5.10"          # Máy trạm nhân viên A1 (Người dùng bình thường)
+HOST_A1_MAC = "00:00:00:00:05:10"
+
+HOST_A2_IP = "10.0.5.20"          # Máy trạm nhân viên A2
+HOST_A2_MAC = "00:00:00:00:05:20"
+
+HOST_TRAF_A_IP = "10.0.5.30"      # Máy phát lưu lượng / Traffic Generator Site A
+HOST_TRAF_A_MAC = "00:00:00:00:05:30"
+
+# --- Chi Nhánh B (Remote Site B) ---
+HOST_B1_IP = "10.0.6.10"          # Máy trạm nhân viên B1
+HOST_B1_MAC = "00:00:00:00:06:10"
+
+HOST_B2_IP = "10.0.6.20"          # Máy trạm nhân viên B2
+HOST_B2_MAC = "00:00:00:00:06:20"
+
+HOST_TRAF_B_IP = "10.0.6.30"      # Máy phát lưu lượng / Traffic Generator Site B
+HOST_TRAF_B_MAC = "00:00:00:00:06:30"
+
+# ==============================================================================
+# 3. ĐỊNH NGHĨA VAI TRÒ MẶC ĐỊNH CHO KỊCH BẢN MÔ PHỎNG & TƯƠNG THÍCH NGƯỢC
+# ==============================================================================
+# Máy chủ dịch vụ đích chính nhận traffic iPerf3
+DEFAULT_TARGET_SERVER_IP = HOST_WEB1_IP
+
+# Máy trạm gửi lưu lượng nền bình thường
+DEFAULT_NORMAL_USER_IP = HOST_A1_IP
+
+# Máy trạm kích hoạt lưu lượng đột biến (Surge / Congestion Generator)
+DEFAULT_SURGE_HOST_IP = HOST_TRAF_A_IP
+
+# Các alias tương thích ngược với code cũ (h1, h2, h3)
+HOST_H1_IP = DEFAULT_NORMAL_USER_IP      # "10.0.5.10" (trước đây là 10.0.0.1)
+HOST_H2_IP = DEFAULT_SURGE_HOST_IP       # "10.0.5.30" (trước đây là 10.0.0.2)
+HOST_H3_IP = DEFAULT_TARGET_SERVER_IP    # "10.0.4.11" (trước đây là 10.0.0.3)
+
+# ==============================================================================
+# 4. THÔNG SỐ BĂNG THÔNG ĐƯỜNG TRUYỀN & NGƯỠNG ĐIỀU PHỐI (TRAFFIC & THRESHOLDS)
+# ==============================================================================
+# Băng thông các tuyến WAN chuẩn hóa theo topo_v1.py
+WAN1_PATH_A_BW_MBPS = 20.0     # Đường WAN 1 (Switch s15) - 20 Mbps / 20ms
+WAN2_PATH_B_BW_MBPS = 50.0     # Đường WAN 2 (Switch s16) - 50 Mbps / 10ms (Tuyến chính Primary)
+WAN3_BACKUP_BW_MBPS = 10.0     # Đường WAN 3 (Switch s17) - 10 Mbps / 30ms (Tuyến dự phòng Backup)
+
+# Băng thông chuẩn của tuyến chính
+DEFAULT_LINK_BANDWIDTH_MBPS = WAN2_PATH_B_BW_MBPS  # 50.0 Mbps
+
+# Ngưỡng kích hoạt bẻ tuyến tự động (85% tải đường truyền)
+SURGE_THRESHOLD_UTILIZATION = 0.85
+SURGE_TRIGGER_BW_MBPS = DEFAULT_LINK_BANDWIDTH_MBPS * SURGE_THRESHOLD_UTILIZATION  # 42.5 Mbps
+
+# Tốc độ tải thử nghiệm iPerf3
+NORMAL_TRAFFIC_RATE_MBPS = 15.0  # Tải bình thường (an toàn trên cả đường 20M và 50M)
+SURGE_TRAFFIC_RATE_MBPS = 65.0   # Tải đột biến (vượt ngưỡng 50M để kích hoạt bẻ tuyến AI)
+
+# ==============================================================================
+# 5. CỔNG SWITCH OPENFLOW (DPID & PORT MAPPING)
+# ==============================================================================
+# Cổng trên SDN Edge Switch A (s12) nối sang các tuyến WAN
+EDGE_A_INTERNAL_PORT = 1   # Nối Access Switch s11
+EDGE_A_WAN1_PORT = 2       # Nối WAN1 s15 (Path A: 20M)
+EDGE_A_WAN2_PORT = 3       # Nối WAN2 s16 (Path B: 50M - Primary)
+EDGE_A_WAN3_PORT = 4       # Nối WAN3 s17 (Backup: 10M - Backup)
+
+# Alias cổng điều phối tuyến
+PRIMARY_PATH_PORT = EDGE_A_WAN2_PORT  # Cổng 3 (WAN2 s16)
+BACKUP_PATH_PORT = EDGE_A_WAN3_PORT   # Cổng 4 (WAN3 s17)
