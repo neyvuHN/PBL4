@@ -193,7 +193,7 @@ class TopologyService:
                     "status": "online",
                     "ip": None,
                     "mac": None,
-                    "load_percent": 15 if canonical_id not in ("s12", "s16", "s17") else (65 if active_path == "PRIMARY" and canonical_id == "s16" else 30),
+                    "load_percent": 0.0,
                     "is_unconfigured": False,
                     "is_critical": meta.get("is_critical", False)
                 }
@@ -256,7 +256,7 @@ class TopologyService:
                     "ip": h_ip or meta.get("ip", ""),
                     "mac": h_mac or meta.get("mac", ""),
                     "status": "online",
-                    "load_percent": 10.0,
+                    "load_percent": 0.0,
                     "is_unconfigured": False,
                     "is_critical": meta.get("is_critical", False)
                 }
@@ -290,8 +290,8 @@ class TopologyService:
                 attached_dpid = h.get("attached_dpid", "")
                 sw_target = (meta.get("attached_switch") if meta and meta.get("attached_switch") else None) or sw_id_map.get(attached_dpid) or sw_id_map.get(h_sw, h_sw)
 
-                # Khởi tạo lưu lượng ban đầu cho host link (sẽ được tự động cập nhật chính xác theo luồng dữ liệu)
-                host_traffic = 0.0
+                # Đọc lưu lượng thực tế đo được trên cổng switch mà host kết nối vào
+                host_traffic = self.monitor.get_port_bandwidth(attached_dpid, h_port) if self.monitor and attached_dpid else 0.0
 
                 host_to_switch_links.append({
                     "id": f"link_{host_id}_{sw_target}",
@@ -339,8 +339,8 @@ class TopologyService:
             seen_pairs.add(pair_key)
 
             # Tra cứu đặc tính vật lý danh định từ link_profiles
-            src_dev = self.devices.get(str(u_num), {})
-            dst_dev = self.devices.get(str(v_num), {})
+            src_dev = self.devices_by_id.get(str(u_num), {})
+            dst_dev = self.devices_by_id.get(str(v_num), {})
             is_core_link = (
                 src_dev.get("type") == "core"
                 or dst_dev.get("type") == "core"
@@ -413,6 +413,36 @@ class TopologyService:
 
             cap_numeric = float(lk_entry["capacity"].replace("M", "").replace("G", "000")) if any(x in lk_entry["capacity"] for x in ("M", "G")) else 100.0
             lk_entry["is_congested"] = (lk_entry["current_traffic_mbps"] >= cap_numeric * 0.85)
+
+        # 6. Tính toán tải thực tế (load_percent) động cho tất cả các Switch và Host
+        # Tải của node phản ánh lưu lượng đỉnh (Peak Throughput) chia cho dung lượng tối đa của các liên kết kết nối vào node
+        node_peak_traffic: Dict[str, float] = {}
+        node_capacity_map: Dict[str, float] = {}
+
+        for lk_entry in links:
+            s_name = lk_entry.get("source")
+            t_name = lk_entry.get("target")
+            bw_val = float(lk_entry.get("current_traffic_mbps", 0.0))
+            raw_cap = str(lk_entry.get("capacity", "100M"))
+            cap_val = float(raw_cap.replace("M", "").replace("G", "000")) if any(x in raw_cap for x in ("M", "G")) else 100.0
+
+            if s_name:
+                node_peak_traffic[s_name] = max(node_peak_traffic.get(s_name, 0.0), bw_val)
+                node_capacity_map[s_name] = max(node_capacity_map.get(s_name, 0.0), cap_val)
+            if t_name:
+                node_peak_traffic[t_name] = max(node_peak_traffic.get(t_name, 0.0), bw_val)
+                node_capacity_map[t_name] = max(node_capacity_map.get(t_name, 0.0), cap_val)
+
+        for node in nodes:
+            nid = node["id"]
+            peak_traffic = node_peak_traffic.get(nid, 0.0)
+            cap_mbps = node_capacity_map.get(nid, 100.0)
+
+            if cap_mbps > 0:
+                load = round((peak_traffic / cap_mbps) * 100.0, 1)
+                node["load_percent"] = min(100.0, load)
+            else:
+                node["load_percent"] = 0.0
 
         return {
             "timestamp": time.time(),
