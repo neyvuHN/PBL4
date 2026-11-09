@@ -13,12 +13,29 @@ from backend_ai.decision.policy import policy_engine
 from backend_ai.services.topology_service import topology_service
 from controller.monitor import ControllerMonitor
 from controller.flow_manager import FlowManager
+from network.config import PRIMARY_PATH_PORT, BACKUP_PATH_PORT
 
 router = APIRouter(prefix="/api/network", tags=["Network Telemetry & Control"])
 
 monitor_instance = ControllerMonitor()
 flow_manager_instance = FlowManager()
 topology_service.monitor = monitor_instance
+
+
+def apply_path_steering(target_path: str) -> None:
+    """
+    Điều phối đường truyền WAN cho các switch biên chi nhánh s12 (Site A) và s14 (Site B).
+    - PRIMARY: Cổng 3 (WAN2 s16 - 50M)
+    - BACKUP: Cổng 4 (WAN3 s17 - 10M)
+    """
+    target_port = BACKUP_PATH_PORT if target_path == "BACKUP" else PRIMARY_PATH_PORT
+    ok_a = flow_manager_instance.reroute_path(dpid="12", target_port=target_port)
+    ok_b = flow_manager_instance.reroute_path(dpid="14", target_port=target_port)
+    if not (ok_a and ok_b):
+        print(f"[Backend Warning] Nắn luồng sang {target_path} (port {target_port}) tới s12/s14 chưa thành công hoàn toàn.")
+    else:
+        print(f"[Backend Path Steering] Đã nắn thành công toàn bộ Edge Switch (s12 & s14) sang {target_path} (port {target_port}).")
+
 
 # Bộ nhớ tạm in-memory theo dõi trạng thái hệ thống
 system_state = {
@@ -65,12 +82,10 @@ async def ryu_polling_loop():
                     )
                     if action == "REROUTE" and system_state["active_path"] != "BACKUP":
                         system_state["active_path"] = "BACKUP"
-                        flow_manager_instance.reroute_path(dpid="1", target_port=3)
-                        flow_manager_instance.reroute_path(dpid="12", target_port=3)
+                        apply_path_steering("BACKUP")
                     elif action == "RESTORE" and system_state["active_path"] != "PRIMARY":
                         system_state["active_path"] = "PRIMARY"
-                        flow_manager_instance.reroute_path(dpid="1", target_port=2)
-                        flow_manager_instance.reroute_path(dpid="12", target_port=2)
+                        apply_path_steering("PRIMARY")
 
                 log_counter += 1
                 if log_counter % 2 == 0:  # In log thông số mỗi 1 giây
@@ -141,10 +156,10 @@ def receive_telemetry(telemetry: TelemetryData):
         )
         if action == "REROUTE" and system_state["active_path"] != "BACKUP":
             system_state["active_path"] = "BACKUP"
-            flow_manager_instance.reroute_path(dpid="1", target_port=3)
+            apply_path_steering("BACKUP")
         elif action == "RESTORE" and system_state["active_path"] != "PRIMARY":
             system_state["active_path"] = "PRIMARY"
-            flow_manager_instance.reroute_path(dpid="1", target_port=2)
+            apply_path_steering("PRIMARY")
 
     return {
         "success": True,
@@ -166,10 +181,10 @@ def control_network(req: ControlRequest):
 
     if req.action == "REROUTE":
         system_state["active_path"] = "BACKUP"
-        flow_manager_instance.reroute_path(dpid="1", target_port=3)
+        apply_path_steering("BACKUP")
     elif req.action == "RESTORE":
         system_state["active_path"] = "PRIMARY"
-        flow_manager_instance.reroute_path(dpid="1", target_port=2)
+        apply_path_steering("PRIMARY")
 
     return {
         "success": True,
