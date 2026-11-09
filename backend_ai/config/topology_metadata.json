@@ -342,25 +342,180 @@
     }
   },
   "link_profiles": {
-    "12-15": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_PRIMARY_A" },
-    "12-16": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_PRIMARY_B" },
-    "12-17": { "bandwidth": "10M", "delay": "30ms", "role": "WAN_BACKUP" },
-    "14-15": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_BRANCH_B_A" },
-    "14-16": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_BRANCH_B_B" },
-    "14-17": { "bandwidth": "10M", "delay": "30ms", "role": "WAN_BRANCH_B_BACKUP" },
-    "7-15": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_CORE1" },
-    "7-16": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_CORE1" },
-    "7-17": { "bandwidth": "10M", "delay": "30ms", "role": "WAN_CORE1" },
-    "8-15": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_CORE2" },
-    "8-16": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_CORE2" },
-    "8-17": { "bandwidth": "10M", "delay": "30ms", "role": "WAN_CORE2" },
-    "15-7": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_CORE1" },
-    "15-8": { "bandwidth": "20M", "delay": "20ms", "role": "WAN_CORE2" },
-    "16-7": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_CORE1" },
-    "16-8": { "bandwidth": "50M", "delay": "10ms", "role": "WAN_CORE2" },
-    "17-7": { "bandwidth": "10M", "delay": "30ms", "role": "WAN_CORE1" },
-    "17-8": { "bandwidth": "10M", "delay": "30ms", "role": "WAN_CORE2" },
-    "default_access": { "bandwidth": "100M", "delay": "1ms", "role": "ACCESS" },
-    "default_core": { "bandwidth": "1000M", "delay": "0.1ms", "role": "CORE" }
+    "12-15": {
+      "bandwidth": "20M",
+      "delay": "20ms",
+      "role": "WAN_PRIMARY_A"
+    },
+    "12-16": {
+      "bandwidth": "50M",
+      "delay": "10ms",
+      "role": "WAN_PRIMARY_B"
+    },
+    "12-17": {
+      "bandwidth": "10M",
+      "delay": "30ms",
+      "role": "WAN_BACKUP"
+    },
+    "14-15": {
+      "bandwidth": "20M",
+      "delay": "20ms",
+      "role": "WAN_BRANCH_B_A"
+    },
+    "14-16": {
+      "bandwidth": "50M",
+      "delay": "10ms",
+      "role": "WAN_BRANCH_B_B"
+    },
+    "14-17": {
+      "bandwidth": "10M",
+      "delay": "30ms",
+      "role": "WAN_BRANCH_B_BACKUP"
+    },
+    "7-15": {
+      "bandwidth": "20M",
+      "delay": "20ms",
+      "role": "WAN_CORE1"
+    },
+    "7-16": {
+      "bandwidth": "50M",
+      "delay": "10ms",
+      "role": "WAN_CORE1"
+    },
+    "7-17": {
+      "bandwidth": "10M",
+      "delay": "30ms",
+      "role": "WAN_CORE1"
+    },
+    "8-15": {
+      "bandwidth": "20M",
+      "delay": "20ms",
+      "role": "WAN_CORE2"
+    },
+    "8-16": {
+      "bandwidth": "50M",
+      "delay": "10ms",
+      "role": "WAN_CORE2"
+    },
+    "8-17": {
+      "bandwidth": "10M",
+      "delay": "30ms",
+      "role": "WAN_CORE2"
+    },
+    "15-7": {
+      "bandwidth": "20M",
+      "delay": "20ms",
+      "role": "WAN_CORE1"
+    },
+    "15-8": {
+      "bandwidth": "20M",
+      "delay": "20ms",
+      "role": "WAN_CORE2"
+    },
+    "16-7": {
+      "bandwidth": "50M",
+      "delay": "10ms",
+      "role": "WAN_CORE1"
+    },
+    "16-8": {
+      "bandwidth": "50M",
+      "delay": "10ms",
+      "role": "WAN_CORE2"
+    },
+    "17-7": {
+      "bandwidth": "10M",
+      "delay": "30ms",
+      "role": "WAN_CORE1"
+    },
+    "17-8": {
+      "bandwidth": "10M",
+      "delay": "30ms",
+      "role": "WAN_CORE2"
+    },
+    "1-2": {
+      "bandwidth": "100M",
+      "delay": "2ms",
+      "role": "DMZ_INTERNET"
+    },
+    "2-3": {
+      "bandwidth": "100M",
+      "delay": "1ms",
+      "role": "DMZ_SECURITY"
+    },
+    "3-4": {
+      "bandwidth": "100M",
+      "delay": "1ms",
+      "role": "DMZ_SWITCH"
+    },
+    "4-5": {
+      "bandwidth": "100M",
+      "delay": "1ms",
+      "role": "DMZ_LB"
+    },
+    "5-9": {
+      "bandwidth": "1000M",
+      "delay": "1ms",
+      "role": "CORE"
+    },
+    "5-10": {
+      "bandwidth": "1000M",
+      "delay": "1ms",
+      "role": "CORE"
+    },
+    "6-7": {
+      "bandwidth": "1000M",
+      "delay": "1ms",
+      "role": "CORE"
+    },
+    "6-8": {
+      "bandwidth": "1000M",
+      "delay": "1ms",
+      "role": "CORE"
+    },
+    "7-9": {
+      "bandwidth": "1000M",
+      "delay": "1ms",
+      "role": "CORE"
+    },
+    "7-10": {
+      "bandwidth": "1000M",
+      "delay": "1ms",
+      "role": "CORE"
+    },
+    "8-9": {
+      "bandwidth": "1000M",
+      "delay": "1ms",
+      "role": "CORE"
+    },
+    "8-10": {
+      "bandwidth": "1000M",
+      "delay": "1ms",
+      "role": "CORE"
+    },
+    "9-10": {
+      "bandwidth": "1000M",
+      "delay": "1ms",
+      "role": "CORE"
+    },
+    "11-12": {
+      "bandwidth": "100M",
+      "delay": "1ms",
+      "role": "ACCESS"
+    },
+    "13-14": {
+      "bandwidth": "100M",
+      "delay": "1ms",
+      "role": "ACCESS"
+    },
+    "default_access": {
+      "bandwidth": "100M",
+      "delay": "1ms",
+      "role": "ACCESS"
+    },
+    "default_core": {
+      "bandwidth": "1000M",
+      "delay": "1ms",
+      "role": "CORE"
+    }
   }
 }

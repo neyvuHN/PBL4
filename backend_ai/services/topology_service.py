@@ -339,11 +339,22 @@ class TopologyService:
             seen_pairs.add(pair_key)
 
             # Tra cứu đặc tính vật lý danh định từ link_profiles
+            src_dev = self.devices.get(str(u_num), {})
+            dst_dev = self.devices.get(str(v_num), {})
+            is_core_link = (
+                src_dev.get("type") == "core"
+                or dst_dev.get("type") == "core"
+                or "core" in src_name.lower()
+                or "core" in dst_name.lower()
+                or "core" in src_dev.get("label", "").lower()
+                or "core" in dst_dev.get("label", "").lower()
+            )
+
             profile = (
                 self.link_profiles.get(pair_key)
                 or self.link_profiles.get(f"{lk.get('src_dpid_int')}-{lk.get('dst_dpid_int')}")
                 or self.link_profiles.get(f"{lk.get('dst_dpid_int')}-{lk.get('src_dpid_int')}")
-                or (self.link_profiles.get("default_core") if "core" in src_name or "core" in dst_name else self.link_profiles.get("default_access", {}))
+                or (self.link_profiles.get("default_core") if is_core_link else self.link_profiles.get("default_access", {}))
             )
 
             capacity = profile.get("bandwidth", "100M")

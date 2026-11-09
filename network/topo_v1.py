@@ -52,7 +52,7 @@ except ImportError:
 class PBL4ComplexTopoV1(Topo):
     """
     Mininet Topology Class đại diện cho kiến trúc mạng phức hợp PBL4 (topo_v1).
-    Bao gồm 17 Pure OpenFlow Switches (Được điều phối hoàn toàn bởi SDN Controller), 14 Hosts.
+    Bao gồm 17 Pure OpenFlow Switches (Được điều phối hoàn toàn bởi SDN Controller), 17 Hosts.
     """
 
     def build(self):
