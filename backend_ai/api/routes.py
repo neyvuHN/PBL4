@@ -69,9 +69,24 @@ async def ryu_polling_loop():
                 predicted = predictor_instance.predict(system_state["history"])
                 system_state["predicted_bandwidth"] = predicted
 
-                # Tính latency và packet loss dựa trên băng thông thật
-                system_state["latency_ms"] = round(10.0 + (bw / 100.0) ** 2 * 40.0, 1)
-                system_state["packet_loss"] = round((bw - 85.0) * 0.1, 2) if bw > 85 else 0.0
+                # Truy xuất động 100% độ trễ danh định và dung lượng thắt cổ chai từ topology graph thực tế
+                base_latency, path_capacity = topology_service.get_active_path_metrics(
+                    active_path=system_state["active_path"]
+                )
+                if path_capacity <= 0:
+                    path_capacity = policy_engine.capacity_mbps
+
+                # 1. Tính độ trễ RTT thực tế theo độ trễ tuyến + mô hình trễ hàng đợi M/M/1
+                system_state["latency_ms"] = monitor_instance.calculate_latency_ms(
+                    throughput_mbps=bw,
+                    base_latency_ms=base_latency,
+                    link_capacity_mbps=path_capacity
+                )
+
+                # 2. Tính tỷ lệ rớt gói (Packet Loss %) từ OpenFlow Stats thật hoặc quá tải dung lượng
+                of_loss = telemetry.get("packet_loss", 0.0)
+                congestion_loss = round(((bw - path_capacity) / bw) * 100.0, 2) if bw > path_capacity else 0.0
+                system_state["packet_loss"] = max(of_loss, congestion_loss)
 
                 # Đánh giá Policy tự động nếu ở chế độ AUTO_AI
                 if system_state["mode"] == "AUTO_AI":

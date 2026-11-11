@@ -461,6 +461,11 @@ class ControllerMonitor:
         with ThreadPoolExecutor(max_workers=min(len(switches), 16)) as executor:
             stats_results = list(executor.map(fetch_switch_stats, switches))
 
+        total_dropped_delta = 0
+        total_packets_delta = 0
+        total_dropped_cum = 0
+        total_packets_cum = 0
+
         for dpid, port_stats in stats_results:
             if port_stats:
                 active_switch_count += 1
@@ -474,10 +479,19 @@ class ControllerMonitor:
 
                     rx_bytes = stat.get("rx_bytes", 0)
                     tx_bytes = stat.get("tx_bytes", 0)
+                    rx_pkts = stat.get("rx_packets", 0)
+                    tx_pkts = stat.get("tx_packets", 0)
+                    rx_drop = stat.get("rx_dropped", 0) + stat.get("rx_errors", 0)
+                    tx_drop = stat.get("tx_dropped", 0) + stat.get("tx_errors", 0)
+
+                    total_dropped_cum += (rx_drop + tx_drop)
+                    total_packets_cum += (rx_pkts + tx_pkts)
+
                     port_key = f"{dpid}_{port_no}"
 
                     if port_key in self.prev_port_map:
-                        prev_rx, prev_tx, prev_t = self.prev_port_map[port_key]
+                        prev_entry = self.prev_port_map[port_key]
+                        prev_rx, prev_tx, prev_t = prev_entry[0], prev_entry[1], prev_entry[2]
                         dt = max(0.1, now - prev_t)
 
                         if rx_bytes >= prev_rx and tx_bytes >= prev_tx:
@@ -495,16 +509,34 @@ class ControllerMonitor:
                             if port_mbps > max_bw:
                                 max_bw = port_mbps
 
-                    self.prev_port_map[port_key] = (rx_bytes, tx_bytes, now)
+                        if len(prev_entry) >= 7:
+                            prev_rx_pkts, prev_tx_pkts = prev_entry[3], prev_entry[4]
+                            prev_rx_drop, prev_tx_drop = prev_entry[5], prev_entry[6]
+                            if rx_pkts >= prev_rx_pkts and tx_pkts >= prev_tx_pkts:
+                                p_delta = (rx_pkts - prev_rx_pkts) + (tx_pkts - prev_tx_pkts)
+                                d_delta = (rx_drop - prev_rx_drop) + (tx_drop - prev_tx_drop)
+                                total_packets_delta += max(0, p_delta)
+                                total_dropped_delta += max(0, d_delta)
+
+                    self.prev_port_map[port_key] = (rx_bytes, tx_bytes, now, rx_pkts, tx_pkts, rx_drop, tx_drop)
 
         if new_active_dpids:
             self.active_dpids = new_active_dpids
+
+        # Tính tỷ lệ rớt gói (%) trên toàn mạng từ bộ đếm OpenFlow
+        if (total_packets_delta + total_dropped_delta) > 0:
+            calc_loss = (total_dropped_delta / float(total_packets_delta + total_dropped_delta)) * 100.0
+        elif (total_packets_cum + total_dropped_cum) > 0:
+            calc_loss = (total_dropped_cum / float(total_packets_cum + total_dropped_cum)) * 100.0
+        else:
+            calc_loss = 0.0
 
         self.is_connected = (active_switch_count > 0)
         return {
             "max_bandwidth_mbps": max_bw,
             "active_switches": active_switch_count,
             "is_connected": self.is_connected,
+            "packet_loss": round(calc_loss, 2),
             "port_bandwidth_map": dict(self.port_bandwidth_map)
         }
 
@@ -541,37 +573,37 @@ class ControllerMonitor:
         return round(mbps, 2)
 
     def calculate_packet_loss(self, port_stats: List[Dict[str, Any]]) -> float:
-        """Tính tỉ lệ mất gói (Packet Loss Rate) thực tế từ rx_dropped / tx_dropped của OpenFlow Port Stats."""
+        """Tính tỉ lệ mất gói (Packet Loss Rate %) thực tế từ rx_dropped / tx_dropped của OpenFlow Port Stats."""
         if not port_stats:
             return 0.0
 
         total_dropped = sum(
             stat.get("rx_dropped", 0) + stat.get("tx_dropped", 0) + stat.get("rx_errors", 0) + stat.get("tx_errors", 0)
             for stat in port_stats
-            if str(stat.get("port_no")) not in ("4294967294", "LOCAL")
+            if str(stat.get("port_no")) not in ("4294967294", "LOCAL", "LOCAL_PORT")
         )
         total_packets = sum(
             stat.get("rx_packets", 0) + stat.get("tx_packets", 0)
             for stat in port_stats
-            if str(stat.get("port_no")) not in ("4294967294", "LOCAL")
+            if str(stat.get("port_no")) not in ("4294967294", "LOCAL", "LOCAL_PORT")
         )
 
         if total_packets + total_dropped == 0:
             return 0.0
 
-        loss_ratio = total_dropped / float(total_packets + total_dropped)
-        return round(loss_ratio, 4)
+        loss_percent = (total_dropped / float(total_packets + total_dropped)) * 100.0
+        return round(loss_percent, 2)
 
-    def calculate_latency_ms(self, throughput_mbps: float, base_latency_ms: float = 5.0, link_capacity_mbps: float = 10.0) -> float:
-        """Tính toán độ trễ RTT thực tế dựa trên Base Latency + Queueing Delay khi nghẽn băng thông."""
+    def calculate_latency_ms(self, throughput_mbps: float, base_latency_ms: float = 14.0, link_capacity_mbps: float = 50.0) -> float:
+        """Tính toán độ trễ RTT thực tế dựa trên Base Latency của tuyến + Queueing Delay khi nghẽn băng thông."""
         if throughput_mbps <= 0:
-            return base_latency_ms
+            return round(base_latency_ms, 1)
 
         # Queueing delay tăng phi tuyến khi throughput tiệm cận capacity của link (M/M/1 queue model)
-        utilization = min(0.99, throughput_mbps / link_capacity_mbps)
-        queueing_delay = (utilization / (1.0 - utilization)) * 2.0  # ms
+        utilization = min(0.98, throughput_mbps / max(0.1, link_capacity_mbps))
+        queueing_delay = (utilization / max(0.02, 1.0 - utilization)) * 2.0  # ms
         total_latency = base_latency_ms + queueing_delay
-        return round(total_latency, 2)
+        return round(total_latency, 1)
 
 
 if __name__ == "__main__":

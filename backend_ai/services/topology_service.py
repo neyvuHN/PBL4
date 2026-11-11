@@ -7,9 +7,10 @@ Hợp nhất đồ thị vật lý thô từ Ryu Controller (LLDP, ARP) với c�
 import os
 import json
 import time
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from controller.monitor import ControllerMonitor
 from backend_ai.services.path_tracer import FlowPathTracer
+from network.config import DEFAULT_SURGE_HOST_IP, DEFAULT_TARGET_SERVER_IP
 
 
 class TopologyService:
@@ -89,11 +90,60 @@ class TopologyService:
                 if "ip" in dev_info:
                     self.devices_by_ip[dev_info["ip"].strip()] = dev_entry
 
+            # Tự động xác định ID của source và target chuẩn từ network/config.py
+            self.default_source_id = "h_traf_a"
+            self.default_target_id = "h_web1"
+            for dev_key, dev_info in self.devices_by_id.items():
+                dev_ip = dev_info.get("ip", "")
+                if dev_ip == DEFAULT_SURGE_HOST_IP:
+                    self.default_source_id = dev_info.get("meta_id", dev_key)
+                elif dev_ip == DEFAULT_TARGET_SERVER_IP:
+                    self.default_target_id = dev_info.get("meta_id", dev_key)
+
             self.last_metadata_load = time.time()
             return True
         except Exception as e:
             print(f"[Topology Service Error] Lỗi đọc topology_metadata.json: {e}")
             return False
+
+    @staticmethod
+    def parse_capacity_mbps(raw_val: Any) -> float:
+        """Quy đổi chuỗi băng thông (10M, 100M, 1000M, 1G...) sang số thực float Mbps."""
+        if isinstance(raw_val, (int, float)):
+            return float(raw_val)
+        s = str(raw_val or "").strip().upper()
+        if not s:
+            return 0.0
+        try:
+            if s.endswith("G") or s.endswith("GBPS"):
+                num = s.rstrip("GBPS").rstrip("G").strip()
+                return float(num) * 1000.0
+            if s.endswith("M") or s.endswith("MBPS"):
+                num = s.rstrip("MBPS").rstrip("M").strip()
+                return float(num)
+            if s.endswith("K") or s.endswith("KBPS"):
+                num = s.rstrip("KBPS").rstrip("K").strip()
+                return float(num) / 1000.0
+            return float(s)
+        except ValueError:
+            return 0.0
+
+    @staticmethod
+    def parse_delay_ms(raw_val: Any) -> float:
+        """Quy đổi chuỗi độ trễ (1ms, 10ms, 0.5s...) sang số thực float ms."""
+        if isinstance(raw_val, (int, float)):
+            return float(raw_val)
+        s = str(raw_val or "").strip().lower()
+        if not s:
+            return 0.0
+        try:
+            if s.endswith("ms"):
+                return float(s[:-2].strip())
+            if s.endswith("s"):
+                return float(s[:-1].strip()) * 1000.0
+            return float(s)
+        except ValueError:
+            return 0.0
 
     def _resolve_device_metadata(
         self,
@@ -385,11 +435,11 @@ class TopologyService:
 
         # 5. Lần vết đường chuyển tiếp động bằng FlowPathTracer (Flow-rule-guided Traversal)
         active_flow = self.path_tracer.trace_flow_path(
-            source_id="h_traf_a",
-            target_id="h_web1",
+            source_id=self.default_source_id,
+            target_id=self.default_target_id,
             nodes=nodes,
             links=links,
-            target_ip="10.0.4.11",
+            target_ip=DEFAULT_TARGET_SERVER_IP,
             active_path=active_path
         )
         active_flow_paths = [active_flow]
@@ -411,8 +461,8 @@ class TopologyService:
             if lk_entry["current_traffic_mbps"] == 0.0 and is_in_path and current_bandwidth > 0:
                 lk_entry["current_traffic_mbps"] = round(current_bandwidth, 1)
 
-            cap_numeric = float(lk_entry["capacity"].replace("M", "").replace("G", "000")) if any(x in lk_entry["capacity"] for x in ("M", "G")) else 100.0
-            lk_entry["is_congested"] = (lk_entry["current_traffic_mbps"] >= cap_numeric * 0.85)
+            cap_numeric = self.parse_capacity_mbps(lk_entry.get("capacity"))
+            lk_entry["is_congested"] = (lk_entry["current_traffic_mbps"] >= cap_numeric * 0.85) if cap_numeric > 0 else False
 
         # 6. Tính toán tải thực tế (load_percent) động cho tất cả các Switch và Host
         # Tải của node phản ánh lưu lượng đỉnh (Peak Throughput) chia cho dung lượng tối đa của các liên kết kết nối vào node
@@ -423,8 +473,7 @@ class TopologyService:
             s_name = lk_entry.get("source")
             t_name = lk_entry.get("target")
             bw_val = float(lk_entry.get("current_traffic_mbps", 0.0))
-            raw_cap = str(lk_entry.get("capacity", "100M"))
-            cap_val = float(raw_cap.replace("M", "").replace("G", "000")) if any(x in raw_cap for x in ("M", "G")) else 100.0
+            cap_val = self.parse_capacity_mbps(lk_entry.get("capacity"))
 
             if s_name:
                 node_peak_traffic[s_name] = max(node_peak_traffic.get(s_name, 0.0), bw_val)
@@ -436,7 +485,7 @@ class TopologyService:
         for node in nodes:
             nid = node["id"]
             peak_traffic = node_peak_traffic.get(nid, 0.0)
-            cap_mbps = node_capacity_map.get(nid, 100.0)
+            cap_mbps = node_capacity_map.get(nid, 0.0)
 
             if cap_mbps > 0:
                 load = round((peak_traffic / cap_mbps) * 100.0, 1)
@@ -454,6 +503,72 @@ class TopologyService:
             "links": links,
             "active_flow_paths": active_flow_paths
         }
+
+    def get_active_path_metrics(
+        self,
+        active_path: str = "PRIMARY",
+        source_id: Optional[str] = None,
+        target_id: Optional[str] = None
+    ) -> Tuple[float, float]:
+        """
+        Tính toán động 100% độ trễ danh định (Nominal Path Latency ms)
+        và dung lượng thắt cổ chai (Bottleneck Capacity Mbps) của tuyến đường thực tế.
+        Truy vết trực tiếp từ đồ thị topo và các liên kết cấu thành path (không hardcode số).
+        """
+        src = source_id or self.default_source_id
+        tgt = target_id or self.default_target_id
+
+        topo = self.get_unified_topology(active_path=active_path)
+        active_flows = topo.get("active_flow_paths", [])
+
+        # Tìm flow tương ứng giữa source và target
+        target_flow = None
+        for flow in active_flows:
+            if flow.get("source") == src and flow.get("target") == tgt:
+                target_flow = flow
+                break
+
+        # Nếu chưa có flow được lập sẵn trong active_flows, thực hiện trace trực tiếp
+        if not target_flow:
+            target_flow = self.path_tracer.trace_flow_path(
+                source_id=src,
+                target_id=tgt,
+                nodes=topo.get("nodes", []),
+                links=topo.get("links", []),
+                active_path=active_path
+            )
+
+        if not target_flow or not target_flow.get("links"):
+            print(f"[TopologyService] [WARNING] Không tìm thấy tuyến đường chuyển tiếp nào giữa {src} và {tgt}.")
+            return 0.0, 0.0
+
+        # Ánh xạ nhanh thuộc tính của các liên kết
+        link_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        for lk in topo.get("links", []):
+            u, v = lk.get("source"), lk.get("target")
+            if u and v:
+                link_map[(u, v)] = lk
+                link_map[(v, u)] = lk
+
+        total_delay_ms = 0.0
+        bottleneck_cap_mbps = float("inf")
+
+        for step in target_flow["links"]:
+            u, v = step.get("from"), step.get("to")
+            lk = link_map.get((u, v))
+            if lk:
+                delay_val = self.parse_delay_ms(lk.get("delay"))
+                total_delay_ms += delay_val
+
+                cap_val = self.parse_capacity_mbps(lk.get("capacity"))
+                if cap_val > 0 and cap_val < bottleneck_cap_mbps:
+                    bottleneck_cap_mbps = cap_val
+
+        if bottleneck_cap_mbps == float("inf"):
+            print(f"[TopologyService] [WARNING] Không tìm thấy liên kết hợp lệ trên đường truyền giữa {src} và {tgt}.")
+            bottleneck_cap_mbps = 0.0
+
+        return round(total_delay_ms, 1), round(bottleneck_cap_mbps, 1)
 
 
 # Singleton instance sử dụng chung cho toàn backend
