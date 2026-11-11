@@ -107,29 +107,80 @@ Topology nâng cao chính thức của dự án gồm 17 OpenFlow Switches, 14 H
 
 ---
 
-## 🔥 4. Kịch Bản Sinh Lưu Lượng & Gây Quá Tải Dữ Liệu (Traffic Overload)
+## 🔥 4. Bộ 5 Kịch Bản Thử Nghiệm Chuyên Sâu Trong Mininet (Advanced Test Scenarios)
+
+Hệ thống cung cấp công cụ tự động [`network/scenario_runner.sh`](file:///e:/Trinh_KHDL/HockyV/PBL/Source/PBL4/network/scenario_runner.sh) tích hợp sẵn 5 kịch bản mạng chuyên sâu, đa luồng để kiểm chứng toàn diện khả năng thích nghi của mô hình MARL:
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│             BỘ 5 KỊCH BẢN THỬ NGHIỆM CHUYÊN SÂU TRONG MININET          │
+├────────────────────────────────────────────────────────────────────────┤
+│  Kịch bản 1: Sốc tải Xung nhịp (Pulse Wave & Micro-Burst Dynamics)     │
+│  Kịch bản 2: Cạnh tranh Luồng Đa Chi nhánh (Site A + Site B + Main)    │
+│  Kịch bản 3: Thử thách 4 Phân lớp Suy hao QoS (Delay, Loss, Jitter)    │
+│  Kịch bản 4: Vết Lưu Lượng Thực Tế MAWI Project (Dynamic Trace)        │
+│  Kịch bản 5: Chu trình Đo kiểm 120s Toàn diện (Full Automated Pipeline)│
+└────────────────────────────────────────────────────────────────────────┘
+```
 
 ---
 
-### 🎯 Kịch Bản Quá Tải Mạng `topo_v1` (Multipath WAN)
-- Đường truyền **Path A (`s15`)** có giới hạn **20 Mbps**.
-- Mục tiêu: Bơm **65 Mbps** từ Host `h_traf_a` tới Web Server `h_web1` (IP `10.0.4.11`) để làm ngập tuyến Path A và kích hoạt bẻ tuyến tự động sang **Path B (`s16` - 50 Mbps)**.
+### 🎯 Kịch bản 1: Sốc Tải Xung Nhịp Đột Biến (Pulse Wave & Micro-Burst)
+* **Mục tiêu**: Kiểm tra phản xạ tức thời và độ ổn định (tránh hiện tượng bẻ tuyến sai lệch khi gặp xung nhịp ngắn hạn).
+* **Tiến trình**: 15s tải bình thường (15M) $\rightarrow$ 15s nổ xung cực đại (65M) $\rightarrow$ 10s hạ nhiệt (10M) $\rightarrow$ 15s đợt bão thứ hai (90M).
+* **Lệnh chạy trong Mininet (Terminal 2)**:
+  ```bash
+  mininet> h_traf_a bash network/scenario_runner.sh 1
+  ```
 
-#### Bước 1: Khởi chạy iPerf3 Server tại Web Server `h_web1`
-Trong **Terminal 2 (Mininet CLI `mininet>`)**:
-```bash
-mininet> h_web1 iperf3 -s &
-```
+---
 
-#### Bước 2: Tạo lưu lượng tải nền bình thường (~5 Mbps)
-```bash
-mininet> h_a1 iperf3 -c 10.0.4.11 -b 5M -t 300 &
-```
+### 🎯 Kịch bản 2: Cạnh Tranh Luồng Đồng Thời Đa Chi Nhánh (Multi-Site Contention)
+* **Mục tiêu**: Giả lập môi trường thực tế khi 3 chi nhánh cùng đổ dữ liệu về Data Center:
+  - **Site A (`h_traf_a`)**: 30 Mbps truyền tệp lớn tới File Server (`10.0.4.23`).
+  - **Site B (`h_traf_b`)**: 25 Mbps truy vấn Cơ sở dữ liệu (`10.0.4.21`).
+  - **Main Site (`h_sales`)**: 15 Mbps giao dịch ứng dụng Web/ERP (`10.0.4.11`).
+* **Tổng tải**: **70 Mbps** dồn vào Core switch (vượt xa dung lượng 20 Mbps của WAN Path A).
+* **Kỳ vọng MARL**: Agent 2 phân tách luồng Site A sang Path B (50 Mbps), giữ luồng Site B trên Path A, bảo vệ toàn vẹn dịch vụ nghiệp vụ.
+* **Lệnh chạy trong Mininet (Terminal 2)**:
+  ```bash
+  mininet> h_traf_a bash network/scenario_runner.sh 2
+  ```
 
-#### Bước 3: Kích hoạt LƯU LƯỢNG QUÁ TẢI (Surge Traffic 65 Mbps)
-```bash
-mininet> h_traf_a iperf3 -c 10.0.4.11 -u -b 65M -t 60
-```
+---
+
+### 🎯 Kịch bản 3: Kiểm Thử 4 Phân Lớp Suy Hao QoS (Q-Learning Classifier Matrix)
+* **Mục tiêu**: Thử thách khả năng nhận dạng của Agent 1 qua đủ 4 phân lớp của bài báo:
+  1. **Efficient**: Tải chuẩn 10 Mbps (Delay < 30ms, Loss < 1%) $\rightarrow$ Action `A1` (Duy trì).
+  2. **Delay-degraded**: Tải gói tin kích thước lớn 1400B dồn dập $\rightarrow$ Action `A6` (Bẻ tuyến tức thì).
+  3. **Loss-degraded**: Bơm UDP gói nhỏ 256B dồn dập gây rớt hàng đợi $\rightarrow$ Action `A3` (Bóp tải qua Meter).
+  4. **Congested**: Bão lưu lượng 80 Mbps $\rightarrow$ Action `A4` (Bóp tải + Bẻ tuyến sang WAN 2).
+* **Lệnh chạy trong Mininet (Terminal 2)**:
+  ```bash
+  mininet> h_traf_a bash network/scenario_runner.sh 3
+  ```
+
+---
+
+### 🎯 Kịch bản 4: Vết Lưu Lượng Thực Tế MAWI WIDE Project (Dynamic Speed Replay)
+* **Mục tiêu**: Bắn 60.000 gói tin thực tế trích xuất từ Internet gateway Nhật Bản theo các nấc tốc độ tăng dần:
+  - 15 Mbps (Tải thực bình thường) $\rightarrow$ 45 Mbps (Quá tải thực) $\rightarrow$ 70 Mbps (Bão tải cực đại).
+* **Lệnh chạy trong Mininet (Terminal 2)**:
+  ```bash
+  mininet> h_traf_a bash network/scenario_runner.sh 4
+  ```
+
+---
+
+### 🎯 Kịch bản 5: Chu Trình Đo Kiểm 120s Toàn Diện (Full Automated Suite)
+* **Mục tiêu**: Tự động chạy tuần tự toàn bộ chu trình 120 giây liên hoàn (Baseline $\rightarrow$ Surge $\rightarrow$ Multi-site $\rightarrow$ MAWI PCAP $\rightarrow$ Cooldown).
+* **Tự động xuất báo cáo**: Ngay khi kết thúc 120 giây, hệ thống tự động xuất toàn bộ số liệu và đồ thị vào:
+  - Markdown: `docs/MARL_EVALUATION_REPORT.md`
+  - Web HTML: `docs/MARL_EVALUATION_REPORT.html`
+* **Lệnh chạy trong Mininet (Terminal 2)**:
+  ```bash
+  mininet> h_traf_a bash network/scenario_runner.sh 5
+  ```
 
 ---
 
@@ -148,7 +199,114 @@ mininet> h_traf_a iperf3 -c 10.0.4.11 -u -b 65M -t 60
 
 ---
 
-## ❓ 6. Xử Lý Lỗi Thường Gặp (Troubleshooting)
+## ⚡ 5. Quy Trình Bắn Mạng & Ghi Lại Số Liệu Thực Tế (MARL Live Benchmark Logging)
+
+Để ghi lại toàn bộ số liệu đo đạc thực tế từ Switch Open vSwitch và tự động xuất biểu đồ thực nghiệm:
+
+1. **Khởi chạy bộ ghi dữ liệu thực tế (Terminal 4 hoặc Terminal riêng)**:
+   ```bash
+   python backend_ai/marl/record_live_benchmark.py --duration 90
+   ```
+   *(Script sẽ theo dõi và hiển thị bảng dữ liệu thời gian thực từng giây: Throughput thật, Độ trễ thật, Mất gói thật, Tuyến đường, Action của Agent 2)*.
+
+2. **Thực hiện bắn tải trong Mininet CLI (Terminal 2)**:
+   * **Bật iPerf Server**:
+     ```bash
+     mininet> h_fileser iperf3 -s -D
+     ```
+   * **30 giây đầu - Bắn tải bình thường (20 Mbps)**:
+     ```bash
+     mininet> h_traf_a iperf3 -c 10.0.4.23 -b 20M -t 30
+     ```
+   * **30 giây tiếp theo - Bắn tải sốc nghẽn (100 Mbps)**:
+     ```bash
+     mininet> h_traf_a iperf3 -c 10.0.4.23 -b 100M -t 30
+     ```
+
+3. **Tự động xuất kết quả thực nghiệm thật**:
+   Sau khi hết 90 giây (hoặc khi bạn nhấn `Ctrl+C`), script sẽ:
+   * Lưu toàn bộ số liệu thật vào: `data/real_mininet_benchmark.csv`.
+   * Tự động vẽ và xuất 2 biểu đồ thực nghiệm thật độ phân giải cao:
+     * `docs/figures/real_mininet_throughput_delay.png` (Thông lượng & Trễ đo từ switch).
+     * `docs/figures/real_mininet_actions_path.png` (Hành vi bẻ luồng sang Path B & phần thưởng thực tế).
+
+---
+
+## 🌐 6. Kịch Bản 5: Bắn Lưu Lượng Thực Tế MAWI PCAP Replay (Data-Driven SDN Demo)
+
+> **Điểm nổi bật của Kịch bản 5**:  
+> Thay vì sinh lưu lượng nhân tạo (synthetic traffic) đơn điệu bằng iPerf thông thường, Kịch bản 5 phát lại **60,000 gói tin thực tế** trích xuất từ tập dữ liệu quốc tế **MAWI WIDE Project** (chuẩn hóa địa chỉ IP nguồn `10.0.5.30` và IP đích `10.0.4.23`).  
+> Điều này kiểm chứng khả năng của mô hình **MARL** khi đối mặt với phân phối kích thước gói tin (Packet Size) và khoảng cách thời gian giữa các gói (Inter-Arrival Time) phức tạp của Internet thực tế.
+
+### 📌 1. Chuẩn bị file dữ liệu PCAP (Nếu chưa có)
+File `data/processed/mawi_replay.pcap` (4.62 MB, 60,000 gói tin IPv4 hợp lệ 100%) đã được tạo sẵn. Nếu muốn tạo lại bất kỳ lúc nào:
+```bash
+python backend_ai/marl/prepare_mawi_replay.py
+```
+
+---
+
+### 🚀 2. Các Bước Thực Hiện Demo Kịch Bản 5
+
+#### Bước 1: Khởi chạy bộ ghi dữ liệu Benchmark thời gian thực (Terminal 4 hoặc Terminal riêng)
+```powershell
+.\run_benchmark.ps1
+# Hoặc: python backend_ai/marl/record_live_benchmark.py --duration 90 --interval 0.5
+```
+
+#### Bước 2: Trong Terminal 2 (Mininet CLI `mininet>`), thực hiện phát lưu lượng thực tế
+
+**Cách A — Sử dụng Script tiện ích tự động (Khuyến nghị):**
+* **Chế độ 1: Tải bình thường (15 Mbps - Normal Traffic)**
+  ```bash
+  mininet> h_traf_a bash network/replay_mawi.sh normal
+  ```
+  *(Lưu lượng chạy mượt mà trên tuyến Path A - giới hạn 20 Mbps, Agent 2 duy trì A1/PATH_A)*.
+
+* **Chế độ 2: Tải quá tải gây nghẽn (40 Mbps - Congestion Trigger)**
+  ```bash
+  mininet> h_traf_a bash network/replay_mawi.sh overload
+  ```
+  *(Lưu lượng vượt ngưỡng 20 Mbps của Path A -> Agent 1 cảnh báo nghẽn -> Agent 2 lập tức bẻ tuyến sang Path B dung lượng 50 Mbps)*.
+
+* **Chế độ 3: Phát liên tục không giới hạn (Dành cho quay video/trình diễn hội đồng)**
+  ```bash
+  mininet> h_traf_a bash network/replay_mawi.sh continuous 35
+  ```
+  *(Phát liên tục ở tốc độ 35 Mbps; bấm `Ctrl + C` bất cứ lúc nào để dừng lại)*.
+
+* **Chế độ 4: Bão lưu lượng cực đại (Burst Topspeed)**
+  ```bash
+  mininet> h_traf_a bash network/replay_mawi.sh burst
+  ```
+
+---
+
+**Cách B — Bắn trực tiếp bằng lệnh `tcpreplay` trong Mininet CLI:**
+```bash
+# Bắn 30 Mbps, lặp lại 10 vòng
+mininet> h_traf_a tcpreplay --intf1=h_traf_a-eth0 --mbps=30 --loop=10 data/processed/mawi_replay.pcap
+```
+
+---
+
+### 🎯 3. Quan Sát và Kiểm Tra Kết Quả
+1. **Terminal Mininet (Terminal 2)**:
+   - Hiển thị thống kê `Actual: X packets sent ... Rated: ... Mbps`.
+   - `Successful packets: 100%`, `Failed packets: 0`.
+2. **Terminal Backend AI (Terminal 3)**:
+   - Log ghi nhận: `[Backend MARL] BW: ~40.0M | Class: Congested / Efficient | Action: A2 | Path: PATH_B`.
+   - Tốc độ lấy mẫu 0.2s - 0.5s ghi nhận tức thì sự biến thiên lưu lượng thực.
+3. **Web NOC Dashboard (`http://localhost:3000`)**:
+   - Biểu đồ thời gian thực hiển thị đường cong biến thiên theo đúng dạng sóng gói tin MAWI.
+   - Sơ đồ topo hiển thị luồng dữ liệu chuyển hướng rực rỡ sang đường truyền `PATH_B` (Switch `s16`).
+4. **Terminal Benchmark (Terminal 4)**:
+   - Tự động xuất số liệu đo đạc thật vào `data/real_mininet_benchmark.csv`.
+   - Tự động vẽ 2 biểu đồ thực nghiệm sắc nét tại thư mục `docs/figures/`.
+
+---
+
+## ❓ 7. Xử Lý Lỗi Thường Gặp (Troubleshooting)
 
 ### 🔴 Lỗi: `Switches: 3` hoặc `Switches: 4` ở Terminal Backend
 * **Nguyên nhân**: Mininet cũ chưa được dọn dẹp sạch.

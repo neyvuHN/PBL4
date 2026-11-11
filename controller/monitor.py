@@ -15,6 +15,8 @@ class ControllerMonitor:
     def __init__(self, ryu_base_url: str = "http://localhost:8080"):
         self.base_url = ryu_base_url
         self.session = requests.Session()
+        adapter = requests.adapters.HTTPAdapter(pool_connections=30, pool_maxsize=30, max_retries=1)
+        self.session.mount("http://", adapter)
         self.prev_port_map: Dict[str, tuple] = {}  # key: "dpid_port", val: (rx_bytes, tx_bytes, time)
         self.prev_byte_count = 0
         self.prev_timestamp = time.time()
@@ -23,6 +25,7 @@ class ControllerMonitor:
         self.last_switches_fetch: float = 0.0
         self.active_dpids: List[str] = []
         self.last_full_scan: float = 0.0
+
 
     def get_switches(self) -> List[str]:
         """Lấy danh sách các DPID của Switch đang kết nối tới Ryu Controller (cache 5s)."""
@@ -50,7 +53,7 @@ class ControllerMonitor:
         """Lấy thông số Port Stats từ OpenFlow Switch."""
         url = f"{self.base_url}/stats/port/{dpid}"
         try:
-            res = self.session.get(url, timeout=1.5)
+            res = self.session.get(url, timeout=0.4)
             if res.status_code == 200:
                 data = res.json()
                 if isinstance(data, dict):

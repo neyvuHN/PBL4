@@ -4,7 +4,7 @@ Chuẩn hóa dữ liệu JSON đầu vào / đầu ra cho Telemetry, Prediction,
 """
 
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 
 
 class TelemetryData(BaseModel):
@@ -44,3 +44,29 @@ class NetworkStatusResponse(BaseModel):
     active_path: str
     mode: str
     surge_active: bool = False
+
+
+class MarlEvaluateRequest(BaseModel):
+    """Schema yêu cầu đánh giá trạng thái mạng tức thì bằng MARL."""
+    delay_ms: Optional[float] = Field(None, description="Độ trễ Round-Trip (ms)")
+    loss_pct: Optional[float] = Field(None, description="Tỷ lệ mất gói (%)")
+    jitter_ms: Optional[float] = Field(None, description="Độ biến thiên trễ (ms)")
+    throughput_mbps: Optional[float] = Field(None, description="Thông lượng hiện thời (Mbps)")
+    utilization_pct: Optional[float] = Field(None, description="Mức sử dụng liên kết (%)")
+
+
+class MarlStatusResponse(BaseModel):
+    """Schema trả lời trạng thái vận hành của khối MARL (Agent 1 + Agent 2)."""
+    orchestrator_mode: str = "PAPER_GUIDED"
+    total_decisions: int = 0
+    active_path: str = "PATH_A"
+    meter_rate_mbps: float = 20.0
+    congestion_class: str = "Efficient"
+    congestion_level: str = "LOW"
+    last_action_id: int = 0
+    last_action_name: str = "A1"
+    last_action_desc: str = "Maintain bandwidth, keep current path"
+    reward: float = 11.0
+    qos_tier: str = "High QoS"
+    reward_details: Optional[Dict[str, Any]] = None
+

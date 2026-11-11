@@ -39,4 +39,31 @@ env/
 ryu-env/
 *.pt
 *.pth
+*.pkl
+*.npy
+*.npz
 
+# PowerShell local runner scripts
+*.ps1
+
+# Generated figures & HTML reports
+docs/figures/
+docs/*.html
+
+# Data files (keep folder structure via .gitkeep)
+/data/*
+!/data/checkpoints/
+!/data/checkpoints/.gitkeep
+!/data/processed/
+!/data/processed/.gitkeep
+!/data/raw/
+!/data/raw/.gitkeep
+*.pcap
+*.dump
+*.dump.gz
+*.csv
+
+# Logs & OS generated files
+*.log
+.DS_Store
+Thumbs.db
