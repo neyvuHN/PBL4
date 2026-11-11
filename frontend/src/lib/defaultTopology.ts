@@ -42,9 +42,11 @@ export interface TopologyLink {
   role?: string | null;
   status?: 'up' | 'down' | string;
   is_down?: boolean;
-  discovery_status?: 'DISCOVERED' | 'EXPECTED' | 'DOWN' | string;
+  discovery_status?: 'DISCOVERED' | 'EXPECTED' | 'DOWN' | 'FALLBACK_DEFAULT' | string;
   is_stale?: boolean;
   predicted_risk?: boolean;
+  is_unconfigured?: boolean;
+  warning_message?: string;
 }
 
 export interface ActiveFlowLink {

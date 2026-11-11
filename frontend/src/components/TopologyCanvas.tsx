@@ -682,12 +682,20 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
         let isGlow = false;
         let glowColor = '';
         const hasPredictedRisk = Boolean((link as any).predicted_risk);
+        const isUnconfigured = (link as any).is_unconfigured === true || link.discovery_status === 'FALLBACK_DEFAULT';
 
         if (isDown) {
           // DOWN: Confirmed physical/logical link failure
           strokeColor = '#ef4444';
           lineWidth = 2.5;
           lineDash = [6, 4];
+        } else if (isUnconfigured) {
+          // UNCONFIGURED / FALLBACK LINK: Viền cam nét đứt cảnh báo
+          strokeColor = '#f59e0b';
+          lineWidth = 2.0;
+          lineDash = [5, 4];
+          isGlow = true;
+          glowColor = '#f59e0b';
         } else if (isStale) {
           // UNKNOWN / STALE: No valid fresh telemetry
           strokeColor = isLightMode ? '#94a3b8' : '#475569';
@@ -767,7 +775,8 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
         if (link.capacity && (link.capacity.includes('M') || link.capacity.includes('G'))) {
           const midX = (p1.x + p2.x) / 2;
           const midY = (p1.y + p2.y) / 2;
-          const text = traffic > 0.1 ? `${traffic}M / ${link.capacity}` : `${link.capacity}`;
+          const capLabel = isUnconfigured ? `⚠️ ${link.capacity}` : link.capacity;
+          const text = traffic > 0.1 ? `${traffic}M / ${capLabel}` : `${capLabel}`;
 
           ctx.font = 'bold 9px sans-serif';
           const textWidth = ctx.measureText(text).width;
@@ -991,7 +1000,9 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
 
   const switchCount = positionedNodes.filter(n => n.type !== 'host' && n.type !== 'server').length;
   const hostCount = positionedNodes.filter(n => n.type === 'host' || n.type === 'server').length;
-  const unconfiguredCount = positionedNodes.filter(n => n.is_unconfigured).length;
+  const unconfiguredNodeCount = positionedNodes.filter(n => n.is_unconfigured).length;
+  const unconfiguredLinkCount = currentLinks.filter(l => (l as any).is_unconfigured).length;
+  const unconfiguredCount = unconfiguredNodeCount + unconfiguredLinkCount;
 
   return (
     <div
@@ -1020,7 +1031,9 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           {unconfiguredCount > 0 && (
             <span className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/80 dark:text-amber-300 dark:border-amber-700/50 animate-bounce">
               <AlertTriangle className="w-3 h-3 text-amber-600 dark:text-amber-400" />
-              {unconfiguredCount} Thiết bị mới (Zero-Config)
+              {unconfiguredNodeCount > 0 ? `${unconfiguredNodeCount} Node` : ''}
+              {unconfiguredNodeCount > 0 && unconfiguredLinkCount > 0 ? ' • ' : ''}
+              {unconfiguredLinkCount > 0 ? `${unconfiguredLinkCount} Link Fallback` : (unconfiguredNodeCount > 0 ? ' Chưa cấu hình' : '')}
             </span>
           )}
         </div>
@@ -1159,6 +1172,10 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           <div className="flex items-center gap-1.5" title="No valid fresh telemetry">
             <span className="w-4 h-0.5 border-b-2 border-dotted border-slate-400 inline-block" />
             <span>Stale</span>
+          </div>
+          <div className="flex items-center gap-1.5" title="Chưa cấu hình metadata (Áp dụng Profile Fallback mặc định)">
+            <span className="w-4 h-0.5 border-b-2 border-dashed border-amber-500 inline-block" />
+            <span>Fallback</span>
           </div>
           <div className="flex items-center gap-1.5" title="AI Predicted congestion risk">
             <span className="w-4 h-1 flex flex-col justify-between">

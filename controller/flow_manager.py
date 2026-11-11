@@ -26,18 +26,20 @@ class FlowManager:
 
     @staticmethod
     def _parse_dpid_int(dpid: Any) -> int:
-        """Chuyển đổi DPID sang số nguyên chuẩn xác, hỗ trợ int, chuỗi hex (0x..), hoặc chuỗi thập phân."""
-        if isinstance(dpid, int):
-            return dpid
-        s = str(dpid).strip()
-        if s.lower().startswith("0x"):
-            return int(s, 16)
-        if s.isdigit():
-            return int(s, 10)
+        """Chuyển đổi DPID sang số nguyên chuẩn xác phục vụ Ryu OpenFlow Datapath ID."""
         try:
-            return int(s, 16)
-        except ValueError:
-            return int(s)
+            from controller.monitor import ControllerMonitor
+            return ControllerMonitor._parse_dpid(dpid)[1]
+        except Exception:
+            if isinstance(dpid, int):
+                return dpid
+            s = str(dpid).strip()
+            if s.lower().startswith("0x"):
+                return int(s, 16)
+            try:
+                return int(s, 16)
+            except ValueError:
+                return int(s)
 
     def reroute_path(
         self,

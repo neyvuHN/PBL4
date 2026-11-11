@@ -342,6 +342,9 @@ class TopologyService:
 
                 # Đọc lưu lượng thực tế đo được trên cổng switch mà host kết nối vào
                 host_traffic = self.monitor.get_port_bandwidth(attached_dpid, h_port) if self.monitor and attached_dpid else 0.0
+                is_host_unconf = node_entry.get("is_unconfigured", False)
+                host_link_status = "FALLBACK_DEFAULT" if is_host_unconf else "CONFIGURED"
+                host_link_warn = f"Liên kết tới Host chưa định danh '{host_id}'." if is_host_unconf else None
 
                 host_to_switch_links.append({
                     "id": f"link_{host_id}_{sw_target}",
@@ -353,7 +356,10 @@ class TopologyService:
                     "delay": "1ms",
                     "current_traffic_mbps": round(host_traffic, 1),
                     "is_congested": False,
-                    "is_bidirectional": True
+                    "is_bidirectional": True,
+                    "discovery_status": host_link_status,
+                    "is_unconfigured": is_host_unconf,
+                    "warning_message": host_link_warn
                 })
 
         # 4. Xử lý Inter-switch Links (từ raw_topo['links'])
@@ -400,16 +406,37 @@ class TopologyService:
                 or "core" in dst_dev.get("label", "").lower()
             )
 
-            profile = (
+            exact_profile = (
                 self.link_profiles.get(pair_key)
                 or self.link_profiles.get(f"{lk.get('src_dpid_int')}-{lk.get('dst_dpid_int')}")
                 or self.link_profiles.get(f"{lk.get('dst_dpid_int')}-{lk.get('src_dpid_int')}")
-                or (self.link_profiles.get("default_core") if is_core_link else self.link_profiles.get("default_access", {}))
             )
+
+            is_unconfigured_link = False
+            link_warning_msg = None
+
+            if exact_profile:
+                profile = exact_profile
+                discovery_status = lk.get("discovery_status", "CONFIGURED")
+            else:
+                # Link chưa được định nghĩa trong topology_metadata.json -> Cảnh báo và đánh dấu fallback
+                is_unconfigured_link = True
+                profile = (
+                    self.link_profiles.get("default_core")
+                    if is_core_link
+                    else self.link_profiles.get("default_access", {})
+                )
+                discovery_status = "FALLBACK_DEFAULT"
+                fallback_role = "default_core" if is_core_link else "default_access"
+                link_warning_msg = (
+                    f"Liên kết '{src_name}' <-> '{dst_name}' (khóa: {pair_key}) chưa có trong topology_metadata.json. "
+                    f"Đang áp dụng cấu hình fallback mặc định ({fallback_role})."
+                )
+                warnings.append(link_warning_msg)
+                print(f"[TopologyService] [WARN] {link_warning_msg}")
 
             capacity = profile.get("bandwidth", "100M")
             delay = profile.get("delay", "1ms")
-            discovery_status = lk.get("discovery_status", "DISCOVERED")
 
             # Đọc lưu lượng đo đạc thực tế từ Switch Port Stats (nếu có)
             port_bw_src = self.monitor.get_port_bandwidth(src_dpid, src_port) if self.monitor else 0.0
@@ -427,7 +454,9 @@ class TopologyService:
                 "current_traffic_mbps": round(measured_bw, 1),
                 "is_congested": False,
                 "is_bidirectional": lk.get("is_bidirectional", True),
-                "discovery_status": discovery_status
+                "discovery_status": discovery_status,
+                "is_unconfigured": is_unconfigured_link,
+                "warning_message": link_warning_msg
             })
 
         # Gộp cả host-to-switch links vào đồ thị tổng thể

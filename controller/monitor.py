@@ -3,10 +3,50 @@ SDN Controller Telemetry Monitor
 Thu thập số liệu thống kê OpenFlow (Flow stats, Port stats, Byte count, Packet count) từ các Switch.
 """
 
+import os
+import json
 import time
 import requests
 from typing import Dict, Any, List
 from concurrent.futures import ThreadPoolExecutor
+
+# Bảng tra cứu ánh xạ Switch DPID từ topology_metadata.json để đảm bảo tính nhất quán Single Source of Truth
+_DPID_BY_HEX: Dict[str, tuple] = {}
+_DPID_BY_INT: Dict[str, tuple] = {}
+_DPID_BY_NAME: Dict[str, tuple] = {}
+
+
+def _load_dpid_metadata() -> None:
+    """Tải và khởi tạo bảng tra cứu DPID từ topology_metadata.json (chỉ tải 1 lần)."""
+    global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME
+    if _DPID_BY_HEX:
+        return
+
+    candidates = [
+        os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "backend_ai", "config", "topology_metadata.json")),
+        os.path.normpath(os.path.join(os.getcwd(), "backend_ai", "config", "topology_metadata.json"))
+    ]
+    for p in candidates:
+        if os.path.exists(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    meta = json.load(f)
+                for dev_k, dev_v in meta.get("devices", {}).items():
+                    if "dpid" in dev_v:
+                        hex_str = str(dev_v["dpid"]).strip().lower()
+                        int_val = int(hex_str, 16)
+                        sw_name = f"s{dev_k}"
+                        entry = (hex_str, int_val, sw_name)
+                        _DPID_BY_HEX[hex_str] = entry
+                        _DPID_BY_INT[int_val] = entry
+                        _DPID_BY_NAME[sw_name.lower()] = entry
+                        _DPID_BY_NAME[dev_k.lower()] = entry
+                break
+            except Exception:
+                pass
+
+
+_load_dpid_metadata()
 
 
 class ControllerMonitor:
@@ -30,40 +70,68 @@ class ControllerMonitor:
         self.last_topology_fetch: float = 0.0
         self.topology_cache_ttl: float = 2.0  # Giới hạn gọi REST 2 giây/lần tránh quá tải Controller
 
-    def _parse_dpid(self, val: Any) -> tuple[str, int, str]:
+    @staticmethod
+    def _parse_dpid(val: Any) -> tuple[str, int, str]:
         """
         Chuẩn hóa DPID sang (hex_16, int_id, short_name).
-        Hỗ trợ: int 1, chuỗi hex '0000000000000001', '0x1', 's1', chuỗi thập phân '1'.
+        Đảm bảo 100% nhất quán cho mọi định dạng input (int datapath, hex string, 's12', '12').
+        Tra cứu trực tiếp qua topology_metadata.json, triệt tiêu hoàn toàn logic trừ cứng 'val - 6'.
         """
         if val is None:
             return "0000000000000000", 0, "s0"
 
+        _load_dpid_metadata()
+
+        # 1. Trường hợp là số nguyên (Ryu Datapath ID)
         if isinstance(val, int):
-            # Ryu OpenFlow DPID integers 16..23 map to switches s10..s17 in topo_v1.py
-            if 16 <= val <= 23:
-                sw_num = val - 6
-                return f"{val:016x}", sw_num, f"s{sw_num}"
+            if val in _DPID_BY_INT:
+                return _DPID_BY_INT[val]
             return f"{val:016x}", val, f"s{val}"
 
+        # 2. Trường hợp là chuỗi
         s = str(val).strip()
-        if '-' in s:
-            s = s.split('-')[0]
+        if "-" in s:
+            s = s.split("-")[0].strip()
 
-        if s.lower().startswith("s") and s[1:].isdigit():
-            num = int(s[1:])
+        s_clean = s.lower()
+        if s_clean in _DPID_BY_HEX:
+            return _DPID_BY_HEX[s_clean]
+        if s_clean in _DPID_BY_NAME:
+            return _DPID_BY_NAME[s_clean]
+
+        if s_clean.startswith("0x"):
+            try:
+                int_val = int(s_clean, 16)
+                if int_val in _DPID_BY_INT:
+                    return _DPID_BY_INT[int_val]
+                return f"{int_val:016x}", int_val, f"s{int_val}"
+            except ValueError:
+                pass
+
+        if len(s_clean) == 16:
+            try:
+                int_val = int(s_clean, 16)
+                if int_val in _DPID_BY_INT:
+                    return _DPID_BY_INT[int_val]
+                return s_clean, int_val, f"s{int_val}"
+            except ValueError:
+                pass
+
+        if s.isdigit():
+            int_val = int(s)
+            if int_val in _DPID_BY_INT:
+                return _DPID_BY_INT[int_val]
+            if s in _DPID_BY_NAME:
+                return _DPID_BY_NAME[s]
+            return f"{int_val:016x}", int_val, f"s{int_val}"
+
+        if s_clean.startswith("s") and s_clean[1:].isdigit():
+            if s_clean in _DPID_BY_NAME:
+                return _DPID_BY_NAME[s_clean]
+            num = int(s_clean[1:])
             return f"{num:016x}", num, f"s{num}"
 
-        try:
-            int_val = int(s, 16)
-            return f"{int_val:016x}", int_val, f"s{int_val}"
-        except Exception:
-            pass
-
-        try:
-            int_val = int(s)
-            return f"{int_val:016x}", int_val, f"s{int_val}"
-        except Exception:
-            return s, 0, f"s_{s}"
+        return s, 0, f"s_{s}"
 
     def _parse_port(self, val: Any) -> int:
         """Chuẩn hóa Port sang số nguyên (xử lý cả dạng hex '00000001' và decimal int)."""
