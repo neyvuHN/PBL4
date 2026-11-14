@@ -114,6 +114,11 @@ async def ryu_polling_loop():
                     elif action == "RESTORE" and system_state["active_path"] != "PRIMARY":
                         system_state["active_path"] = "PRIMARY"
                         apply_path_steering("PRIMARY")
+                elif system_state["mode"] == "BASELINE_0":
+                    # Chế độ Baseline 0 (Static Dijkstra + FIFO): Tuyệt đối KHÔNG bẻ tuyến khi nghẽn
+                    if system_state["active_path"] != "PRIMARY":
+                        system_state["active_path"] = "PRIMARY"
+                        apply_path_steering("PRIMARY")
 
                 log_counter += 1
                 if log_counter % 2 == 0:  # In log thông số mỗi 1 giây
