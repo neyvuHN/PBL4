@@ -104,9 +104,11 @@ WAN3_BACKUP_BW_MBPS = 10.0     # Đường WAN 3 (Switch s17) - 10 Mbps / 30ms (
 # Băng thông chuẩn của tuyến chính
 DEFAULT_LINK_BANDWIDTH_MBPS = WAN2_PATH_B_BW_MBPS  # 50.0 Mbps
 
-# Ngưỡng kích hoạt bẻ tuyến tự động (85% tải đường truyền)
-SURGE_THRESHOLD_UTILIZATION = 0.85
-SURGE_TRIGGER_BW_MBPS = DEFAULT_LINK_BANDWIDTH_MBPS * SURGE_THRESHOLD_UTILIZATION  # 42.5 Mbps
+import os
+
+# Ngưỡng kích hoạt bẻ tuyến tự động (mặc định 85% tải đường truyền, hỗ trợ cấu hình qua ENV)
+SURGE_THRESHOLD_UTILIZATION = float(os.getenv("SURGE_THRESHOLD_UTILIZATION", "0.85"))
+SURGE_TRIGGER_BW_MBPS = DEFAULT_LINK_BANDWIDTH_MBPS * SURGE_THRESHOLD_UTILIZATION  # 42.5 Mbps (ở mức 85%)
 
 # Tốc độ tải thử nghiệm iPerf3
 NORMAL_TRAFFIC_RATE_MBPS = 15.0  # Tải bình thường (an toàn trên cả đường 20M và 50M)

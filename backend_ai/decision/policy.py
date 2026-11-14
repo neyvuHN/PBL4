@@ -35,7 +35,15 @@ class AutonomousPolicyEngine:
         self.capacity_mbps = capacity_mbps  # 50.0 Mbps (Tuyến chính WAN2 s16)
         self.surge_threshold_ratio = surge_threshold_ratio  # 0.85 (85%)
         self.surge_threshold_mbps = capacity_mbps * surge_threshold_ratio  # 42.5 Mbps
+        self.restore_ratio = restore_ratio
         self.restore_threshold_mbps = capacity_mbps * restore_ratio  # 30.0 Mbps
+
+    def set_threshold_ratio(self, ratio: float) -> None:
+        """Cập nhật tỷ lệ ngưỡng kích hoạt trong runtime (Hot-Reloading)."""
+        if 0.1 <= ratio <= 1.0:
+            self.surge_threshold_ratio = float(ratio)
+            self.surge_threshold_mbps = round(self.capacity_mbps * self.surge_threshold_ratio, 2)
+            print(f"[PolicyEngine] Đã cập nhật ngưỡng kích hoạt: {self.surge_threshold_ratio * 100:.1f}% ({self.surge_threshold_mbps:.1f} Mbps)", flush=True)
 
     def evaluate(self, current_bw: float, predicted_bw: float, current_path: str = "PRIMARY") -> Tuple[str, Dict[str, Any]]:
         """

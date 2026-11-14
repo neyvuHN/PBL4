@@ -2,16 +2,34 @@
 
 import React, { useState } from 'react';
 import { Settings, Cpu, Bell, Brain, Shield, Save, CheckCircle2 } from 'lucide-react';
+import { NETWORK_DEFAULTS, THRESHOLD_SLIDER_CONFIG } from '@/lib/constants';
 
-export const SettingsView: React.FC = () => {
+interface SettingsViewProps {
+  currentThresholdRatio?: number;
+  primaryCapacity?: number;
+  onSaveThreshold?: (ratio: number) => void;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  currentThresholdRatio = NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO,
+  primaryCapacity = NETWORK_DEFAULTS.PRIMARY_CAPACITY_MBPS,
+  onSaveThreshold
+}) => {
   const [controllerIp, setControllerIp] = useState('127.0.0.1');
   const [controllerPort, setControllerPort] = useState('6653');
-  const [congestionThreshold, setCongestionThreshold] = useState(75);
+  const [thresholdPercent, setThresholdPercent] = useState(Math.round(currentThresholdRatio * 100));
   const [aiHorizon, setAiHorizon] = useState(10);
   const [autoApply, setAutoApply] = useState(true);
   const [savedMsg, setSavedMsg] = useState(false);
 
+  React.useEffect(() => {
+    setThresholdPercent(Math.round(currentThresholdRatio * 100));
+  }, [currentThresholdRatio]);
+
   const handleSave = () => {
+    if (onSaveThreshold) {
+      onSaveThreshold(thresholdPercent / 100);
+    }
     setSavedMsg(true);
     setTimeout(() => setSavedMsg(false), 3000);
   };
@@ -94,17 +112,25 @@ export const SettingsView: React.FC = () => {
           <div className="space-y-4 text-xs">
             <div>
               <div className="flex justify-between mb-1">
-                <label className="text-gray-400 font-medium">Ngưỡng Băng Thông Cảnh Báo Nghẽn:</label>
-                <span className="text-amber-400 font-bold font-mono">{congestionThreshold} Mbps (85%)</span>
+                <label className="text-gray-400 font-medium">Ngưỡng Băng Thông Cảnh Báo Nghẽn (Surge Threshold):</label>
+                <span className="text-amber-400 font-bold font-mono">
+                  {(primaryCapacity * (thresholdPercent / 100)).toFixed(1)} Mbps ({thresholdPercent}%)
+                </span>
               </div>
               <input
                 type="range"
-                min={30}
-                max={150}
-                value={congestionThreshold}
-                onChange={e => setCongestionThreshold(Number(e.target.value))}
+                min={THRESHOLD_SLIDER_CONFIG.MIN_PERCENT}
+                max={THRESHOLD_SLIDER_CONFIG.MAX_PERCENT}
+                step={THRESHOLD_SLIDER_CONFIG.STEP}
+                value={thresholdPercent}
+                onChange={e => setThresholdPercent(Number(e.target.value))}
                 className="w-full cursor-pointer accent-amber-500"
               />
+              <div className="flex justify-between text-[10px] text-gray-500 mt-0.5">
+                <span>{THRESHOLD_SLIDER_CONFIG.MIN_PERCENT}% ({(primaryCapacity * (THRESHOLD_SLIDER_CONFIG.MIN_PERCENT / 100)).toFixed(1)}M)</span>
+                <span>{Math.round(NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO * 100)}% ({(primaryCapacity * NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO).toFixed(1)}M Chuẩn)</span>
+                <span>{THRESHOLD_SLIDER_CONFIG.MAX_PERCENT}% ({(primaryCapacity * (THRESHOLD_SLIDER_CONFIG.MAX_PERCENT / 100)).toFixed(1)}M)</span>
+              </div>
             </div>
 
             <div>

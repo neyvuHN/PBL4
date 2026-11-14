@@ -10,7 +10,7 @@ import time
 from typing import Dict, Any, List, Optional, Tuple
 from controller.monitor import ControllerMonitor
 from backend_ai.services.path_tracer import FlowPathTracer
-from network.config import DEFAULT_SURGE_HOST_IP, DEFAULT_TARGET_SERVER_IP
+from network.config import DEFAULT_SURGE_HOST_IP, DEFAULT_TARGET_SERVER_IP, SURGE_THRESHOLD_UTILIZATION
 
 
 class TopologyService:
@@ -36,9 +36,16 @@ class TopologyService:
         self.link_profiles: Dict[str, Any] = {}
         self.zones_dict: Dict[str, Any] = {}
         self.last_metadata_load: float = 0.0
+        self.congestion_threshold: float = SURGE_THRESHOLD_UTILIZATION
 
         # Nạp dữ liệu metadata lần đầu
         self.load_metadata()
+
+    def set_congestion_threshold(self, threshold: float) -> None:
+        """Cập nhật tỷ lệ ngưỡng cảnh báo nghẽn mạng trong runtime (Hot-Reloading)."""
+        if 0.1 <= threshold <= 1.0:
+            self.congestion_threshold = float(threshold)
+            print(f"[TopologyService] Đã cập nhật ngưỡng cảnh báo nghẽn link: {self.congestion_threshold * 100:.1f}%", flush=True)
 
     def load_metadata(self) -> bool:
         """Đọc và lập chỉ mục nhanh (O(1)) cho tệp topology_metadata.json."""
@@ -491,7 +498,7 @@ class TopologyService:
                 lk_entry["current_traffic_mbps"] = round(current_bandwidth, 1)
 
             cap_numeric = self.parse_capacity_mbps(lk_entry.get("capacity"))
-            lk_entry["is_congested"] = (lk_entry["current_traffic_mbps"] >= cap_numeric * 0.85) if cap_numeric > 0 else False
+            lk_entry["is_congested"] = (lk_entry["current_traffic_mbps"] >= cap_numeric * self.congestion_threshold) if cap_numeric > 0 else False
 
         # 6. Tính toán tải thực tế (load_percent) động cho tất cả các Switch và Host
         # Tải của node phản ánh lưu lượng đỉnh (Peak Throughput) chia cho dung lượng tối đa của các liên kết kết nối vào node

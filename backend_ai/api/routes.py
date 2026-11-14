@@ -13,7 +13,7 @@ from backend_ai.decision.policy import policy_engine
 from backend_ai.services.topology_service import topology_service
 from controller.monitor import ControllerMonitor
 from controller.flow_manager import FlowManager
-from network.config import PRIMARY_PATH_PORT, BACKUP_PATH_PORT
+from network.config import PRIMARY_PATH_PORT, BACKUP_PATH_PORT, WAN2_PATH_B_BW_MBPS, WAN3_BACKUP_BW_MBPS
 
 router = APIRouter(prefix="/api/network", tags=["Network Telemetry & Control"])
 
@@ -39,7 +39,9 @@ def apply_path_steering(target_path: str) -> None:
 
 # Bộ nhớ tạm in-memory theo dõi trạng thái hệ thống
 system_state = {
-    "status": "online",
+    "status": "waiting_controller",
+    "is_controller_connected": False,
+    "active_switches": 0,
     "current_bandwidth": 0.0,
     "predicted_bandwidth": 0.0,
     "latency_ms": 10.0,
@@ -47,6 +49,7 @@ system_state = {
     "active_path": "PRIMARY",
     "mode": "AUTO_AI",
     "surge_active": False,
+    "surge_threshold_ratio": policy_engine.surge_threshold_ratio,
     "history": [0.0] * 5
 }
 
@@ -60,6 +63,8 @@ async def ryu_polling_loop():
             if telemetry.get("is_connected"):
                 bw = telemetry.get("max_bandwidth_mbps", 0.0)
                 system_state["status"] = "online"
+                system_state["is_controller_connected"] = True
+                system_state["active_switches"] = telemetry.get("active_switches", 0)
                 system_state["current_bandwidth"] = bw
 
                 system_state["history"].append(bw)
@@ -107,6 +112,12 @@ async def ryu_polling_loop():
                     sw_cnt = telemetry.get("active_switches", 0)
                     print(f"[Backend Telemetry] BW: {bw:.2f} Mbps | Pred: {predicted:.2f} Mbps | Path: {system_state['active_path']} | Switches: {sw_cnt}", flush=True)
             else:
+                system_state["status"] = "controller_disconnected"
+                system_state["is_controller_connected"] = False
+                system_state["active_switches"] = 0
+                system_state["current_bandwidth"] = 0.0
+                system_state["predicted_bandwidth"] = 0.0
+                system_state["packet_loss"] = 0.0
                 log_counter += 1
                 if log_counter % 4 == 0:  # In cảnh báo chưa kết nối Ryu mỗi 2 giây
                     print("[Backend Telemetry] Warning: Ryu Controller (http://localhost:8080) not connected yet.", flush=True)
@@ -120,13 +131,20 @@ def get_network_status():
     """Lấy thông tin trạng thái toàn bộ mạng hiện tại."""
     return NetworkStatusResponse(
         status=system_state["status"],
+        is_controller_connected=system_state["is_controller_connected"],
+        active_switches=system_state["active_switches"],
+        has_ai_checkpoint=bool(getattr(predictor_instance, "has_checkpoint", False)),
         current_bandwidth=system_state["current_bandwidth"],
         predicted_bandwidth=system_state["predicted_bandwidth"],
         latency_ms=system_state["latency_ms"],
         packet_loss=system_state["packet_loss"],
         active_path=system_state["active_path"],
         mode=system_state["mode"],
-        surge_active=system_state["surge_active"]
+        surge_active=system_state["surge_active"],
+        surge_threshold_ratio=policy_engine.surge_threshold_ratio,
+        surge_threshold_mbps=policy_engine.surge_threshold_mbps,
+        primary_capacity_mbps=WAN2_PATH_B_BW_MBPS,
+        backup_capacity_mbps=WAN3_BACKUP_BW_MBPS
     )
 
 
@@ -187,9 +205,14 @@ def receive_telemetry(telemetry: TelemetryData):
 
 @router.post("/control")
 def control_network(req: ControlRequest):
-    """Tiếp nhận lệnh điều khiển thủ công từ Web NOC (Manual Override / Bật Tắt Surge / Đổi Chế Độ)."""
+    """Tiếp nhận lệnh điều khiển thủ công từ Web NOC (Manual Override / Bật Tắt Surge / Đổi Chế Độ / Đổi Ngưỡng)."""
     if req.mode is not None:
         system_state["mode"] = req.mode
+
+    if req.surge_threshold_ratio is not None:
+        policy_engine.set_threshold_ratio(req.surge_threshold_ratio)
+        topology_service.set_congestion_threshold(req.surge_threshold_ratio)
+        system_state["surge_threshold_ratio"] = policy_engine.surge_threshold_ratio
 
     if req.action == "TOGGLE_SURGE":
         system_state["surge_active"] = bool(req.value)
@@ -207,6 +230,8 @@ def control_network(req: ControlRequest):
         "mode": system_state["mode"],
         "active_path": system_state["active_path"],
         "surge_active": system_state["surge_active"],
-        "message": f"Hành động điều khiển [{req.action or 'UPDATE_MODE'}] đã được tiếp nhận thành công."
+        "surge_threshold_ratio": policy_engine.surge_threshold_ratio,
+        "surge_threshold_mbps": policy_engine.surge_threshold_mbps,
+        "message": f"Hành động điều khiển [{req.action or 'UPDATE_CONFIG'}] đã được tiếp nhận thành công."
     }
 

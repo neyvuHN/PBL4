@@ -3,14 +3,20 @@
 import React from 'react';
 import { Activity, Brain, Clock, AlertTriangle } from 'lucide-react';
 import { NetworkMetric } from '@/lib/simulator';
+import { NETWORK_DEFAULTS } from '@/lib/constants';
 
 interface MetricsCardsProps {
   currentMetric: NetworkMetric;
   capacity: number;
+  threshold?: number;
 }
 
-export const MetricsCards: React.FC<MetricsCardsProps> = ({ currentMetric, capacity }) => {
-  const isSurgePredicted = currentMetric.predictedBandwidth > 75;
+export const MetricsCards: React.FC<MetricsCardsProps> = ({
+  currentMetric,
+  capacity,
+  threshold = NETWORK_DEFAULTS.SURGE_THRESHOLD_MBPS
+}) => {
+  const isSurgePredicted = currentMetric.predictedBandwidth >= threshold;
   const utilization = Math.min(100, Math.round((currentMetric.actualBandwidth / capacity) * 100));
 
   return (

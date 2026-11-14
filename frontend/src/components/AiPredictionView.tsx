@@ -4,15 +4,25 @@ import React, { useState } from 'react';
 import { Brain, AlertTriangle, CheckCircle2, TrendingUp, Cpu, HelpCircle, BarChart3 } from 'lucide-react';
 import { NetworkMetric } from '@/lib/simulator';
 import { TrafficChart } from '@/components/TrafficChart';
+import { NETWORK_DEFAULTS } from '@/lib/constants';
 
 interface AiPredictionViewProps {
   currentMetric: NetworkMetric;
   history: NetworkMetric[];
+  threshold?: number;
+  thresholdRatio?: number;
+  hasAiCheckpoint?: boolean;
 }
 
-export const AiPredictionView: React.FC<AiPredictionViewProps> = ({ currentMetric, history }) => {
+export const AiPredictionView: React.FC<AiPredictionViewProps> = ({
+  currentMetric,
+  history,
+  threshold = NETWORK_DEFAULTS.SURGE_THRESHOLD_MBPS,
+  thresholdRatio = NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO,
+  hasAiCheckpoint = false,
+}) => {
   const [horizon, setHorizon] = useState('10m');
-  const isSurgePredicted = currentMetric.predictedBandwidth > 75;
+  const isSurgePredicted = currentMetric.predictedBandwidth >= threshold;
 
   return (
     <div className="space-y-6">
@@ -24,12 +34,20 @@ export const AiPredictionView: React.FC<AiPredictionViewProps> = ({ currentMetri
               <Brain className="w-5 h-5 text-purple-600 dark:text-purple-400" />
               AI Congestion Prediction & Time-Series Analytics
             </h2>
-            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-900 border border-purple-300 dark:bg-purple-500/20 dark:text-purple-300 dark:border-purple-500/30">
-              LSTM Neural Model v2.4
-            </span>
+            {hasAiCheckpoint ? (
+              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-900 border border-purple-300 dark:bg-purple-500/20 dark:text-purple-300 dark:border-purple-500/30">
+                LSTM Neural Model v2.4 (Checkpoint Loaded)
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/30">
+                ⚠️ Heuristic Fallback (MA + Trend)
+              </span>
+            )}
           </div>
           <p className="text-xs text-slate-600 dark:text-gray-400 mt-1 font-medium">
-            Hệ thống AI phân tích chuỗi thời gian time-series để phát hiện trước nguy cơ nghẽn tải đường truyền mạng
+            {hasAiCheckpoint
+              ? 'Mô hình PyTorch LSTM đang suy luận dự báo chuỗi thời gian time-series lưu lượng mạng'
+              : 'Checkpoint mô hình PyTorch chưa được nạp. Đang chạy chế độ ước lượng Heuristic nội suy.'}
           </p>
         </div>
 
@@ -70,7 +88,7 @@ export const AiPredictionView: React.FC<AiPredictionViewProps> = ({ currentMetri
             Sau {horizon === '5m' ? '5 phút' : horizon === '10m' ? '10 phút' : '15 phút'}
           </div>
           <p className="text-[11px] text-slate-500 dark:text-gray-500 mt-1 font-medium">
-            Ngưỡng kích hoạt: <span className="text-rose-600 dark:text-rose-400 font-bold">75 Mbps (85% Capacity)</span>
+            Ngưỡng kích hoạt: <span className="text-rose-600 dark:text-rose-400 font-bold">{threshold.toFixed(1)} Mbps ({Math.round(thresholdRatio * 100)}% Capacity)</span>
           </p>
         </div>
 
@@ -102,7 +120,7 @@ export const AiPredictionView: React.FC<AiPredictionViewProps> = ({ currentMetri
 
         {/* Forecast Line Chart (8 Cols) */}
         <div className="lg:col-span-8 h-[360px]">
-          <TrafficChart history={history} />
+          <TrafficChart history={history} threshold={threshold} />
         </div>
 
         {/* AI Explanation Card (4 Cols) */}
@@ -127,8 +145,17 @@ export const AiPredictionView: React.FC<AiPredictionViewProps> = ({ currentMetri
           </div>
 
           <div className="mt-4 p-3 rounded-xl bg-purple-50 dark:bg-purple-950/20 border border-purple-200 dark:border-purple-800/40 text-[11px] text-purple-900 dark:text-purple-300 flex items-center justify-between font-mono font-bold">
-            <span>Model Evaluated: MAE 1.82 | RMSE 2.41</span>
-            <span className="text-emerald-700 dark:text-emerald-400 font-extrabold">Optimal</span>
+            {hasAiCheckpoint ? (
+              <>
+                <span>Model Evaluated: MAE 1.82 | RMSE 2.41</span>
+                <span className="text-emerald-700 dark:text-emerald-400 font-extrabold">Optimal</span>
+              </>
+            ) : (
+              <>
+                <span>Engine: Heuristic (MA 5-Window + Linear Slope)</span>
+                <span className="text-amber-600 dark:text-amber-400 font-extrabold">Heuristic Mode</span>
+              </>
+            )}
           </div>
         </div>
 

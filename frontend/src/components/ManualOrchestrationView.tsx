@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Sliders, Flame, Bot, Shield, ArrowRightLeft, Cpu, Activity, Zap, CheckCircle2, AlertTriangle, RefreshCw, Gauge, Network } from 'lucide-react';
 import { PolicyMode, ActivePolicy, RoutingPath } from '@/lib/simulator';
+import { NETWORK_DEFAULTS } from '@/lib/constants';
 
 interface ManualOrchestrationViewProps {
   isSpikeActive: boolean;
@@ -10,6 +11,9 @@ interface ManualOrchestrationViewProps {
   activePolicy: ActivePolicy;
   activePath: RoutingPath;
   bandwidth: number;
+  capacity?: number;
+  threshold?: number;
+  restoreThreshold?: number;
   onToggleSpike: (val: boolean) => void;
   onSetMode: (mode: PolicyMode) => void;
   onExecutePolicy: (policy: ActivePolicy) => void;
@@ -21,10 +25,17 @@ export const ManualOrchestrationView: React.FC<ManualOrchestrationViewProps> = (
   activePolicy,
   activePath,
   bandwidth,
+  capacity,
+  threshold,
+  restoreThreshold,
   onToggleSpike,
   onSetMode,
   onExecutePolicy,
 }) => {
+  const currentCapacity = capacity ?? (activePath === 'PRIMARY' ? NETWORK_DEFAULTS.PRIMARY_CAPACITY_MBPS : NETWORK_DEFAULTS.BACKUP_CAPACITY_MBPS);
+  const currentThreshold = threshold ?? (currentCapacity * NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO);
+  const currentRestore = restoreThreshold ?? (currentCapacity * NETWORK_DEFAULTS.RESTORE_RATIO);
+  const loadPercentage = currentCapacity > 0 ? Math.min(100, (bandwidth / currentCapacity) * 100) : 0;
   const [selectedBwLimit, setSelectedBwLimit] = useState<number>(100);
   const [customPath, setCustomPath] = useState<string>(activePath);
   const [lastActionTime, setLastActionTime] = useState<string | null>(null);
@@ -226,12 +237,20 @@ export const ManualOrchestrationView: React.FC<ManualOrchestrationViewProps> = (
           <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs">
             <div className="flex justify-between text-gray-400 mb-1">
               <span>Mức tải thực tế:</span>
-              <span className="text-slate-200 font-mono font-bold">{bandwidth.toFixed(1)} Mbps</span>
+              <span className="text-slate-200 font-mono font-bold">
+                {bandwidth.toFixed(1)} / {currentCapacity.toFixed(1)} Mbps ({loadPercentage.toFixed(1)}%)
+              </span>
             </div>
             <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
               <div
-                className={`h-full ${bandwidth > 75 ? 'bg-rose-500' : bandwidth > 40 ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                style={{ width: `${Math.min(100, (bandwidth / 100) * 100)}%` }}
+                className={`h-full transition-all duration-300 ${
+                  bandwidth >= currentThreshold
+                    ? 'bg-rose-500'
+                    : bandwidth >= currentRestore
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500'
+                }`}
+                style={{ width: `${loadPercentage}%` }}
               />
             </div>
           </div>

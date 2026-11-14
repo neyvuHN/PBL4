@@ -26,17 +26,23 @@ ChartJS.register(
   Filler
 );
 
+import { NETWORK_DEFAULTS } from '@/lib/constants';
+
 interface TrafficChartProps {
   history: NetworkMetric[];
+  threshold?: number;
 }
 
-export const TrafficChart: React.FC<TrafficChartProps> = ({ history }) => {
+export const TrafficChart: React.FC<TrafficChartProps> = ({
+  history,
+  threshold = NETWORK_DEFAULTS.SURGE_THRESHOLD_MBPS
+}) => {
   const isLightMode = typeof document !== 'undefined' && (document.querySelector('main')?.classList.contains('light') || document.body.classList.contains('light'));
 
   const labels = history.map(h => h.timestamp);
   const actualData = history.map(h => h.actualBandwidth);
   const predictedData = history.map(h => h.predictedBandwidth);
-  const thresholdData = history.map(() => 75); // 75 Mbps limit
+  const thresholdData = history.map(() => threshold);
 
   const data = {
     labels,
@@ -62,7 +68,7 @@ export const TrafficChart: React.FC<TrafficChartProps> = ({ history }) => {
         pointRadius: 0,
       },
       {
-        label: 'Ngưỡng nghẽn tải (75 Mbps)',
+        label: `Ngưỡng nghẽn tải (${threshold.toFixed(1)} Mbps)`,
         data: thresholdData,
         borderColor: isLightMode ? '#e11d48' : '#f43f5e',
         borderDash: [3, 3],

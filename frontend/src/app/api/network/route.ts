@@ -20,13 +20,16 @@ export async function GET() {
     if (statusRes.ok) {
       const data = await statusRes.json();
       simulator.pushRealMetric(data);
+    } else {
+      simulator.notifyBackendOffline(`Backend HTTP ${statusRes.status}: ${statusRes.statusText}`);
     }
 
     if (topoRes.ok) {
       topologyData = await topoRes.json();
     }
   } catch (err) {
-    // Nếu Python Backend offline, tự động fallback về simulator local
+    // Nếu Python Backend offline, thông báo rõ ràng cho Simulator để chuyển sang trạng thái cảnh báo công khai
+    simulator.notifyBackendOffline(err instanceof Error ? err.message : 'Backend unreachable (:8000)');
   }
 
   const state = simulator.getState();
@@ -41,10 +44,18 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { action, value, policy, mode } = body;
+    const { action, value, policy, mode, ratio } = body;
 
     // Gửi lệnh tương ứng sang Python FastAPI backend
-    if (action === 'toggle_spike') {
+    if (action === 'set_threshold') {
+      const numRatio = Number(ratio);
+      simulator.setThresholdRatio(numRatio);
+      fetch('http://localhost:8000/api/network/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'SET_THRESHOLD', surge_threshold_ratio: numRatio })
+      }).catch(() => {});
+    } else if (action === 'toggle_spike') {
       simulator.setSpike(Boolean(value));
       fetch('http://localhost:8000/api/network/control', {
         method: 'POST',
