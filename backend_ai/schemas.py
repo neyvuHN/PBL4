@@ -95,6 +95,8 @@ class TopologyLink(BaseModel):
     capacity: str = "100M"
     delay: Optional[str] = "1ms"
     current_traffic_mbps: float = 0.0
+    rtt_ms: Optional[float] = None
+    loss_pct: Optional[float] = None
     is_congested: bool = False
     is_bidirectional: bool = True
     discovery_status: str = "DISCOVERED"  # DISCOVERED | EXPECTED | DOWN | FALLBACK_DEFAULT
@@ -122,3 +124,33 @@ class TopologyResponse(BaseModel):
     nodes: List[TopologyNode]
     links: List[TopologyLink]
     active_flow_paths: List[ActiveFlowPath] = []
+
+
+class PortStatusEvent(BaseModel):
+    """Sự kiện thay đổi trạng thái cổng OFPT_PORT_STATUS (Bắt sự kiện đứt cáp / phục hồi)."""
+    timestamp: float
+    dpid: int
+    port_no: int
+    port_name: str
+    reason: str
+    status: str  # UP | DOWN
+    link_down: bool
+
+
+class LinkProbeMetric(BaseModel):
+    """Chỉ số RTT và Loss đo được từ Active Probing trên từng liên kết."""
+    src_dpid: int
+    dst_dpid: int
+    sent: int
+    recv: int
+    last_rtt_ms: float
+    avg_rtt_ms: float
+    loss_pct: float
+    last_update: float
+
+
+class ActiveProbeReport(BaseModel):
+    """Báo cáo toàn diện từ Active Probing Engine."""
+    timestamp: float
+    total_probed_links: int
+    links: Dict[str, LinkProbeMetric]

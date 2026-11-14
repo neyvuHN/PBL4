@@ -6,7 +6,7 @@ Cung cấp RESTful APIs phục vụ SDN Controller và Web Dashboard Frontend Ne
 import asyncio
 from fastapi import APIRouter
 from backend_ai.schemas import (
-    TelemetryData, ControlRequest, NetworkStatusResponse, PredictionResponse, TopologyResponse
+    TelemetryData, ControlRequest, NetworkStatusResponse, PredictionResponse, TopologyResponse, PortStatusEvent, ActiveProbeReport
 )
 from backend_ai.ai.predictor import predictor_instance
 from backend_ai.decision.policy import policy_engine
@@ -88,10 +88,18 @@ async def ryu_polling_loop():
                     link_capacity_mbps=path_capacity
                 )
 
-                # 2. Tính tỷ lệ rớt gói (Packet Loss %) từ OpenFlow Stats thật hoặc quá tải dung lượng
+                # 2. Tính tỷ lệ rớt gói (Packet Loss %) từ Active Probing hoặc OpenFlow Stats
+                probe_data = monitor_instance.get_active_probe_metrics()
+                probe_links = probe_data.get("links", {})
+                system_state["active_probe_links"] = probe_links
+                system_state["port_events"] = monitor_instance.get_port_events()
+
+                probe_losses = [l["loss_pct"] for l in probe_links.values() if l.get("loss_pct", 0.0) >= 0.0]
+                avg_probe_loss = round(sum(probe_losses) / float(len(probe_losses)), 2) if probe_losses else 0.0
+
                 of_loss = telemetry.get("packet_loss", 0.0)
                 congestion_loss = round(((bw - path_capacity) / bw) * 100.0, 2) if bw > path_capacity else 0.0
-                system_state["packet_loss"] = max(of_loss, congestion_loss)
+                system_state["packet_loss"] = max(avg_probe_loss, of_loss, congestion_loss)
 
                 # Đánh giá Policy tự động nếu ở chế độ AUTO_AI
                 if system_state["mode"] == "AUTO_AI":
@@ -234,4 +242,16 @@ def control_network(req: ControlRequest):
         "surge_threshold_mbps": policy_engine.surge_threshold_mbps,
         "message": f"Hành động điều khiển [{req.action or 'UPDATE_CONFIG'}] đã được tiếp nhận thành công."
     }
+
+
+@router.get("/port-events", response_model=list[PortStatusEvent])
+def get_port_status_events():
+    """Lấy danh sách các sự kiện thay đổi trạng thái cổng và đứt cáp (OFPT_PORT_STATUS)."""
+    return monitor_instance.get_port_events()
+
+
+@router.get("/probe/metrics", response_model=ActiveProbeReport)
+def get_active_probe_metrics():
+    """Lấy dữ liệu giám sát chủ động RTT và Packet Loss trên từng liên kết (Active Probing Engine)."""
+    return monitor_instance.get_active_probe_metrics()
 

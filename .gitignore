@@ -40,3 +40,13 @@ ryu-env/
 *.pt
 *.pth
 
+# Phase reports
+docs/PHASE1_PORT_STATUS_COMPLETION_REPORT.md
+docs/PHASE2_ACTIVE_PROBING_COMPLETION_REPORT.md
+docs/PHASE3_INTEGRATION_COMPLETION_REPORT.md
+docs/PHASE4_ACCURACY_VERIFICATION_REPORT.md
+
+# External Reference Repos & Benchmarks
+paper_original_repo/
+benchmark_original_paper/
+
