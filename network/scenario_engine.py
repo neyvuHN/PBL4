@@ -75,6 +75,10 @@ class ScenarioEngine:
         self.servers_cfg = self.config.get("servers", [])
         self.normal_cfg = self.config.get("normal_workload", {})
         self.events_cfg = self.config.get("events", [])
+        
+        # 4. Trạng thái kết nối Backend AI để đồng bộ Web UI
+        self.backend_available: bool = False
+        self.last_backend_check: float = 0.0
 
     @staticmethod
     def load_scenario(path: str) -> Dict[str, Any]:
@@ -191,6 +195,64 @@ class ScenarioEngine:
                             except Exception as e:
                                 print(f"  [CẢNH BÁO] Không thể đặt link status: {e}")
 
+    def _calculate_active_bandwidth_at_second(self, current_sec: int) -> float:
+        """Tính toán tổng băng thông danh định của các luồng đang hoạt động tại giây current_sec."""
+        total_bw = 0.0
+        # 1. Tải nền (chỉ tính các luồng đi qua WAN hoặc toàn mạng)
+        if self.normal_cfg.get("enabled", False):
+            for f in self.normal_cfg.get("flows", []):
+                total_bw += float(f.get("base_rate_mbps", 10.0))
+
+        # 2. Các sự kiện burst đang diễn ra tại giây current_sec
+        for ev in self.events_cfg:
+            if ev.get("type") == "traffic_burst":
+                start_t = int(ev.get("time_sec", -1))
+                duration = int(ev.get("duration_sec", 30))
+                if start_t <= current_sec < (start_t + duration):
+                    total_bw += float(ev.get("rate_mbps", 50.0))
+
+        return round(total_bw, 2)
+
+    def _sync_telemetry_to_backend(self, current_sec: int, active_path: str = "PRIMARY"):
+        """Gửi telemetry sang Backend AI (nếu đang chạy trên port 8000) để đồng bộ hiển thị lên Web UI Dashboard."""
+        now = time.time()
+        # Định kỳ 3 giây kiểm tra nhanh cổng 8000 có mở không trước khi gửi
+        if now - self.last_backend_check > 3.0:
+            self.last_backend_check = now
+            try:
+                import socket
+                with socket.create_connection(("127.0.0.1", 8000), timeout=0.03):
+                    self.backend_available = True
+            except Exception:
+                self.backend_available = False
+
+        if not self.backend_available:
+            return
+
+        current_bw = self._calculate_active_bandwidth_at_second(current_sec)
+        is_congested = current_bw > 42.5
+        latency = 45.0 if is_congested else (25.0 if active_path == "BACKUP" else 10.0)
+        loss = round(((current_bw - 50.0) / current_bw) * 100.0, 2) if current_bw > 50.0 else 0.0
+
+        try:
+            import urllib.request
+            import json
+            payload = json.dumps({
+                "bandwidth_mbps": current_bw,
+                "latency_ms": latency,
+                "packet_loss": loss,
+                "active_path": active_path
+            }).encode('utf-8')
+            req = urllib.request.Request(
+                "http://127.0.0.1:8000/api/network/telemetry",
+                data=payload,
+                headers={"Content-Type": "application/json"}
+            )
+            with urllib.request.urlopen(req, timeout=0.15):
+                pass
+        except Exception:
+            pass
+
     def run(self, net: Any = None):
         """
         Khởi chạy kịch bản hoàn chỉnh từ t=0 đến t=total_duration.
@@ -245,6 +307,10 @@ class ScenarioEngine:
 
                 # Kích hoạt sự kiện tại giây t
                 self._dispatch_events_at_time(t, net=net)
+
+                # Đồng bộ telemetry sang Backend AI nếu đang chạy để hiển thị trực tiếp lên Web UI
+                active_path = "BACKUP" if self.modified_links else "PRIMARY"
+                self._sync_telemetry_to_backend(t, active_path=active_path)
 
                 # In log tiến độ định kỳ mỗi 10 giây
                 if t % 10 == 0 and t > 0:
