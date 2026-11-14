@@ -119,6 +119,16 @@ async def ryu_polling_loop():
                     if system_state["active_path"] != "PRIMARY":
                         system_state["active_path"] = "PRIMARY"
                         apply_path_steering("PRIMARY")
+                elif system_state["mode"] == "BASELINE_1":
+                    # Chế độ Baseline 1 (ECMP / Least-Loaded Multi-Path):
+                    # Tự động phân phối tải cân bằng tĩnh/động giữa WAN2 (50M) và WAN3 (10M) / WAN1 (20M)
+                    # Nếu đường chính quá tải > 80%, luồng mới được chia đều sang tuyến dự phòng
+                    if bw > (path_capacity * 0.8) and system_state["active_path"] != "BACKUP":
+                        system_state["active_path"] = "BACKUP"
+                        apply_path_steering("BACKUP")
+                    elif bw <= (path_capacity * 0.6) and system_state["active_path"] != "PRIMARY":
+                        system_state["active_path"] = "PRIMARY"
+                        apply_path_steering("PRIMARY")
 
                 log_counter += 1
                 if log_counter % 2 == 0:  # In log thông số mỗi 1 giây
