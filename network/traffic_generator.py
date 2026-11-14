@@ -24,6 +24,7 @@ if hasattr(sys.stdout, 'reconfigure'):
 from network.config import (
     DEFAULT_TARGET_SERVER_IP,
     HOST_WEB1_IP,
+    HOST_CLOUD_IP,
     DEFAULT_NORMAL_USER_IP,
     DEFAULT_SURGE_HOST_IP,
     NORMAL_TRAFFIC_RATE_MBPS,
@@ -63,11 +64,27 @@ def generate_surge_traffic(
     return f"iperf3 -c {target_ip} -p {port} -u -b {int(rate_mbps)}M -t {duration_sec}"
 
 
+def generate_cloud_traffic(
+    target_ip: str = HOST_CLOUD_IP,
+    rate_mbps: float = 20.0,
+    duration_sec: int = 60,
+    port: int = 5201
+) -> str:
+    """
+    Sinh lệnh tạo tải truy cập Cloud Service từ nhân viên nội bộ (ví dụ: 20 Mbps từ h_it tới h_cloud).
+    Mininet CLI mẫu: h_it iperf3 -c 10.0.1.30 -b 20M -t 60
+    """
+    return f"iperf3 -c {target_ip} -p {port} -b {int(rate_mbps)}M -t {duration_sec}"
+
+
 if __name__ == "__main__":
     print("=== HƯỚNG DẪN SINH LƯU LƯỢNG CHO MININET CLI (TOPO V1) ===")
-    print("1. Khởi chạy Server trên máy chủ đích Web1 (10.0.4.11):")
+    print("1. Khởi chạy Server trên máy chủ đích Web1 (10.0.4.11) hoặc Cloud (10.0.1.30):")
     print(f"   mininet> h_web1 {get_iperf_server_cmd()}")
+    print(f"   mininet> h_cloud {get_iperf_server_cmd()}")
     print("\n2. Sinh tải thông thường từ chi nhánh A (h_a1 -> h_web1):")
     print(f"   mininet> h_a1 {generate_normal_traffic()}")
-    print("\n3. Kích hoạt tải đột biến gây nghẽn từ máy phát tải (h_traf_a -> h_web1):")
+    print("\n3. Sinh tải Outbound truy cập Cloud từ nhân viên IT (h_it -> h_cloud):")
+    print(f"   mininet> h_it {generate_cloud_traffic()}")
+    print("\n4. Kích hoạt tải đột biến gây nghẽn từ máy phát tải (h_traf_a -> h_web1):")
     print(f"   mininet> h_traf_a {generate_surge_traffic()}")

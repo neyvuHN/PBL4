@@ -104,16 +104,18 @@ export function computeDynamicLayout(
         titleColor: isLightMode ? '#1d4ed8' : '#60a5fa',
       });
 
-      const hosts = dmzNodes.filter(n => n.type === 'host');
-      const switches = dmzNodes.filter(n => n.type !== 'host');
+      const hosts = dmzNodes.filter(n => n.type === 'host' || n.type === 'cloud');
+      const switches = dmzNodes.filter(n => n.type !== 'host' && n.type !== 'cloud');
 
-      // Sort hosts: ext_usr first, ext_traf second
-      hosts.sort((a, b) => a.id.localeCompare(b.id));
+      // Sort hosts: ext_usr first, ext_traf second, h_cloud third
+      const dmzHostOrder: Record<string, number> = { ext_usr: 1, ext_traf: 2, h_cloud: 3 };
+      hosts.sort((a, b) => (dmzHostOrder[a.id] || 99) - (dmzHostOrder[b.id] || 99));
       hosts.forEach((h, i) => {
+        const deltaY = rect[3] / (hosts.length + 1);
         positionedNodes.push({
           ...h,
           x: 0.07,
-          y: i === 0 ? 0.08 : 0.17,
+          y: rect[1] + (i + 1) * deltaY,
         });
       });
 
@@ -894,6 +896,10 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           radius = 9;
           fillColor = isLightMode ? '#059669' : '#022c22';
           strokeColor = isLightMode ? '#047857' : '#34d399';
+        } else if (node.type === 'cloud') {
+          radius = 9;
+          fillColor = isLightMode ? '#0284c7' : '#082f49';
+          strokeColor = isLightMode ? '#0369a1' : '#38bdf8';
         }
 
         // Quyết định 3 trong Plan: Thiết bị chưa cấu hình hiển thị vòng tròn viền đứt nét màu hổ phách
@@ -934,7 +940,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
 
         const labelText = node.is_unconfigured ? `⚠️ ${node.label}` : node.label;
 
-        if (node.zone === 'REMOTE_A' || node.zone === 'REMOTE_B' || (node.zone === 'DMZ' && node.type === 'host')) {
+        if (node.zone === 'REMOTE_A' || node.zone === 'REMOTE_B' || (node.zone === 'DMZ' && (node.type === 'host' || node.type === 'cloud'))) {
           drawTextWithHalo(labelText, nx - radius - 5, ny + 3, labelColor, 'right');
         } else if (node.zone === 'DATA_CENTER' && (node.type === 'server' || node.type === 'host')) {
           drawTextWithHalo(labelText, nx + radius + 5, ny + 3, labelColor, 'left');
@@ -998,8 +1004,8 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
     }
   };
 
-  const switchCount = positionedNodes.filter(n => n.type !== 'host' && n.type !== 'server').length;
-  const hostCount = positionedNodes.filter(n => n.type === 'host' || n.type === 'server').length;
+  const switchCount = positionedNodes.filter(n => n.type !== 'host' && n.type !== 'server' && n.type !== 'cloud').length;
+  const hostCount = positionedNodes.filter(n => n.type === 'host' || n.type === 'server' || n.type === 'cloud').length;
   const unconfiguredNodeCount = positionedNodes.filter(n => n.is_unconfigured).length;
   const unconfiguredLinkCount = currentLinks.filter(l => (l as any).is_unconfigured).length;
   const unconfiguredCount = unconfiguredNodeCount + unconfiguredLinkCount;

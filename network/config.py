@@ -18,12 +18,15 @@ RYU_REST_URL = f"http://{CONTROLLER_IP}:{RYU_REST_PORT}"
 # Subnet mask toàn mạng quy chuẩn về /8
 NETMASK_CIDR = "/8"
 
-# --- DMZ & Mạng Bên Ngoài (External Network) ---
+# --- DMZ & Mạng Bên Ngoài (External Network & Public Cloud) ---
 EXT_USER_IP = "10.0.1.10"
 EXT_USER_MAC = "00:00:00:00:01:10"
 
 EXT_TRAFFIC_IP = "10.0.1.20"
 EXT_TRAFFIC_MAC = "00:00:00:00:01:20"
+
+HOST_CLOUD_IP = "10.0.1.30"
+HOST_CLOUD_MAC = "00:00:00:00:01:30"
 
 # --- Trụ Sở Chính (Main Site - Employee LAN) ---
 HOST_HR_IP = "10.0.3.10"

@@ -92,6 +92,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         self.ip_to_mac = {
             '10.0.1.10': '00:00:00:00:01:10', # ext_usr
             '10.0.1.20': '00:00:00:00:01:20', # ext_traf
+            '10.0.1.30': '00:00:00:00:01:30', # h_cloud
             '10.0.3.10': '00:00:00:00:03:10', # h_hr
             '10.0.3.20': '00:00:00:00:03:20', # h_sales
             '10.0.3.30': '00:00:00:00:03:30', # h_it
@@ -113,6 +114,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         self.host_locations = {
             '00:00:00:00:01:10': (1, 1),
             '00:00:00:00:01:20': (1, 2),
+            '00:00:00:00:01:30': (1, 4),
             '00:00:00:00:03:10': (6, 1),
             '00:00:00:00:03:20': (6, 2),
             '00:00:00:00:03:30': (6, 3),
@@ -140,6 +142,9 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             (3, 4): 2, (4, 3): 1,
             # s4 <-> s5
             (4, 5): 2, (5, 4): 1,
+            # s4 <-> s7, s8 (Direct Outbound Egress bypass)
+            (4, 7): 3, (7, 4): 7,
+            (4, 8): 4, (8, 4): 7,
             # s5 <-> s9, s10
             (5, 9): 2, (9, 5): 5,
             (5, 10): 3, (10, 5): 5,

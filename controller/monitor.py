@@ -16,9 +16,10 @@ _DPID_BY_INT: Dict[str, tuple] = {}
 _DPID_BY_NAME: Dict[str, tuple] = {}
 _PORT_CAPACITY_MAP: Dict[str, float] = {}
 
-# Danh sách 27 liên kết switch <-> switch chuẩn theo topo_v1.py (u, u_port, v, v_port)
+# Danh sách 29 liên kết switch <-> switch chuẩn theo topo_v1.py (u, u_port, v, v_port)
 _STANDARD_LINKS_SPEC = [
     (1, 3, 2, 1), (2, 2, 3, 1), (3, 2, 4, 1), (4, 2, 5, 1),
+    (4, 3, 7, 7), (4, 4, 8, 7),
     (5, 2, 9, 5), (5, 3, 10, 5), (6, 4, 7, 1), (6, 5, 8, 1),
     (7, 2, 9, 6), (7, 3, 10, 6), (8, 2, 9, 7), (8, 3, 10, 7),
     (9, 4, 10, 4), (11, 4, 12, 1), (13, 4, 14, 1),
@@ -314,9 +315,10 @@ class ControllerMonitor:
                 "ports": []
             })
 
-        # Danh sách 27 liên kết switch <-> switch chuẩn theo topo_v1.py
+        # Danh sách 29 liên kết switch <-> switch chuẩn theo topo_v1.py
         raw_links_spec = [
             (1, 3, 2, 1), (2, 2, 3, 1), (3, 2, 4, 1), (4, 2, 5, 1),
+            (4, 3, 7, 7), (4, 4, 8, 7),
             (5, 2, 9, 5), (5, 3, 10, 5), (6, 4, 7, 1), (6, 5, 8, 1),
             (7, 2, 9, 6), (7, 3, 10, 6), (8, 2, 9, 7), (8, 3, 10, 7),
             (9, 4, 10, 4), (11, 4, 12, 1), (13, 4, 14, 1),
@@ -345,10 +347,11 @@ class ControllerMonitor:
                 "discovery_status": "EXPECTED"
             })
 
-        # Danh sách 14 host chuẩn theo topo_v1.py
+        # Danh sách 15 host chuẩn theo topo_v1.py
         hosts_spec = [
             ("00:00:00:00:01:10", ["10.0.1.10"], 1, 1),
             ("00:00:00:00:01:20", ["10.0.1.20"], 1, 2),
+            ("00:00:00:00:01:30", ["10.0.1.30"], 1, 4),
             ("00:00:00:00:03:10", ["10.0.3.10"], 6, 1),
             ("00:00:00:00:03:20", ["10.0.3.20"], 6, 2),
             ("00:00:00:00:03:30", ["10.0.3.30"], 6, 3),
