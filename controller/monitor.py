@@ -7,19 +7,64 @@ import os
 import json
 import time
 import requests
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
 
 # Bảng tra cứu ánh xạ Switch DPID từ topology_metadata.json để đảm bảo tính nhất quán Single Source of Truth
 _DPID_BY_HEX: Dict[str, tuple] = {}
 _DPID_BY_INT: Dict[str, tuple] = {}
 _DPID_BY_NAME: Dict[str, tuple] = {}
+_PORT_CAPACITY_MAP: Dict[str, float] = {}
+
+# Danh sách 27 liên kết switch <-> switch chuẩn theo topo_v1.py (u, u_port, v, v_port)
+_STANDARD_LINKS_SPEC = [
+    (1, 3, 2, 1), (2, 2, 3, 1), (3, 2, 4, 1), (4, 2, 5, 1),
+    (5, 2, 9, 5), (5, 3, 10, 5), (6, 4, 7, 1), (6, 5, 8, 1),
+    (7, 2, 9, 6), (7, 3, 10, 6), (8, 2, 9, 7), (8, 3, 10, 7),
+    (9, 4, 10, 4), (11, 4, 12, 1), (13, 4, 14, 1),
+    (12, 2, 15, 1), (12, 3, 16, 1), (12, 4, 17, 1),
+    (14, 2, 15, 2), (14, 3, 16, 2), (14, 4, 17, 2),
+    (15, 3, 7, 4), (15, 4, 8, 4),
+    (16, 3, 7, 5), (16, 4, 8, 5),
+    (17, 3, 7, 6), (17, 4, 8, 6),
+]
+
+
+def _parse_bandwidth_str(val: Any) -> float:
+    """Chuyển đổi chuỗi băng thông ('20M', '50M', '1000M', '1G') sang số float Mbps."""
+    if val is None:
+        return 100.0
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip().upper()
+    if s.endswith("G") or s.endswith("GBPS"):
+        num = s.replace("GBPS", "").replace("G", "").strip()
+        try:
+            return float(num) * 1000.0
+        except ValueError:
+            return 1000.0
+    if s.endswith("M") or s.endswith("MBPS"):
+        num = s.replace("MBPS", "").replace("M", "").strip()
+        try:
+            return float(num)
+        except ValueError:
+            return 100.0
+    if s.endswith("K") or s.endswith("KBPS"):
+        num = s.replace("KBPS", "").replace("K", "").strip()
+        try:
+            return float(num) / 1000.0
+        except ValueError:
+            return 1.0
+    try:
+        return float(s)
+    except ValueError:
+        return 100.0
 
 
 def _load_dpid_metadata() -> None:
-    """Tải và khởi tạo bảng tra cứu DPID từ topology_metadata.json (chỉ tải 1 lần)."""
-    global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME
-    if _DPID_BY_HEX:
+    """Tải và khởi tạo bảng tra cứu DPID và Port Capacity từ topology_metadata.json (chỉ tải 1 lần)."""
+    global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME, _PORT_CAPACITY_MAP
+    if _DPID_BY_HEX and _PORT_CAPACITY_MAP:
         return
 
     candidates = [
@@ -41,6 +86,38 @@ def _load_dpid_metadata() -> None:
                         _DPID_BY_INT[int_val] = entry
                         _DPID_BY_NAME[sw_name.lower()] = entry
                         _DPID_BY_NAME[dev_k.lower()] = entry
+
+                # Nạp dung lượng băng thông cho từng cổng switch từ link_profiles
+                link_profiles = meta.get("link_profiles", {})
+                for u, u_port, v, v_port in _STANDARD_LINKS_SPEC:
+                    pair_candidates = [
+                        f"{u}-{v}",
+                        f"{v}-{u}",
+                        f"{min(u, v)}-{max(u, v)}"
+                    ]
+                    prof = None
+                    for p_key in pair_candidates:
+                        if p_key in link_profiles:
+                            prof = link_profiles[p_key]
+                            break
+
+                    bw = 100.0
+                    if prof and "bandwidth" in prof:
+                        bw = _parse_bandwidth_str(prof["bandwidth"])
+                    else:
+                        if u in (7, 8, 9, 10) or v in (7, 8, 9, 10) or (u == 6 and v in (7, 8)):
+                            bw = 1000.0
+                        elif 16 in (u, v):
+                            bw = 50.0
+                        elif 15 in (u, v):
+                            bw = 20.0
+                        elif 17 in (u, v):
+                            bw = 10.0
+
+                    for prefix in (str(u), f"s{u}", f"{u:016d}", f"{u:016x}"):
+                        _PORT_CAPACITY_MAP[f"{prefix}_{u_port}"] = bw
+                    for prefix in (str(v), f"s{v}", f"{v:016d}", f"{v:016x}"):
+                        _PORT_CAPACITY_MAP[f"{prefix}_{v_port}"] = bw
                 break
             except Exception:
                 pass
@@ -64,6 +141,10 @@ class ControllerMonitor:
         self.active_dpids: List[str] = []
         self.last_full_scan: float = 0.0
         self.port_bandwidth_map: Dict[str, float] = {}  # key: "dpid_port", val: bandwidth in Mbps
+        self.port_utilization_map: Dict[str, float] = {}  # key: "dpid_port", val: utilization in %
+        self.prev_flow_map: Dict[str, tuple] = {}  # key: flow_sig, val: (byte_count, packet_count, timestamp)
+        self.last_top_flows: List[Dict[str, Any]] = []
+        self.last_top_flows_fetch: float = 0.0
 
         # Cache cho Topology Discovery
         self.cached_topology: Dict[str, Any] | None = None
@@ -574,8 +655,21 @@ class ControllerMonitor:
                             self.port_bandwidth_map[f"{sw_name}_{port_no}"] = port_mbps
                             self.port_bandwidth_map[f"{int_dp}_{port_no}"] = port_mbps
 
+                            # Tính % Utilization tức thời của port
+                            capacity_mbps = self.get_port_capacity(dpid, port_no)
+                            port_util = round((port_mbps / max(0.1, capacity_mbps)) * 100.0, 2)
+                            port_util = min(100.0, port_util)
+                            self.port_utilization_map[port_key] = port_util
+                            self.port_utilization_map[f"{sw_name}_{port_no}"] = port_util
+                            self.port_utilization_map[f"{int_dp}_{port_no}"] = port_util
+
                             if port_mbps > max_bw:
                                 max_bw = port_mbps
+                        else:
+                            _, int_dp, sw_name = self._parse_dpid(dpid)
+                            self.port_utilization_map[port_key] = 0.0
+                            self.port_utilization_map[f"{sw_name}_{port_no}"] = 0.0
+                            self.port_utilization_map[f"{int_dp}_{port_no}"] = 0.0
 
                         if len(prev_entry) >= 7:
                             prev_rx_pkts, prev_tx_pkts = prev_entry[3], prev_entry[4]
@@ -585,6 +679,15 @@ class ControllerMonitor:
                                 d_delta = (rx_drop - prev_rx_drop) + (tx_drop - prev_tx_drop)
                                 total_packets_delta += max(0, p_delta)
                                 total_dropped_delta += max(0, d_delta)
+                    else:
+                        # Khởi tạo snapshot lần đầu tiên cho cổng
+                        _, int_dp, sw_name = self._parse_dpid(dpid)
+                        self.port_bandwidth_map[port_key] = 0.0
+                        self.port_bandwidth_map[f"{sw_name}_{port_no}"] = 0.0
+                        self.port_bandwidth_map[f"{int_dp}_{port_no}"] = 0.0
+                        self.port_utilization_map[port_key] = 0.0
+                        self.port_utilization_map[f"{sw_name}_{port_no}"] = 0.0
+                        self.port_utilization_map[f"{int_dp}_{port_no}"] = 0.0
 
                     self.prev_port_map[port_key] = (rx_bytes, tx_bytes, now, rx_pkts, tx_pkts, rx_drop, tx_drop)
 
@@ -599,14 +702,159 @@ class ControllerMonitor:
         else:
             calc_loss = 0.0
 
+        # Thu thập Top Heavy Flows định kỳ
+        top_flows = []
+        if active_switch_count > 0:
+            target_flow_dpids = new_active_dpids or switches
+            top_flows = self.get_top_heavy_flows(top_n=3, dpids=target_flow_dpids)
+
         self.is_connected = (active_switch_count > 0)
         return {
             "max_bandwidth_mbps": max_bw,
             "active_switches": active_switch_count,
             "is_connected": self.is_connected,
             "packet_loss": round(calc_loss, 2),
-            "port_bandwidth_map": dict(self.port_bandwidth_map)
+            "port_bandwidth_map": dict(self.port_bandwidth_map),
+            "port_utilization_map": dict(self.port_utilization_map),
+            "top_heavy_flows": top_flows
         }
+
+    def get_port_capacity(self, dpid: Any, port_no: Any) -> float:
+        """
+        Tra cứu công suất danh định (Mbps) của một cổng switch từ topology_metadata.json.
+        Đảm bảo không hardcode, hỗ trợ fallback chuẩn theo vai trò cổng (Core vs Access).
+        """
+        _load_dpid_metadata()
+        hex_dp, int_dp, sw_name = self._parse_dpid(dpid)
+        p_str = str(port_no)
+
+        candidates = [
+            f"{int_dp}_{p_str}",
+            f"{sw_name}_{p_str}",
+            f"{hex_dp}_{p_str}",
+            f"{dpid}_{p_str}"
+        ]
+        for c in candidates:
+            if c in _PORT_CAPACITY_MAP:
+                return _PORT_CAPACITY_MAP[c]
+
+        # Kiểm tra nếu switch là Core hoặc DC Switch (s7, s8, s9, s10)
+        if int_dp in (7, 8, 9, 10):
+            return 1000.0
+
+        # Mặc định cho access port / host port
+        return 100.0
+
+    def get_port_utilization(self, dpid: Any, port_no: Any) -> float:
+        """Lấy % tải (Utilization) thực tế đo được trên một cổng cụ thể của Switch."""
+        _, int_dp, sw_name = self._parse_dpid(dpid)
+        p_str = str(port_no)
+        candidates = [
+            f"{dpid}_{p_str}",
+            f"{int_dp}_{p_str}",
+            f"{sw_name}_{p_str}",
+            f"{int(int_dp):016d}_{p_str}" if isinstance(int_dp, (int, str)) and str(int_dp).isdigit() else ""
+        ]
+        for c in candidates:
+            if c and c in self.port_utilization_map:
+                return self.port_utilization_map[c]
+        return 0.0
+
+    def _get_flow_signature(self, dpid_int: int, match: Dict[str, Any]) -> str:
+        """Tạo định danh luồng (Flow Signature) dựa trên DPID và thông tin match 5-tuple."""
+        src_ip = match.get("ipv4_src", match.get("eth_src", "*"))
+        dst_ip = match.get("ipv4_dst", match.get("eth_dst", "*"))
+        proto_num = match.get("ip_proto", "*")
+        proto_str = "TCP" if proto_num == 6 else ("UDP" if proto_num == 17 else ("ICMP" if proto_num == 1 else str(proto_num)))
+        dst_port = match.get("tcp_dst", match.get("udp_dst", match.get("tcp_src", match.get("udp_src", "*"))))
+        in_port = match.get("in_port", "*")
+        return f"{dpid_int}_{in_port}_{src_ip}->{dst_ip}_{proto_str}_{dst_port}"
+
+    def get_top_heavy_flows(self, top_n: int = 3, dpids: Optional[List[Any]] = None) -> List[Dict[str, Any]]:
+        """
+        Bóc tách và xếp hạng Top Heavy Flows (luồng chiếm nhiều băng thông nhất)
+        dựa trên biến thiên lưu lượng tức thời (Flow Delta Rate) giữa 2 chu kỳ đo.
+        """
+        now = time.time()
+        target_dpids = dpids if dpids is not None else (self.active_dpids or self.get_switches())
+        active_flows = []
+
+        for dpid_raw in target_dpids:
+            hex_dp, int_dp, sw_name = self._parse_dpid(dpid_raw)
+            try:
+                flow_entries = self.get_flow_stats(str(int_dp))
+            except Exception:
+                flow_entries = []
+            if not flow_entries:
+                continue
+
+            for flow in flow_entries:
+                priority = flow.get("priority", 0)
+                # Bỏ qua Table-miss entry (priority 0) hoặc flow không có match
+                if priority == 0:
+                    continue
+
+                match = flow.get("match", {})
+                if not match:
+                    continue
+
+                src_ip = match.get("ipv4_src", match.get("eth_src"))
+                dst_ip = match.get("ipv4_dst", match.get("eth_dst"))
+                if not src_ip or not dst_ip:
+                    continue
+
+                proto_num = match.get("ip_proto")
+                proto_str = "TCP" if proto_num == 6 else ("UDP" if proto_num == 17 else ("ICMP" if proto_num == 1 else "IP"))
+                dst_port = match.get("tcp_dst", match.get("udp_dst", match.get("tcp_src", match.get("udp_src", 0))))
+                in_port = match.get("in_port", 0)
+
+                byte_count = flow.get("byte_count", 0)
+                packet_count = flow.get("packet_count", 0)
+                duration_sec = flow.get("duration_sec", 0)
+
+                flow_sig = self._get_flow_signature(int_dp, match)
+
+                flow_mbps = 0.0
+                packet_rate = 0.0
+
+                if flow_sig in self.prev_flow_map:
+                    prev_bytes, prev_pkts, prev_t = self.prev_flow_map[flow_sig]
+                    dt = max(0.1, now - prev_t)
+                    if byte_count >= prev_bytes:
+                        delta_bytes = byte_count - prev_bytes
+                        flow_mbps = round((delta_bytes * 8.0) / (dt * 1e6), 2)
+                    if packet_count >= prev_pkts:
+                        delta_pkts = packet_count - prev_pkts
+                        packet_rate = round(delta_pkts / dt, 1)
+
+                self.prev_flow_map[flow_sig] = (byte_count, packet_count, now)
+
+                active_flows.append({
+                    "flow_id": flow_sig,
+                    "dpid": str(int_dp),
+                    "switch_name": sw_name,
+                    "src_ip": str(src_ip),
+                    "dst_ip": str(dst_ip),
+                    "protocol": proto_str,
+                    "dst_port": dst_port,
+                    "in_port": in_port,
+                    "bandwidth_mbps": flow_mbps,
+                    "packet_rate_pps": packet_rate,
+                    "byte_count": byte_count,
+                    "packet_count": packet_count,
+                    "duration_sec": duration_sec,
+                    "priority": priority,
+                    "actions": flow.get("actions", [])
+                })
+
+        # Sắp xếp giảm dần theo tốc độ băng thông tức thời, ưu tiên biến thiên delta
+        sorted_flows = sorted(
+            active_flows,
+            key=lambda f: (f["bandwidth_mbps"], f["byte_count"]),
+            reverse=True
+        )
+
+        return sorted_flows[:top_n]
 
     def get_port_bandwidth(self, dpid: Any, port_no: Any) -> float:
         """Lấy lưu lượng (Mbps) thực tế đo được trên một cổng cụ thể của Switch."""

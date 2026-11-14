@@ -6,7 +6,7 @@ Cung cấp RESTful APIs phục vụ SDN Controller và Web Dashboard Frontend Ne
 import asyncio
 from fastapi import APIRouter
 from backend_ai.schemas import (
-    TelemetryData, ControlRequest, NetworkStatusResponse, PredictionResponse, TopologyResponse
+    TelemetryData, ControlRequest, NetworkStatusResponse, PredictionResponse, TopologyResponse, TopFlowInfo
 )
 from backend_ai.ai.predictor import predictor_instance
 from backend_ai.decision.policy import policy_engine
@@ -50,6 +50,7 @@ system_state = {
     "mode": "AUTO_AI",
     "surge_active": False,
     "surge_threshold_ratio": policy_engine.surge_threshold_ratio,
+    "top_flows": [],
     "history": [0.0] * 5
 }
 
@@ -92,6 +93,9 @@ async def ryu_polling_loop():
                 of_loss = telemetry.get("packet_loss", 0.0)
                 congestion_loss = round(((bw - path_capacity) / bw) * 100.0, 2) if bw > path_capacity else 0.0
                 system_state["packet_loss"] = max(of_loss, congestion_loss)
+
+                # 3. Cập nhật danh sách Top Heavy Flows
+                system_state["top_flows"] = telemetry.get("top_heavy_flows", [])
 
                 # Đánh giá Policy tự động nếu ở chế độ AUTO_AI
                 if system_state["mode"] == "AUTO_AI":
@@ -144,8 +148,15 @@ def get_network_status():
         surge_threshold_ratio=policy_engine.surge_threshold_ratio,
         surge_threshold_mbps=policy_engine.surge_threshold_mbps,
         primary_capacity_mbps=WAN2_PATH_B_BW_MBPS,
-        backup_capacity_mbps=WAN3_BACKUP_BW_MBPS
+        backup_capacity_mbps=WAN3_BACKUP_BW_MBPS,
+        top_flows=system_state.get("top_flows", [])
     )
+
+
+@router.get("/top-flows", response_model=list[TopFlowInfo])
+def get_top_heavy_flows(top_n: int = 5):
+    """Lấy danh sách các luồng chiếm nhiều băng thông nhất từ OpenFlow Flow Stats."""
+    return system_state.get("top_flows", [])[:top_n]
 
 
 @router.get("/topology", response_model=TopologyResponse)

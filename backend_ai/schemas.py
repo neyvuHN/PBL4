@@ -4,7 +4,7 @@ Chuẩn hóa dữ liệu JSON đầu vào / đầu ra cho Telemetry, Prediction,
 """
 
 from pydantic import BaseModel, Field
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 
 
 class TelemetryData(BaseModel):
@@ -35,6 +35,25 @@ class PredictionResponse(BaseModel):
     horizon_seconds: int = 5
 
 
+class TopFlowInfo(BaseModel):
+    """Schema thông tin luồng chiếm dụng băng thông (Top Heavy Flow)."""
+    flow_id: str
+    dpid: str
+    switch_name: str
+    src_ip: str
+    dst_ip: str
+    protocol: str = "TCP"
+    dst_port: Optional[Any] = 0
+    in_port: Optional[Any] = 0
+    bandwidth_mbps: float = 0.0
+    packet_rate_pps: float = 0.0
+    byte_count: int = 0
+    packet_count: int = 0
+    duration_sec: int = 0
+    priority: int = 100
+    actions: List[str] = []
+
+
 class NetworkStatusResponse(BaseModel):
     """Schema tổng hợp toàn bộ trạng thái hệ thống mạng và kết nối thực tế (Fail-Fast, Zero Silent Fallback)."""
     status: str = Field(..., description="Trạng thái tổng thể (online / controller_disconnected / waiting_controller)")
@@ -52,6 +71,7 @@ class NetworkStatusResponse(BaseModel):
     surge_threshold_mbps: float = Field(..., description="Ngưỡng băng thông kích hoạt hiện tại (Mbps)")
     primary_capacity_mbps: float = Field(..., description="Dung lượng tuyến chính WAN2 (Mbps)")
     backup_capacity_mbps: float = Field(..., description="Dung lượng tuyến dự phòng WAN3 (Mbps)")
+    top_flows: List[TopFlowInfo] = Field(default=[], description="Danh sách các luồng chiếm nhiều băng thông nhất")
 
 
 # ==============================================================================

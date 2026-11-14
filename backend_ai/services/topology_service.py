@@ -450,6 +450,12 @@ class TopologyService:
             port_bw_dst = self.monitor.get_port_bandwidth(dst_dpid, dst_port) if self.monitor else 0.0
             measured_bw = max(port_bw_src, port_bw_dst)
 
+            # Tính % Utilization thực tế và cờ nghẽn mạng (ngưỡng 85%)
+            port_util_src = self.monitor.get_port_utilization(src_dpid, src_port) if self.monitor else 0.0
+            port_util_dst = self.monitor.get_port_utilization(dst_dpid, dst_port) if self.monitor else 0.0
+            measured_util = max(port_util_src, port_util_dst)
+            is_congested_link = measured_util >= 85.0
+
             links.append({
                 "id": lk.get("id", f"link_{src_name}_{dst_name}"),
                 "source": src_name,
@@ -459,7 +465,7 @@ class TopologyService:
                 "capacity": capacity,
                 "delay": delay,
                 "current_traffic_mbps": round(measured_bw, 1),
-                "is_congested": False,
+                "is_congested": is_congested_link,
                 "is_bidirectional": lk.get("is_bidirectional", True),
                 "discovery_status": discovery_status,
                 "is_unconfigured": is_unconfigured_link,
