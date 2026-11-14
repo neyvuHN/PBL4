@@ -1,0 +1,81 @@
+# ==============================================================================
+# PBL4 SDN-AI Orchestrator - Scenario 2: Peak Hours & Bidirectional Traffic
+# Mô phỏng giờ cao điểm làm việc: Số người dùng tăng lên, nhiều kết nối TCP/UDP
+# xuất hiện đồng thời, lưu lượng tăng dần theo thời gian (Ramp-up).
+# Bao gồm cả chiều tải xuống (Downstream DC -> Branch) để kiểm tra chống lệch tuyến
+# (Asymmetric Routing) theo Tình huống 6 & 15.
+# ==============================================================================
+
+version: "1.0"
+scenario_name: "scenario_2_peak_hours"
+description: "Giờ cao điểm đa luồng, lưu lượng tăng dần và xuất hiện tải chiều ngược DC -> Branch"
+seed: 42
+total_duration_sec: 130
+
+# 1. Danh sách máy chủ đích lắng nghe iPerf3
+servers:
+  - host: "h_web1"
+    ports: [5201, 5202, 5203]
+  - host: "h_a1"
+    ports: [5201]                # Lắng nghe chiều tải về từ Data Center (Downstream Server)
+  - host: "h_cloud"
+    ports: [5201]
+
+# 2. Tải nền cơ bản (Normal Workload)
+normal_workload:
+  enabled: true
+  flows:
+    - name: "base_branch_a"
+      src: "h_a1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 10.0
+      jitter_mbps: 1.0
+      interval_sec: 25
+
+    - name: "base_branch_b"
+      src: "h_b1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5202
+      protocol: "tcp"
+      base_rate_mbps: 8.0
+      jitter_mbps: 1.0
+      interval_sec: 25
+
+# 3. Các sự kiện kích hoạt theo dòng thời gian (Timeline Events)
+events:
+  # Giai đoạn 1: Nhân viên A2 bắt đầu vào phiên họp trực tuyến & tải tệp (t=25s)
+  - time_sec: 25
+    type: "traffic_burst"
+    description: "Nhân viên A2 mở kết nối bổ sung lên Web1 (Tải tăng dần)"
+    src: "h_a2"
+    dst_ip: "10.0.4.11"
+    port: 5203
+    protocol: "tcp"
+    rate_mbps: 12.0
+    duration_sec: 60            # Kéo dài từ t=25s đến t=85s
+
+  # Giai đoạn 2: Data Center đẩy báo cáo / video đào tạo nặng về Chi nhánh A (t=35s)
+  # Kiểm tra tính năng chống định tuyến lệch chiều (Asymmetric Routing):
+  # Cần đảm bảo Controller cài luật đồng bộ tại Core Switch s7/s8 cho chiều đi xuống!
+  - time_sec: 35
+    type: "traffic_burst"
+    description: "Chiều tải về (Downstream): Web Server đẩy dữ liệu lớn về máy h_a1 tại Chi nhánh"
+    src: "h_web1"
+    dst_ip: "10.0.5.10"        # h_a1
+    port: 5201
+    protocol: "tcp"
+    rate_mbps: 20.0
+    duration_sec: 45            # Kéo dài từ t=35s đến t=80s
+
+  # Giai đoạn 3: Nhiều nhân viên cùng mở video họp trên Cloud (t=40s)
+  - time_sec: 40
+    type: "traffic_burst"
+    description: "Nhân viên IT tăng tải kết nối ra Cloud Service"
+    src: "h_it"
+    dst_ip: "10.0.1.30"        # h_cloud
+    port: 5201
+    protocol: "udp"
+    rate_mbps: 15.0
+    duration_sec: 40            # Kéo dài từ t=40s đến t=80s

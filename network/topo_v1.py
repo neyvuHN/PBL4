@@ -211,14 +211,25 @@ topos = {
 }
 
 
-def create_topology():
+def create_topology(scenario_path: str = None, seed: int = None, headless: bool = False):
     """Khởi chạy mạng Mininet topo_v1 kết nối với Ryu Controller."""
+    import argparse
+    parser = argparse.ArgumentParser(description="PBL4 Mininet Topology Runner")
+    parser.add_argument("--scenario", "-c", type=str, default=scenario_path, help="Đường dẫn file kịch bản YAML")
+    parser.add_argument("--seed", type=int, default=seed, help="Cố định Random Seed")
+    parser.add_argument("--headless", action="store_true", default=headless, help="Chạy kịch bản tự động không mở CLI Mininet")
+    
+    # Parse chỉ các đối số đã biết để tránh xung đột khi gọi từ mn CLI
+    args, _ = parser.parse_known_args()
+
     if Mininet is None:
         print("\n" + "=" * 70)
         print("[CẢNH BÁO] Script này cần môi trường Linux/WSL2 cài đặt Mininet.")
         print("Không thể import thư viện mininet trên Windows.")
         print("Vui lòng khởi chạy trên Linux/WSL2 với lệnh:")
         print("  sudo PYTHONPATH=. python3 network/topo_v1.py")
+        if args.scenario:
+            print(f"  sudo PYTHONPATH=. python3 network/topo_v1.py --scenario {args.scenario}")
         print("=" * 70 + "\n")
         return
 
@@ -245,8 +256,28 @@ def create_topology():
     net.start()
 
     info(f'*** Đã kết nối thành công tới Ryu SDN Controller tại {CONTROLLER_IP}:{CONTROLLER_PORT}\n')
-    info('*** Bắt đầu CLI giao diện Mininet...\n')
-    CLI(net)
+
+    # Nếu có kịch bản YAML, khởi chạy ScenarioEngine
+    if args.scenario:
+        try:
+            from network.scenario_engine import ScenarioEngine
+            info(f'*** Khởi chạy Scenario Engine với kịch bản: {args.scenario}...\n')
+            engine = ScenarioEngine(scenario_path=args.scenario, seed=args.seed, dry_run=False)
+            
+            if args.headless:
+                engine.run(net=net)
+            else:
+                import threading
+                scenario_thread = threading.Thread(target=engine.run, args=(net,), daemon=True)
+                scenario_thread.start()
+                info('*** Bắt đầu CLI giao diện Mininet song song với Scenario Engine...\n')
+                CLI(net)
+        except Exception as e:
+            info(f'*** [LỖI] Không thể chạy Scenario Engine: {e}\n')
+            CLI(net)
+    else:
+        info('*** Bắt đầu CLI giao diện Mininet...\n')
+        CLI(net)
 
     info('*** Đang dừng Mininet Network...\n')
     net.stop()

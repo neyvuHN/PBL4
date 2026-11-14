@@ -1,0 +1,340 @@
+"""
+================================================================================
+PBL4 SDN-AI Orchestrator - Scenario Engine Module
+================================================================================
+Bộ não điều phối kịch bản tự động theo thời gian thực (Timeline Orchestrator):
+1. Đọc và phân tích file cấu hình kịch bản YAML (scenarios/*.yaml).
+2. Thiết lập Random Seed cố định để đảm bảo tính tái lập 100% giữa các thử nghiệm.
+3. Khởi tạo danh sách máy chủ iPerf3 Server tại các đích đến (h_web1, h_cloud...).
+4. Quản lý luồng tải nền liên tục (normal_workload) chạy ngầm với Jitter có kiểm soát.
+5. Bộ lập lịch sự kiện (Timeline Event Dispatcher):
+   - Kích hoạt tải đột biến giờ cao điểm (traffic_burst).
+   - Ngắt/Nối liên kết cáp mạng vật lý (link_event down/up qua net.configLinkStatus).
+6. Quản lý vòng đời (Clean Lifecycle): Bắt tín hiệu Ctrl+C (SIGINT/SIGTERM) để
+   thu hồi toàn bộ tiến trình iPerf3 và khôi phục toàn vẹn cấu trúc mạng.
+7. Hỗ trợ cả Live Mininet Mode và Dry-Run Mode (chạy thử nghiệm trên Windows/CI).
+================================================================================
+"""
+
+import os
+import sys
+import time
+import signal
+import threading
+import argparse
+from typing import Optional, Dict, Any, List
+
+# Đảm bảo import được network package dù chạy từ thư mục nào
+current_dir = os.path.dirname(os.path.abspath(__file__))
+parent_dir = os.path.abspath(os.path.join(current_dir, ".."))
+if parent_dir not in sys.path:
+    sys.path.insert(0, parent_dir)
+
+# Đảm bảo in Tiếng Việt trên Windows console không bị lỗi mã hóa UTF-8
+if hasattr(sys.stdout, 'reconfigure'):
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+
+import yaml
+from network.traffic_generator import TrafficGenerator, FlowRecord
+
+
+class ScenarioEngine:
+    """
+    Scenario Engine điều phối kịch bản kiểm thử mạng PBL4.
+    """
+
+    def __init__(
+        self,
+        scenario_path: str,
+        seed: Optional[int] = None,
+        dry_run: bool = False,
+        time_scale: float = 1.0
+    ):
+        self.scenario_path = os.path.abspath(scenario_path)
+        self.dry_run = dry_run
+        self.time_scale = max(0.0001, float(time_scale))  # Cho phép tua nhanh khi chạy test/dry-run
+        self.running = False
+        self.modified_links: List[tuple] = []  # Lưu các liên kết bị ngắt để khôi phục khi cleanup
+        self.workload_thread: Optional[threading.Thread] = None
+        
+        # 1. Đọc và phân tích file YAML
+        self.config = self.load_scenario(self.scenario_path)
+        
+        # 2. Xác định Random Seed (Ưu tiên tham số truyền vào > Seed trong YAML > 42)
+        effective_seed = seed if seed is not None else self.config.get("seed", 42)
+        self.seed = effective_seed
+        self.traffic_gen = TrafficGenerator(seed=self.seed, dry_run=self.dry_run)
+        
+        # 3. Trích xuất các phân đoạn cấu hình
+        self.name = self.config.get("scenario_name", "unnamed_scenario")
+        self.description = self.config.get("description", "")
+        self.total_duration = int(self.config.get("total_duration_sec", 60))
+        self.servers_cfg = self.config.get("servers", [])
+        self.normal_cfg = self.config.get("normal_workload", {})
+        self.events_cfg = self.config.get("events", [])
+
+    @staticmethod
+    def load_scenario(path: str) -> Dict[str, Any]:
+        """Đọc và validate cú pháp file YAML kịch bản."""
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"[LỖI] Không tìm thấy file kịch bản: {path}")
+        with open(path, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+        if not isinstance(data, dict):
+            raise ValueError(f"[LỖI] File kịch bản không hợp lệ: {path}")
+        return data
+
+    def start_servers(self, net: Any = None):
+        """Khởi động toàn bộ các iPerf3 Server được khai báo trong kịch bản."""
+        print(f"\n[SCENARIO ENGINE] >>> Khởi động các Server iPerf3...")
+        for srv in self.servers_cfg:
+            host = srv.get("host")
+            ports = srv.get("ports", [srv.get("port", 5201)])
+            for port in ports:
+                record = self.traffic_gen.start_server(host, port, net=net)
+                mode_str = "[DRY-RUN]" if self.dry_run else "[LIVE]"
+                print(f"  {mode_str} Host '{host}' đang lắng nghe trên Port {port}")
+
+    def _normal_workload_worker(self, net: Any = None):
+        """
+        Luồng chạy ngầm phụ trách duy trì tải nền doanh nghiệp (normal_workload)
+        lặp đi lặp lại theo từng chu kỳ interval_sec.
+        """
+        if not self.normal_cfg.get("enabled", False):
+            return
+
+        flows = self.normal_cfg.get("flows", [])
+        if not flows:
+            return
+
+        # Lưu mốc thời gian lần cuối mỗi luồng được kích hoạt
+        last_triggered: Dict[str, float] = {f.get("name", str(i)): 0.0 for i, f in enumerate(flows)}
+
+        while self.running:
+            now = time.time()
+            for i, f in enumerate(flows):
+                flow_name = f.get("name", f"normal_flow_{i}")
+                interval = max(5, int(f.get("interval_sec", 30)))
+                
+                # Nếu đã đến chu kỳ phát luồng mới
+                if now - last_triggered[flow_name] >= interval:
+                    last_triggered[flow_name] = now
+                    base_rate = float(f.get("base_rate_mbps", 10.0))
+                    jitter = float(f.get("jitter_mbps", 0.0))
+                    actual_rate = self.traffic_gen.compute_rate(base_rate, jitter)
+                    duration = min(interval, int(f.get("interval_sec", 30)))
+                    
+                    self.traffic_gen.start_flow(
+                        src_name_or_obj=f.get("src"),
+                        dst_ip=f.get("dst_ip"),
+                        port=int(f.get("port", 5201)),
+                        protocol=f.get("protocol", "tcp"),
+                        rate_mbps=actual_rate,
+                        duration_sec=duration,
+                        flow_name=flow_name,
+                        net=net
+                    )
+            time.sleep(1.0 * self.time_scale)
+
+    def _dispatch_events_at_time(self, current_sec: int, net: Any = None):
+        """Kích hoạt các sự kiện được lên lịch tại giây current_sec."""
+        for event in self.events_cfg:
+            event_time = int(event.get("time_sec", -1))
+            if event_time == current_sec:
+                event_type = event.get("type")
+                desc = event.get("description", "")
+                
+                print(f"\n[SỰ KIỆN t={current_sec}s] >>> {desc}")
+
+                # 1. Sự kiện lưu lượng đột biến (Giờ cao điểm / Burst Traffic)
+                if event_type == "traffic_burst":
+                    src = event.get("src")
+                    dst_ip = event.get("dst_ip")
+                    port = int(event.get("port", 5201))
+                    proto = event.get("protocol", "udp")
+                    rate = float(event.get("rate_mbps", 50.0))
+                    duration = int(event.get("duration_sec", 30))
+                    
+                    record = self.traffic_gen.start_flow(
+                        src_name_or_obj=src,
+                        dst_ip=dst_ip,
+                        port=port,
+                        protocol=proto,
+                        rate_mbps=rate,
+                        duration_sec=duration,
+                        flow_name=f"burst_{src}_{current_sec}",
+                        net=net
+                    )
+                    mode_str = "[DRY-RUN]" if self.dry_run else "[LIVE]"
+                    print(f"  {mode_str} Bơm tải: {src} -> {dst_ip}:{port} ({proto.upper()}) | Tốc độ: {rate} Mbps | Thời lượng: {duration}s")
+
+                # 2. Sự kiện ngắt / khôi phục kết nối vật lý (Fault Injection)
+                elif event_type == "link_event":
+                    action = event.get("action", "").lower()
+                    node1 = event.get("node1")
+                    node2 = event.get("node2")
+                    
+                    if action in ("down", "up"):
+                        mode_str = "[DRY-RUN]" if self.dry_run else "[LIVE]"
+                        status_str = "NGẮT (DOWN)" if action == "down" else "KHÔI PHỤC (UP)"
+                        print(f"  {mode_str} [FAULT INJECTOR] Liên kết {node1} <-> {node2}: {status_str}")
+                        
+                        if action == "down":
+                            self.modified_links.append((node1, node2))
+                        
+                        if not self.dry_run and net is not None:
+                            try:
+                                net.configLinkStatus(node1, node2, action)
+                            except Exception as e:
+                                print(f"  [CẢNH BÁO] Không thể đặt link status: {e}")
+
+    def run(self, net: Any = None):
+        """
+        Khởi chạy kịch bản hoàn chỉnh từ t=0 đến t=total_duration.
+        Hỗ trợ ngắt an toàn và dọn dẹp khi người dùng bấm Ctrl+C.
+        """
+        print("=" * 80)
+        print(f" P B L 4   S C E N A R I O   E N G I N E")
+        print("=" * 80)
+        print(f"Kịch bản        : {self.name}")
+        print(f"Mô tả           : {self.description}")
+        print(f"Random Seed     : {self.seed} (Cố định để tái lập thí nghiệm)")
+        print(f"Tổng thời lượng : {self.total_duration} giây")
+        print(f"Chế độ thực thi : {'DRY-RUN (Mô phỏng/Kiểm thử)' if self.dry_run else 'LIVE MININET'}")
+        if self.time_scale != 1.0:
+            print(f"Tốc độ thời gian: x{1.0 / self.time_scale:.1f} (Tua nhanh)")
+        print("=" * 80)
+
+        self.running = True
+
+        # Đăng ký Signal Handler để dọn dẹp khi nhận Ctrl+C
+        def handle_signal(sig, frame):
+            print("\n[SCENARIO ENGINE] Nhận tín hiệu ngắt (Ctrl+C). Đang dọn dẹp hệ thống...")
+            self.cleanup(net=net)
+            sys.exit(0)
+
+        try:
+            signal.signal(signal.SIGINT, handle_signal)
+            signal.signal(signal.SIGTERM, handle_signal)
+        except Exception:
+            pass  # Tránh lỗi trên thread phụ hoặc môi trường không hỗ trợ
+
+        try:
+            # 1. Bật máy chủ Server iPerf3
+            self.start_servers(net=net)
+
+            # 2. Khởi chạy luồng duy trì tải nền
+            if self.normal_cfg.get("enabled", False):
+                print(f"[SCENARIO ENGINE] >>> Kích hoạt luồng tải nền (normal_workload)...")
+                self.workload_thread = threading.Thread(
+                    target=self._normal_workload_worker,
+                    args=(net,),
+                    daemon=True
+                )
+                self.workload_thread.start()
+
+            print(f"\n[SCENARIO ENGINE] >>> BẮT ĐẦU ĐỒNG HỒ KỊCH BẢN (0s -> {self.total_duration}s)...")
+            
+            # 3. Vòng lặp đồng hồ thời gian (Timeline Loop)
+            for t in range(self.total_duration + 1):
+                if not self.running:
+                    break
+
+                # Kích hoạt sự kiện tại giây t
+                self._dispatch_events_at_time(t, net=net)
+
+                # In log tiến độ định kỳ mỗi 10 giây
+                if t % 10 == 0 and t > 0:
+                    pct = int((t / self.total_duration) * 100)
+                    print(f"  [ĐỒNG HỒ] t = {t:3d}s / {self.total_duration}s ({pct}%) đang tiến hành...")
+
+                time.sleep(1.0 * self.time_scale)
+
+            print(f"\n[SCENARIO ENGINE] >>> Kịch bản đã hoàn thành trọn vẹn {self.total_duration} giây.")
+
+        finally:
+            self.cleanup(net=net)
+
+    def cleanup(self, net: Any = None):
+        """
+        Dọn dẹp sạch sẽ toàn bộ môi trường:
+        - Dừng luồng tải nền.
+        - Thu hồi toàn bộ tiến trình iPerf3 (stop_all).
+        - Khôi phục mọi liên kết bị ngắt về trạng thái 'up'.
+        """
+        if not self.running and not self.modified_links and not self.traffic_gen.active_flows:
+            return
+        
+        self.running = False
+        print("\n[SCENARIO ENGINE] >>> DỌN DẸP HỆ THỐNG (CLEAN LIFECYCLE)...")
+
+        # 1. Khôi phục các đường truyền bị ngắt
+        if self.modified_links:
+            print("  Khôi phục các liên kết mạng về trạng thái UP:")
+            for node1, node2 in self.modified_links:
+                print(f"    -> Đưa liên kết {node1} <-> {node2} về trạng thái UP")
+                if not self.dry_run and net is not None:
+                    try:
+                        net.configLinkStatus(node1, node2, "up")
+                    except Exception:
+                        pass
+            self.modified_links.clear()
+
+        # 2. Dừng toàn bộ tiến trình iPerf3
+        self.traffic_gen.stop_all(net=net)
+        print("  Đã dọn dẹp sạch sẽ toàn bộ tiến trình lưu lượng. Hệ sinh thái sẵn sàng cho bài test mới.\n")
+
+
+# ==============================================================================
+# HÀM CHẠY TRỰC TIẾP TỪ DÒNG LỆNH (CLI ENTRYPOINT)
+# ==============================================================================
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="PBL4 Scenario Engine - Trình điều phối kịch bản thực nghiệm SDN-AI"
+    )
+    parser.add_argument(
+        "-c", "--scenario",
+        type=str,
+        default="scenarios/scenario_5_ai_rerouting_benchmark.yaml",
+        help="Đường dẫn tới file kịch bản YAML (mặc định: scenario_5_ai_rerouting_benchmark.yaml)"
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Ghi đè Random Seed (mặc định lấy từ file YAML)"
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Chạy ở chế độ Dry-Run (mô phỏng in timeline không cần Mininet thực tế)"
+    )
+    parser.add_argument(
+        "--time-scale",
+        type=float,
+        default=1.0,
+        help="Tỷ lệ thời gian (ví dụ: 0.1 để tua nhanh gấp 10 lần trong dry-run test)"
+    )
+
+    args = parser.parse_args()
+
+    # Kiểm tra đường dẫn tương đối hoặc tuyệt đối
+    scenario_path = args.scenario
+    if not os.path.isabs(scenario_path):
+        scenario_path = os.path.join(parent_dir, scenario_path)
+
+    engine = ScenarioEngine(
+        scenario_path=scenario_path,
+        seed=args.seed,
+        dry_run=args.dry_run,
+        time_scale=args.time_scale
+    )
+    engine.run()
+
+
+if __name__ == "__main__":
+    main()
