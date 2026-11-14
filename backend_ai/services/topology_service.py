@@ -450,6 +450,12 @@ class TopologyService:
             port_bw_dst = self.monitor.get_port_bandwidth(dst_dpid, dst_port) if self.monitor else 0.0
             measured_bw = max(port_bw_src, port_bw_dst)
 
+            # Đọc chỉ số đo đạc thực tế RTT và Loss từ Active Probing Engine
+            probe_report = self.monitor.get_active_probe_metrics() if self.monitor else {}
+            link_probe = probe_report.get("links", {}).get(pair_key, {})
+            probe_rtt = link_probe.get("avg_rtt_ms") or link_probe.get("last_rtt_ms")
+            probe_loss = link_probe.get("loss_pct")
+
             links.append({
                 "id": lk.get("id", f"link_{src_name}_{dst_name}"),
                 "source": src_name,
@@ -457,8 +463,10 @@ class TopologyService:
                 "src_port": src_port,
                 "dst_port": dst_port,
                 "capacity": capacity,
-                "delay": delay,
+                "delay": f"{probe_rtt}ms" if probe_rtt is not None else delay,
                 "current_traffic_mbps": round(measured_bw, 1),
+                "rtt_ms": probe_rtt,
+                "loss_pct": probe_loss,
                 "is_congested": False,
                 "is_bidirectional": lk.get("is_bidirectional", True),
                 "discovery_status": discovery_status,
