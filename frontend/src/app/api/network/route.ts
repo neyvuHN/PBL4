@@ -1,26 +1,61 @@
 import { NextResponse } from 'next/server';
 import { simulator } from '@/lib/simulator';
+import { getDefaultTopology, TopologyData } from '@/lib/defaultTopology';
 
 export async function GET() {
+  let topologyData: TopologyData | null = null;
+
   try {
-    const res = await fetch('http://localhost:8000/api/network/status', { cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
+    const [statusRes, topoRes] = await Promise.all([
+      fetch('http://localhost:8000/api/network/status', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(1500),
+      }),
+      fetch('http://localhost:8000/api/network/topology', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(1500),
+      }),
+    ]);
+
+    if (statusRes.ok) {
+      const data = await statusRes.json();
       simulator.pushRealMetric(data);
+    } else {
+      simulator.notifyBackendOffline(`Backend HTTP ${statusRes.status}: ${statusRes.statusText}`);
+    }
+
+    if (topoRes.ok) {
+      topologyData = await topoRes.json();
     }
   } catch (err) {
-    // Nếu Python Backend offline, tự động fallback về simulator local
+    // Nếu Python Backend offline, thông báo rõ ràng cho Simulator để chuyển sang trạng thái cảnh báo công khai
+    simulator.notifyBackendOffline(err instanceof Error ? err.message : 'Backend unreachable (:8000)');
   }
-  return NextResponse.json(simulator.getState());
+
+  const state = simulator.getState();
+  const finalTopology = topologyData || getDefaultTopology(state.activePath);
+
+  return NextResponse.json({
+    ...state,
+    topology: finalTopology,
+  });
 }
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { action, value, policy, mode } = body;
+    const { action, value, policy, mode, ratio } = body;
 
     // Gửi lệnh tương ứng sang Python FastAPI backend
-    if (action === 'toggle_spike') {
+    if (action === 'set_threshold') {
+      const numRatio = Number(ratio);
+      simulator.setThresholdRatio(numRatio);
+      fetch('http://localhost:8000/api/network/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'SET_THRESHOLD', surge_threshold_ratio: numRatio })
+      }).catch(() => {});
+    } else if (action === 'toggle_spike') {
       simulator.setSpike(Boolean(value));
       fetch('http://localhost:8000/api/network/control', {
         method: 'POST',

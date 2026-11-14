@@ -52,19 +52,20 @@ except ImportError:
 class PBL4ComplexTopoV1(Topo):
     """
     Mininet Topology Class đại diện cho kiến trúc mạng phức hợp PBL4 (topo_v1).
-    Bao gồm 17 Pure OpenFlow Switches (Được điều phối hoàn toàn bởi SDN Controller), 14 Hosts.
+    Bao gồm 17 Pure OpenFlow Switches (Được điều phối hoàn toàn bởi SDN Controller), 17 Hosts.
     """
 
     def build(self):
         # ----------------------------------------------------------------------
-        # 1. EXTERNAL NETWORK
+        # 1. EXTERNAL NETWORK & PUBLIC CLOUD
         # ----------------------------------------------------------------------
         ext_user = self.addHost('ext_usr', ip='10.0.1.10/8', mac='00:00:00:00:01:10')
         ext_traffic = self.addHost('ext_traf', ip='10.0.1.20/8', mac='00:00:00:00:01:20')
+        h_cloud = self.addHost('h_cloud', ip='10.0.1.30/8', mac='00:00:00:00:01:30')
         s_internet = self.addSwitch('s1', dpid='0000000000000001')  # Internet / ISP
 
-        self.addLink(ext_user, s_internet, bw=100, delay='1ms')
-        self.addLink(ext_traffic, s_internet, bw=100, delay='1ms')
+        self.addLink(ext_user, s_internet, bw=100, delay='1ms')       # s1: port 1
+        self.addLink(ext_traffic, s_internet, bw=100, delay='1ms')    # s1: port 2
 
         # ----------------------------------------------------------------------
         # 2. INTERNET EDGE / DMZ
@@ -74,10 +75,11 @@ class PBL4ComplexTopoV1(Topo):
         s_edge_sw     = self.addSwitch('s4', dpid='0000000000000004') # OVS Edge Switch
         s_lb          = self.addSwitch('s5', dpid='0000000000000005') # Reverse Proxy / Load Balancer
 
-        self.addLink(s_internet, s_edge_router, bw=100, delay='2ms')
-        self.addLink(s_edge_router, s_firewall, bw=100, delay='1ms')
-        self.addLink(s_firewall, s_edge_sw, bw=100, delay='1ms')
-        self.addLink(s_edge_sw, s_lb, bw=100, delay='1ms')
+        self.addLink(s_internet, s_edge_router, bw=100, delay='2ms')  # s1: port 3, s2: port 1
+        self.addLink(h_cloud, s_internet, bw=1000, delay='5ms')       # s1: port 4
+        self.addLink(s_edge_router, s_firewall, bw=100, delay='1ms')  # s2: port 2, s3: port 1
+        self.addLink(s_firewall, s_edge_sw, bw=100, delay='1ms')      # s3: port 2, s4: port 1
+        self.addLink(s_edge_sw, s_lb, bw=100, delay='1ms')            # s4: port 2, s5: port 1
 
         # ----------------------------------------------------------------------
         # 3. MAIN SITE
@@ -193,6 +195,13 @@ class PBL4ComplexTopoV1(Topo):
 
         self.addLink(s_wan3, s_core1, bw=10, delay='30ms')
         self.addLink(s_wan3, s_core2, bw=10, delay='30ms')
+
+        # ----------------------------------------------------------------------
+        # 8. OUTBOUND EGRESS DIRECT BYPASS (Core -> OVS Edge Switch)
+        # Bỏ qua Load Balancer s5 cho luồng nhân viên truy cập ra Internet / Cloud
+        # ----------------------------------------------------------------------
+        self.addLink(s_core1, s_edge_sw, bw=1000, delay='1ms') # s7: port 7, s4: port 3
+        self.addLink(s_core2, s_edge_sw, bw=1000, delay='1ms') # s8: port 7, s4: port 4
 
 
 # Dict hỗ trợ dùng trực tiếp qua lệnh mn: `mn --custom network/topo_v1.py --topo topo_v1`

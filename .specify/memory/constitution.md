@@ -1,0 +1,129 @@
+<!--
+Sync Impact Report
+- Version change: template (unversioned) -> 1.0.0
+- Modified principles: Initial ratification of Principles I through VII
+- Added sections:
+  - Core Principles (I. Separation of Scenario Definition and Routing, II. Topology Truthfulness & Device Capability Discipline, III. Orchestration-First Scope, IV. Controlled Randomness & Strict Reproducibility, V. Telemetry Timing, Protocol & Traffic-Generator Alignment, VI. Scoped Bottleneck Measurement & Live Execution Prerequisites, VII. Clean Lifecycle, Idempotency & Quantitative Benchmarking)
+  - Architectural & Scenario Suite Structure
+  - Simulation & Verification Workflow
+  - Governance
+- Removed sections: None
+- Follow-up TODOs: None
+-->
+# PBL4 SDN AI Network Orchestrator Constitution
+
+## Core Principles
+
+### I. Separation of Scenario Definition and Routing (NON-NEGOTIABLE)
+Scenario definitions in `scenarios/` and the Scenario Engine MUST describe only workload inputs
+(`source`, `destination`, start offset, duration, rate, protocol, concurrent session count, or
+physical link/node fault events). Scripts and JSON scenarios MUST NOT hardcode or force
+intermediate switch paths; actual forwarding paths MUST be resolved dynamically by the SDN
+Controller (OpenFlow rules) and Orchestration Engine.
+Rationale: Hardcoding paths in the traffic generator masks real SDN routing bugs and invalidates
+orchestration benchmarks.
+
+### II. Topology Truthfulness & Device Capability Discipline
+Before authoring any scenario that assumes multiple flows share a bottleneck, contributors MUST
+verify physical links, ports, and capacities against `network/topo_v1.py` and
+`backend_ai/config/topology_metadata.json` (e.g., DMZ-to-Web traffic does not cross WAN;
+Branch A-to-Branch B bridges directly across WAN switches without entering Core; HQ-to-DC runs
+over 1 Gbps Core links). Scenarios MUST NOT assume logical labels (`Firewall`, `Load Balancer`,
+`Edge Router`) perform packet filtering or load balancing unless actually implemented in the
+SDN/OpenFlow layer, and each scenario MUST document assumed versus active device behavior.
+Rationale: Prevents impossible test assertions and keeps simulations faithful to the real testbed.
+
+### III. Orchestration-First Scope
+The scenario suite and simulation scripts MUST focus exclusively on traffic monitoring, AI
+forecasting, and resource orchestration across the five approved test groups. Cybersecurity
+scenarios (port scanning, firewall ACL enforcement, VPN authentication, malware propagation,
+and L2 broadcast-storm attacks) MUST NOT be included in the orchestration simulation suite.
+Rationale: Keeps the benchmark suite tightly aligned with PBL4 resource-orchestration goals.
+
+### IV. Controlled Randomness & Strict Reproducibility
+Scenarios MUST NOT merely cycle statically across fixed preset states. Flow arrival times,
+durations, bitrates, protocols, `source-destination` pairs, and concurrent session counts MUST
+support bounded, controlled randomization per phase so repeated runs (e.g., peak hour) produce
+realistic variation. Every Scenario Engine run MUST accept an explicit random `seed` and log the
+active `seed` at startup so any execution can be replayed identically.
+Rationale: Realistic variability stress-tests orchestration robustness while deterministic seeds
+enable root-cause debugging and fair before/after comparisons.
+
+### V. Telemetry Timing, Protocol & Traffic-Generator Alignment
+Every timeline scenario MUST align with system observation windows (`0.5s` polling, `2.0s` topology
+cache, `20`-sample AI sequence window) and OpenFlow timeouts (`idle_timeout=60s`,
+`hard_timeout=120s` in `controller/flow_manager.py`): scenarios MUST include Warm-up, sustained
+active phases (except explicit micro-burst blind-spot tests), and Cooldown phases to verify
+`RESTORE`. Multi-client `iperf3` flows targeting the same server MUST allocate distinct ports (or
+use a multi-connection receiver) to prevent false `"server is busy"` failures, and concurrent
+processes MUST stay within VM CPU limits to avoid artificial latency. Scenarios MUST distinguish
+**TCP** (rate adapts to loss and RTT shifts) from **UDP** (constant-rate stress and loss tests).
+Rationale: Eliminates measurement artifacts, tool-level contention, and false latency spikes.
+
+### VI. Scoped Bottleneck Measurement & Live Execution Prerequisites
+When concurrent traffic includes non-WAN segments (e.g., `HR -> File Server` on 1 Gbps Core or
+`External -> Web` on 100 Mbps DMZ), monitoring and policy evaluation MUST scope utilization to
+the target link/port capacity rather than comparing global max switch throughput against the
+50 Mbps WAN threshold (`42.5 Mbps`), preventing false WAN reroutes. Live Mininet scenarios
+traversing `s10`-`s17` or exceeding `120s` MUST ensure hex/decimal DPID consistency in
+`controller/ryu_app.py` and proactive flow-rule renewal before `hard_timeout` expiry.
+Rationale: Fixes real integration hazards before multi-flow scenarios run against live OVS/Ryu.
+
+### VII. Clean Lifecycle, Idempotency & Quantitative Benchmarking
+Before starting and upon exiting any scenario run (including `Ctrl+C` interruption), the Scenario
+Engine MUST terminate all spawned traffic-generator processes and confirm residual port traffic
+returns to baseline (`0 Mbps`) so no phantom traffic contaminates subsequent runs. Every run MUST
+output quantitative benchmark metrics: reroute reaction time, total path switches (route-flapping
+check), congestion duration (`>= 85%` utilization), average and P95 latency, and packet-loss rate.
+Rationale: Guarantees clean test isolation and objective evaluation of orchestration improvements.
+
+## Architectural & Scenario Suite Structure
+
+All orchestration JSON scenarios in `scenarios/` MUST organize into five focused suites:
+
+1. **Group 1 — Baseline Multi-Flow (`baseline_workday`):** Concurrent normal operations (local
+   branch/HQ traffic, Branch-to-DC `< 70%`, DMZ Web load, Branch-to-HQ HR/Sales, HQ IT-to-Branch,
+   Branch A-to-Branch B, and DC East-West server traffic) verifying zero false reroutes.
+2. **Group 2 — Basic Rerouting & Stability (`wan_congestion_ai`):** Multi-flow WAN overload
+   triggering AI `REROUTE` (`>= 42.5 Mbps`) and `RESTORE` (`< 30.0 Mbps`), hysteresis checks
+   (`30-42.5 Mbps`), TCP RTT-shift shock, `hard_timeout` endurance (`> 120s`), and AI Cold Start /
+   Flash Crowd tests.
+3. **Group 3 — Multipath, Per-Flow & QoS (`advanced_multipath`):** Bandwidth-hog isolation,
+   cascading multi-branch contention, secondary Backup (`10 Mbps`) overflow prevention, 3-WAN
+   load splitting (`WAN1 20M + WAN2 50M + WAN3 10M`), per-flow/application steering, and OpenFlow
+   Meter QoS rate limiting.
+4. **Group 4 — Bidirectional, Core & Server Orchestration (`bidirectional_and_core`):** Downstream
+   congestion (`DC/HQ -> Branch`) without asymmetric routing, plus non-WAN Core/Server/Office
+   bottleneck balancing (`Core SW1/SW2`, `DC1/DC2`, `Web1/Web2`).
+5. **Group 5 — Failover, Multi-Metric & Operations (`failures_and_ops`):** Link-down/unidirectional
+   failover, soft degradation (high latency/loss at low Mbps), Host Roaming flow cleanup, telemetry
+   micro-burst/noise filtering, `MANUAL` override, `Zero-Config` (`UNASSIGNED`) handling, and
+   dynamic capacity updates after link upgrades.
+
+`network/config.py`, `network/topo_v1.py`, and `backend_ai/config/topology_metadata.json` remain
+the single source of truth for device IDs, IPs, MACs, and nominal link profiles.
+
+## Simulation & Verification Workflow
+
+1. **Spec-Driven Changes:** All Scenario Engine scripts, JSON schemas, and orchestration upgrades
+   MUST follow `/speckit-specify` -> `/speckit-plan` -> `/speckit-tasks` -> `/speckit-implement`.
+2. **Pre-Run Topology & Seed Audit:** New scenarios MUST document target bottlenecks, expected
+   orchestration behavior, protocol mix, and at least one deterministic `seed` for regression runs.
+3. **Comparative Benchmarking:** Any modification to `controller/flow_manager.py`,
+   `controller/monitor.py`, `controller/ryu_app.py`, or `backend_ai/decision/policy.py` MUST be
+   evaluated by re-running the relevant scenario suites with identical seeds before and after the
+   change and comparing the quantitative metrics defined in Principle VII.
+
+## Governance
+
+This Constitution supersedes ad-hoc simulation scripts and informal testing practices across the
+repository. All specifications, implementation plans, and code reviews touching `scenarios/`,
+`network/`, `controller/`, or `backend_ai/decision/` MUST explicitly verify compliance with
+Principles I through VII; any temporary deviation MUST be justified in writing within the feature
+plan.
+
+Amendments follow semantic versioning (`MAJOR` for incompatible principle removals or
+redefinitions, `MINOR` for new principles or material expansions, `PATCH` for clarifications) and
+MUST update `Version` and `Last Amended` using `YYYY-MM-DD` dates.
+
+**Version**: 1.0.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-12

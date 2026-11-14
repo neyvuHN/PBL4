@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Activity, ShieldCheck, Zap, Cpu, Layers, Search, Bell, Settings, Brain, Sliders, Sun, Moon } from 'lucide-react';
-import { PolicyMode, ActivePolicy } from '@/lib/simulator';
+import { PolicyMode, ActivePolicy, NetworkDataSource } from '@/lib/simulator';
 
 interface HeaderProps {
   mode: PolicyMode;
@@ -13,6 +13,9 @@ interface HeaderProps {
   onOpenSettings?: () => void;
   theme?: 'dark' | 'light';
   onToggleTheme?: () => void;
+  dataSource?: NetworkDataSource;
+  activeSwitches?: number;
+  hasAiCheckpoint?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -24,6 +27,9 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSettings,
   theme = 'dark',
   onToggleTheme,
+  dataSource = 'OFFLINE_FALLBACK',
+  activeSwitches = 0,
+  hasAiCheckpoint = false,
 }) => {
   const primaryTabs = [
     { id: 'Dashboard', label: '1. Dashboard', icon: Activity },
@@ -67,13 +73,33 @@ export const Header: React.FC<HeaderProps> = ({
             />
           </div>
 
+          {/* Connection Status Pill - Báo hiệu minh bạch nguồn dữ liệu thật / fallback */}
+          {dataSource === 'LIVE_SDN' && (
+            <div className="px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 border bg-emerald-100 text-emerald-900 border-emerald-300 dark:bg-emerald-500/10 dark:border-emerald-500/30 dark:text-emerald-400">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              OPENFLOW 1.3 ({activeSwitches} SW)
+            </div>
+          )}
+          {dataSource === 'BACKEND_NO_CONTROLLER' && (
+            <div className="px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 border bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-500/10 dark:border-amber-500/30 dark:text-amber-400">
+              <span className="w-2 h-2 rounded-full bg-amber-500" />
+              RYU OFFLINE (:8080)
+            </div>
+          )}
+          {dataSource === 'OFFLINE_FALLBACK' && (
+            <div className="px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 border bg-rose-100 text-rose-900 border-rose-300 dark:bg-rose-500/10 dark:border-rose-500/30 dark:text-rose-400 animate-pulse">
+              <span className="w-2 h-2 rounded-full bg-rose-500" />
+              BACKEND OFFLINE (FALLBACK)
+            </div>
+          )}
+
           <div className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 border ${
             isSpikeActive 
               ? 'bg-rose-100 text-rose-900 border-rose-300 dark:bg-rose-500/10 dark:border-rose-500/30 dark:text-rose-400 animate-pulse' 
-              : 'bg-emerald-100 text-emerald-900 border-emerald-300 dark:bg-emerald-500/10 dark:border-emerald-500/30 dark:text-emerald-400'
+              : 'bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300'
           }`}>
-            <span className={`w-2 h-2 rounded-full ${isSpikeActive ? 'bg-rose-500' : 'bg-emerald-500'}`} />
-            {isSpikeActive ? 'TRAFFIC SURGE' : 'HEALTHY'}
+            <span className={`w-2 h-2 rounded-full ${isSpikeActive ? 'bg-rose-500' : 'bg-slate-400'}`} />
+            {isSpikeActive ? 'TRAFFIC SURGE' : 'NORMAL LOAD'}
           </div>
 
           <div className="px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-900 border border-indigo-300 dark:bg-indigo-500/10 dark:border-indigo-500/30 dark:text-indigo-300 flex items-center gap-1.5">

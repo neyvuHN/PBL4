@@ -109,10 +109,10 @@ Khởi chạy Ryu OpenFlow 1.3 Controller:
 
 ```bash
 # Chạy trực tiếp qua ryu-manager trong ryu-env
-ryu-env/bin/ryu-manager controller/ryu_app.py --verbose
+ryu-env/bin/ryu-manager controller/ryu_app.py ryu.app.ofctl_rest ryu.app.rest_topology --verbose
 
 # Hoặc khi đã activate venv (source ryu-env/bin/activate):
-ryu-manager controller/ryu_app.py --verbose
+ryu-manager controller/ryu_app.py ryu.app.ofctl_rest ryu.app.rest_topology --verbose
 ```
 
 ### 4. Phân hệ Giả Lập Mạng Mininet (`network/`)

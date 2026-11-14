@@ -11,7 +11,10 @@ import { DeviceInventoryView } from '@/components/DeviceInventoryView';
 import { AiPredictionView } from '@/components/AiPredictionView';
 import { TrafficEngineeringView } from '@/components/TrafficEngineeringView';
 import { SettingsModal } from '@/components/SettingsModal';
-import { NetworkMetric, LogEntry, RoutingPath, PolicyMode, ActivePolicy } from '@/lib/simulator';
+import { NetworkMetric, LogEntry, RoutingPath, PolicyMode, ActivePolicy, NetworkDataSource } from '@/lib/simulator';
+import { TopologyData } from '@/lib/defaultTopology';
+import { NETWORK_DEFAULTS } from '@/lib/constants';
+import { AlertTriangle, WifiOff, ServerOff } from 'lucide-react';
 
 interface NetworkState {
   history: NetworkMetric[];
@@ -22,6 +25,15 @@ interface NetworkState {
   activePolicy: ActivePolicy;
   primaryCapacity: number;
   backupCapacity: number;
+  surgeThresholdRatio?: number;
+  congestionThresholdMbps?: number;
+  backendConnected?: boolean;
+  controllerConnected?: boolean;
+  activeSwitches?: number;
+  hasAiCheckpoint?: boolean;
+  dataSource?: NetworkDataSource;
+  statusMessage?: string;
+  topology?: TopologyData;
 }
 
 export default function Home() {
@@ -100,6 +112,15 @@ export default function Home() {
     fetchState();
   };
 
+  const handleSetThreshold = async (ratio: number) => {
+    await fetch('/api/network', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'set_threshold', ratio }),
+    });
+    fetchState();
+  };
+
   if (!state || state.history.length === 0) {
     return (
       <div className={`flex flex-col items-center justify-center min-h-[60vh] ${theme === 'light' ? 'light' : ''}`}>
@@ -115,6 +136,31 @@ export default function Home() {
     <main className={`min-h-screen p-4 md:p-6 transition-colors duration-300 font-sans ${
       theme === 'light' ? 'bg-slate-100 text-slate-900 light' : 'bg-[#080d1a] text-slate-100 dark'
     }`}>
+      {/* CẢNH BÁO MINH BẠCH NGUỒN DỮ LIỆU THẬT / FALLBACK */}
+      {state.dataSource === 'OFFLINE_FALLBACK' && (
+        <div className="mb-4 p-3.5 rounded-xl border border-rose-400 bg-rose-50 text-rose-950 dark:border-rose-500/40 dark:bg-rose-950/30 dark:text-rose-200 flex items-center justify-between text-xs shadow-md">
+          <div className="flex items-center gap-2.5">
+            <ServerOff className="w-4 h-4 text-rose-600 dark:text-rose-400 flex-shrink-0 animate-pulse" />
+            <div>
+              <span className="font-bold uppercase tracking-wide">⚠️ Cảnh báo Tester / Developer (Fallback Simulator): </span>
+              <span>Chưa kết nối được Backend Python (:8000). Dữ liệu đang hiển thị là mô phỏng dự phòng để test UI layout, không phản ánh lưu lượng SDN thật. Vui lòng bật backend: <code className="px-1.5 py-0.5 rounded bg-rose-200 dark:bg-rose-900/60 font-mono">uvicorn backend_ai.main:app --port 8000</code>.</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {state.dataSource === 'BACKEND_NO_CONTROLLER' && (
+        <div className="mb-4 p-3.5 rounded-xl border border-amber-400 bg-amber-50 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200 flex items-center justify-between text-xs shadow-md">
+          <div className="flex items-center gap-2.5">
+            <WifiOff className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 animate-pulse" />
+            <div>
+              <span className="font-bold uppercase tracking-wide">⚠️ Cảnh báo Ryu Offline: </span>
+              <span>Backend AI đang hoạt động nhưng Ryu SDN Controller (:8080) chưa kết nối. Băng thông OpenFlow đo đạc hiện là 0 Mbps. Vui lòng bật <code className="px-1.5 py-0.5 rounded bg-amber-200 dark:bg-amber-900/60 font-mono">ryu-manager controller/ryu_app.py</code> và Mininet.</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 1. ENTERPRISE HEADER & NAV BAR (4 CORE PAGES) */}
       <Header
         mode={state.mode}
@@ -125,12 +171,18 @@ export default function Home() {
         onOpenSettings={() => setIsSettingsOpen(true)}
         theme={theme}
         onToggleTheme={handleToggleTheme}
+        dataSource={state.dataSource}
+        activeSwitches={state.activeSwitches}
+        hasAiCheckpoint={state.hasAiCheckpoint}
       />
 
       {/* SETTINGS POPUP MODAL */}
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
+        currentThresholdRatio={state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO}
+        primaryCapacity={state.primaryCapacity}
+        onSaveThreshold={handleSetThreshold}
       />
 
       {/* 2. CORE WORKFLOW SUITE SWITCHER (4 PAGES) */}
@@ -141,6 +193,7 @@ export default function Home() {
           <MetricsCards
             currentMetric={latestMetric}
             capacity={state.activePath === 'PRIMARY' ? state.primaryCapacity : state.backupCapacity}
+            threshold={state.congestionThresholdMbps ?? (state.primaryCapacity * (state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO))}
           />
 
           <div className="w-full h-[460px]">
@@ -153,11 +206,15 @@ export default function Home() {
               predictedBandwidth={latestMetric.predictedBandwidth}
               isSpikeActive={state.isSpikeActive}
               mode={state.mode}
+              topology={state.topology}
             />
           </div>
 
           <div className="w-full h-[360px]">
-            <TrafficChart history={state.history} />
+            <TrafficChart
+              history={state.history}
+              threshold={state.congestionThresholdMbps ?? (state.primaryCapacity * (state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO))}
+            />
           </div>
 
           <EventConsole logs={state.logs} />
@@ -177,6 +234,7 @@ export default function Home() {
               predictedBandwidth={latestMetric.predictedBandwidth}
               isSpikeActive={state.isSpikeActive}
               mode={state.mode}
+              topology={state.topology}
             />
           </div>
 
@@ -199,6 +257,9 @@ export default function Home() {
         <AiPredictionView
           currentMetric={latestMetric}
           history={state.history}
+          threshold={state.congestionThresholdMbps ?? (state.primaryCapacity * (state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO))}
+          thresholdRatio={state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO}
+          hasAiCheckpoint={state.hasAiCheckpoint}
         />
       )}
 
@@ -210,6 +271,8 @@ export default function Home() {
           activePolicy={state.activePolicy}
           activePath={state.activePath}
           bandwidth={latestMetric.actualBandwidth}
+          primaryCapacity={state.primaryCapacity}
+          backupCapacity={state.backupCapacity}
           onToggleSpike={handleToggleSpike}
           onSetMode={handleSetMode}
           onExecutePolicy={handleExecutePolicy}

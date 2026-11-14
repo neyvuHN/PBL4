@@ -2,21 +2,38 @@
 
 import React, { useState } from 'react';
 import { X, Settings, Cpu, Bell, Save, CheckCircle2 } from 'lucide-react';
+import { NETWORK_DEFAULTS, THRESHOLD_SLIDER_CONFIG } from '@/lib/constants';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  currentThresholdRatio?: number;
+  primaryCapacity?: number;
+  onSaveThreshold?: (ratio: number) => void;
 }
 
-export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  isOpen,
+  onClose,
+  currentThresholdRatio = NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO,
+  primaryCapacity = NETWORK_DEFAULTS.PRIMARY_CAPACITY_MBPS,
+  onSaveThreshold
+}) => {
   const [controllerIp, setControllerIp] = useState('127.0.0.1');
   const [controllerPort, setControllerPort] = useState('6653');
-  const [threshold, setThreshold] = useState(75);
+  const [thresholdPercent, setThresholdPercent] = useState(Math.round(currentThresholdRatio * 100));
   const [saved, setSaved] = useState(false);
+
+  React.useEffect(() => {
+    setThresholdPercent(Math.round(currentThresholdRatio * 100));
+  }, [currentThresholdRatio]);
 
   if (!isOpen) return null;
 
   const handleSave = () => {
+    if (onSaveThreshold) {
+      onSaveThreshold(thresholdPercent / 100);
+    }
     setSaved(true);
     setTimeout(() => {
       setSaved(false);
@@ -74,18 +91,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
           <div>
             <div className="flex justify-between mb-1">
               <label className="text-gray-400 font-medium flex items-center gap-1.5">
-                <Bell className="w-3.5 h-3.5 text-amber-400" /> Congestion Threshold:
+                <Bell className="w-3.5 h-3.5 text-amber-400" /> Ngưỡng kích hoạt bẻ tuyến (Surge Threshold):
               </label>
-              <span className="text-amber-400 font-bold font-mono">{threshold} Mbps (85%)</span>
+              <span className="text-amber-400 font-bold font-mono">
+                {(primaryCapacity * (thresholdPercent / 100)).toFixed(1)} Mbps ({thresholdPercent}%)
+              </span>
             </div>
             <input
               type="range"
-              min={30}
-              max={150}
-              value={threshold}
-              onChange={e => setThreshold(Number(e.target.value))}
+              min={THRESHOLD_SLIDER_CONFIG.MIN_PERCENT}
+              max={THRESHOLD_SLIDER_CONFIG.MAX_PERCENT}
+              step={THRESHOLD_SLIDER_CONFIG.STEP}
+              value={thresholdPercent}
+              onChange={e => setThresholdPercent(Number(e.target.value))}
               className="w-full cursor-pointer accent-amber-500"
             />
+            <div className="flex justify-between text-[10px] text-gray-500 mt-0.5">
+              <span>{THRESHOLD_SLIDER_CONFIG.MIN_PERCENT}% ({(primaryCapacity * (THRESHOLD_SLIDER_CONFIG.MIN_PERCENT / 100)).toFixed(1)}M)</span>
+              <span>{Math.round(NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO * 100)}% ({(primaryCapacity * NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO).toFixed(1)}M Chuẩn)</span>
+              <span>{THRESHOLD_SLIDER_CONFIG.MAX_PERCENT}% ({(primaryCapacity * (THRESHOLD_SLIDER_CONFIG.MAX_PERCENT / 100)).toFixed(1)}M)</span>
+            </div>
           </div>
         </div>
 

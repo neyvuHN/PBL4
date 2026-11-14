@@ -5,21 +5,43 @@ Cung cấp RESTful APIs phục vụ SDN Controller và Web Dashboard Frontend Ne
 
 import asyncio
 from fastapi import APIRouter
-from typing import Dict, Any, List
-from backend_ai.schemas import TelemetryData, ControlRequest, NetworkStatusResponse, PredictionResponse
+from backend_ai.schemas import (
+    TelemetryData, ControlRequest, NetworkStatusResponse, PredictionResponse, TopologyResponse, TopFlowInfo
+)
 from backend_ai.ai.predictor import predictor_instance
 from backend_ai.decision.policy import policy_engine
+from backend_ai.services.topology_service import topology_service
 from controller.monitor import ControllerMonitor
 from controller.flow_manager import FlowManager
+from network.config import PRIMARY_PATH_PORT, BACKUP_PATH_PORT, WAN2_PATH_B_BW_MBPS, WAN3_BACKUP_BW_MBPS
 
 router = APIRouter(prefix="/api/network", tags=["Network Telemetry & Control"])
 
 monitor_instance = ControllerMonitor()
 flow_manager_instance = FlowManager()
+topology_service.monitor = monitor_instance
+
+
+def apply_path_steering(target_path: str) -> None:
+    """
+    Điều phối đường truyền WAN cho các switch biên chi nhánh s12 (Site A) và s14 (Site B).
+    - PRIMARY: Cổng 3 (WAN2 s16 - 50M)
+    - BACKUP: Cổng 4 (WAN3 s17 - 10M)
+    """
+    target_port = BACKUP_PATH_PORT if target_path == "BACKUP" else PRIMARY_PATH_PORT
+    ok_a = flow_manager_instance.reroute_path(dpid="12", target_port=target_port)
+    ok_b = flow_manager_instance.reroute_path(dpid="14", target_port=target_port)
+    if not (ok_a and ok_b):
+        print(f"[Backend Warning] Nắn luồng sang {target_path} (port {target_port}) tới s12/s14 chưa thành công hoàn toàn.")
+    else:
+        print(f"[Backend Path Steering] Đã nắn thành công toàn bộ Edge Switch (s12 & s14) sang {target_path} (port {target_port}).")
+
 
 # Bộ nhớ tạm in-memory theo dõi trạng thái hệ thống
 system_state = {
-    "status": "online",
+    "status": "waiting_controller",
+    "is_controller_connected": False,
+    "active_switches": 0,
     "current_bandwidth": 0.0,
     "predicted_bandwidth": 0.0,
     "latency_ms": 10.0,
@@ -27,6 +49,8 @@ system_state = {
     "active_path": "PRIMARY",
     "mode": "AUTO_AI",
     "surge_active": False,
+    "surge_threshold_ratio": policy_engine.surge_threshold_ratio,
+    "top_flows": [],
     "history": [0.0] * 5
 }
 
@@ -40,6 +64,8 @@ async def ryu_polling_loop():
             if telemetry.get("is_connected"):
                 bw = telemetry.get("max_bandwidth_mbps", 0.0)
                 system_state["status"] = "online"
+                system_state["is_controller_connected"] = True
+                system_state["active_switches"] = telemetry.get("active_switches", 0)
                 system_state["current_bandwidth"] = bw
 
                 system_state["history"].append(bw)
@@ -49,9 +75,27 @@ async def ryu_polling_loop():
                 predicted = predictor_instance.predict(system_state["history"])
                 system_state["predicted_bandwidth"] = predicted
 
-                # Tính latency và packet loss dựa trên băng thông thật
-                system_state["latency_ms"] = round(10.0 + (bw / 100.0) ** 2 * 40.0, 1)
-                system_state["packet_loss"] = round((bw - 85.0) * 0.1, 2) if bw > 85 else 0.0
+                # Truy xuất động 100% độ trễ danh định và dung lượng thắt cổ chai từ topology graph thực tế
+                base_latency, path_capacity = topology_service.get_active_path_metrics(
+                    active_path=system_state["active_path"]
+                )
+                if path_capacity <= 0:
+                    path_capacity = policy_engine.capacity_mbps
+
+                # 1. Tính độ trễ RTT thực tế theo độ trễ tuyến + mô hình trễ hàng đợi M/M/1
+                system_state["latency_ms"] = monitor_instance.calculate_latency_ms(
+                    throughput_mbps=bw,
+                    base_latency_ms=base_latency,
+                    link_capacity_mbps=path_capacity
+                )
+
+                # 2. Tính tỷ lệ rớt gói (Packet Loss %) từ OpenFlow Stats thật hoặc quá tải dung lượng
+                of_loss = telemetry.get("packet_loss", 0.0)
+                congestion_loss = round(((bw - path_capacity) / bw) * 100.0, 2) if bw > path_capacity else 0.0
+                system_state["packet_loss"] = max(of_loss, congestion_loss)
+
+                # 3. Cập nhật danh sách Top Heavy Flows
+                system_state["top_flows"] = telemetry.get("top_heavy_flows", [])
 
                 # Đánh giá Policy tự động nếu ở chế độ AUTO_AI
                 if system_state["mode"] == "AUTO_AI":
@@ -62,18 +106,22 @@ async def ryu_polling_loop():
                     )
                     if action == "REROUTE" and system_state["active_path"] != "BACKUP":
                         system_state["active_path"] = "BACKUP"
-                        flow_manager_instance.reroute_path(dpid="1", target_port=3)
-                        flow_manager_instance.reroute_path(dpid="12", target_port=3)
+                        apply_path_steering("BACKUP")
                     elif action == "RESTORE" and system_state["active_path"] != "PRIMARY":
                         system_state["active_path"] = "PRIMARY"
-                        flow_manager_instance.reroute_path(dpid="1", target_port=2)
-                        flow_manager_instance.reroute_path(dpid="12", target_port=2)
+                        apply_path_steering("PRIMARY")
 
                 log_counter += 1
                 if log_counter % 2 == 0:  # In log thông số mỗi 1 giây
                     sw_cnt = telemetry.get("active_switches", 0)
                     print(f"[Backend Telemetry] BW: {bw:.2f} Mbps | Pred: {predicted:.2f} Mbps | Path: {system_state['active_path']} | Switches: {sw_cnt}", flush=True)
             else:
+                system_state["status"] = "controller_disconnected"
+                system_state["is_controller_connected"] = False
+                system_state["active_switches"] = 0
+                system_state["current_bandwidth"] = 0.0
+                system_state["predicted_bandwidth"] = 0.0
+                system_state["packet_loss"] = 0.0
                 log_counter += 1
                 if log_counter % 4 == 0:  # In cảnh báo chưa kết nối Ryu mỗi 2 giây
                     print("[Backend Telemetry] Warning: Ryu Controller (http://localhost:8080) not connected yet.", flush=True)
@@ -87,14 +135,42 @@ def get_network_status():
     """Lấy thông tin trạng thái toàn bộ mạng hiện tại."""
     return NetworkStatusResponse(
         status=system_state["status"],
+        is_controller_connected=system_state["is_controller_connected"],
+        active_switches=system_state["active_switches"],
+        has_ai_checkpoint=bool(getattr(predictor_instance, "has_checkpoint", False)),
         current_bandwidth=system_state["current_bandwidth"],
         predicted_bandwidth=system_state["predicted_bandwidth"],
         latency_ms=system_state["latency_ms"],
         packet_loss=system_state["packet_loss"],
         active_path=system_state["active_path"],
         mode=system_state["mode"],
-        surge_active=system_state["surge_active"]
+        surge_active=system_state["surge_active"],
+        surge_threshold_ratio=policy_engine.surge_threshold_ratio,
+        surge_threshold_mbps=policy_engine.surge_threshold_mbps,
+        primary_capacity_mbps=WAN2_PATH_B_BW_MBPS,
+        backup_capacity_mbps=WAN3_BACKUP_BW_MBPS,
+        top_flows=system_state.get("top_flows", [])
     )
+
+
+@router.get("/top-flows", response_model=list[TopFlowInfo])
+def get_top_heavy_flows(top_n: int = 5):
+    """Lấy danh sách các luồng chiếm nhiều băng thông nhất từ OpenFlow Flow Stats."""
+    return system_state.get("top_flows", [])[:top_n]
+
+
+@router.get("/topology", response_model=TopologyResponse)
+def get_network_topology(force_refresh: bool = False):
+    """
+    Lấy bức tranh đồ thị mạng động thống nhất (Unified Dynamic Topology Graph).
+    Hợp nhất đồ thị vật lý thô từ Ryu LLDP/ARP với Semantic Metadata và AI Policy Engine.
+    """
+    topo = topology_service.get_unified_topology(
+        active_path=system_state["active_path"],
+        current_bandwidth=system_state["current_bandwidth"],
+        force_refresh=force_refresh
+    )
+    return topo
 
 
 @router.post("/telemetry")
@@ -124,10 +200,10 @@ def receive_telemetry(telemetry: TelemetryData):
         )
         if action == "REROUTE" and system_state["active_path"] != "BACKUP":
             system_state["active_path"] = "BACKUP"
-            flow_manager_instance.reroute_path(dpid="1", target_port=3)
+            apply_path_steering("BACKUP")
         elif action == "RESTORE" and system_state["active_path"] != "PRIMARY":
             system_state["active_path"] = "PRIMARY"
-            flow_manager_instance.reroute_path(dpid="1", target_port=2)
+            apply_path_steering("PRIMARY")
 
     return {
         "success": True,
@@ -140,19 +216,24 @@ def receive_telemetry(telemetry: TelemetryData):
 
 @router.post("/control")
 def control_network(req: ControlRequest):
-    """Tiếp nhận lệnh điều khiển thủ công từ Web NOC (Manual Override / Bật Tắt Surge / Đổi Chế Độ)."""
+    """Tiếp nhận lệnh điều khiển thủ công từ Web NOC (Manual Override / Bật Tắt Surge / Đổi Chế Độ / Đổi Ngưỡng)."""
     if req.mode is not None:
         system_state["mode"] = req.mode
+
+    if req.surge_threshold_ratio is not None:
+        policy_engine.set_threshold_ratio(req.surge_threshold_ratio)
+        topology_service.set_congestion_threshold(req.surge_threshold_ratio)
+        system_state["surge_threshold_ratio"] = policy_engine.surge_threshold_ratio
 
     if req.action == "TOGGLE_SURGE":
         system_state["surge_active"] = bool(req.value)
 
     if req.action == "REROUTE":
         system_state["active_path"] = "BACKUP"
-        flow_manager_instance.reroute_path(dpid="1", target_port=3)
+        apply_path_steering("BACKUP")
     elif req.action == "RESTORE":
         system_state["active_path"] = "PRIMARY"
-        flow_manager_instance.reroute_path(dpid="1", target_port=2)
+        apply_path_steering("PRIMARY")
 
     return {
         "success": True,
@@ -160,6 +241,8 @@ def control_network(req: ControlRequest):
         "mode": system_state["mode"],
         "active_path": system_state["active_path"],
         "surge_active": system_state["surge_active"],
-        "message": f"Hành động điều khiển [{req.action or 'UPDATE_MODE'}] đã được tiếp nhận thành công."
+        "surge_threshold_ratio": policy_engine.surge_threshold_ratio,
+        "surge_threshold_mbps": policy_engine.surge_threshold_mbps,
+        "message": f"Hành động điều khiển [{req.action or 'UPDATE_CONFIG'}] đã được tiếp nhận thành công."
     }
 

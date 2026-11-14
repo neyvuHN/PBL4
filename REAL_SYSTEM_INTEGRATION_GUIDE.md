@@ -74,10 +74,10 @@ Tài liệu này hướng dẫn chi tiết cách kết nối bản **Prototype N
    # Kích hoạt môi trường ảo ryu-env
    source ryu-env/bin/activate
 
-   # Khởi chạy Ryu Controller App cùng REST API Engine chuyên biệt của dự án:
-   ryu-manager controller/ryu_app.py ryu.app.ofctl_rest --verbose
+   # Khởi chạy Ryu Controller App cùng REST API & Topology Discovery Engine chuyên biệt của dự án:
+   ryu-manager controller/ryu_app.py ryu.app.ofctl_rest ryu.app.rest_topology --verbose
    ```
-   *(Ryu Controller sẽ mở cổng Listening 6653 cho OpenFlow Switch và 8080 cho REST API).*
+   *(Ryu Controller sẽ mở cổng Listening 6653 cho OpenFlow Switch và 8080 cho REST API & Topology Discovery).*
 
 4. **Khởi chạy Mạng Mô Phỏng Mininet Topology (Terminal 2)**:
    * Bấm dấu **`+`** ở góc trên thanh tab terminal để mở thêm **1 Tab WSL mới**.

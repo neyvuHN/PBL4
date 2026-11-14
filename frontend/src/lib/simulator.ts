@@ -1,3 +1,5 @@
+import { NETWORK_DEFAULTS } from './constants';
+
 export interface NetworkMetric {
   timestamp: string;
   actualBandwidth: number; // Mbps
@@ -6,6 +8,7 @@ export interface NetworkMetric {
   packetLoss: number; // %
   primaryPathLoad: number; // %
   backupPathLoad: number; // %
+  isReal?: boolean;
 }
 
 export interface LogEntry {
@@ -19,6 +22,7 @@ export interface LogEntry {
 export type RoutingPath = 'PRIMARY' | 'BACKUP';
 export type PolicyMode = 'AUTO_AI' | 'MANUAL';
 export type ActivePolicy = 'NORMAL' | 'REROUTE' | 'QOS_SCALE';
+export type NetworkDataSource = 'LIVE_SDN' | 'BACKEND_NO_CONTROLLER' | 'OFFLINE_FALLBACK';
 
 class NetworkSimulator {
   private history: NetworkMetric[] = [];
@@ -28,11 +32,19 @@ class NetworkSimulator {
   private activePath: RoutingPath = 'PRIMARY';
   private mode: PolicyMode = 'AUTO_AI';
   private activePolicy: ActivePolicy = 'NORMAL';
-  private primaryCapacity: number = 100; // Mbps
-  private backupCapacity: number = 100; // Mbps
+  private primaryCapacity: number = NETWORK_DEFAULTS.PRIMARY_CAPACITY_MBPS; // 50M
+  private backupCapacity: number = NETWORK_DEFAULTS.BACKUP_CAPACITY_MBPS;   // 10M
+  private surgeThresholdRatio: number = NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO; // 0.85
+  private congestionThresholdMbps: number = NETWORK_DEFAULTS.SURGE_THRESHOLD_MBPS; // 42.5M
   private normalCountAfterSpike: number = 0;
   private isRealMode: boolean = false;
   private lastRealTime: number = 0;
+  private backendConnected: boolean = false;
+  private controllerConnected: boolean = false;
+  private activeSwitches: number = 0;
+  private hasAiCheckpoint: boolean = false;
+  private dataSource: NetworkDataSource = 'OFFLINE_FALLBACK';
+  private statusMessage: string = 'Đang khởi tạo kết nối tới Backend Python (FastAPI cổng 8000)...';
 
   constructor() {
     this.initHistory();
@@ -114,11 +126,11 @@ class NetworkSimulator {
     let latency = Math.round(10 + Math.pow(loadRatio, 2.5) * 45);
     let packetLoss = loadRatio > 1.0 ? Number(((loadRatio - 0.95) * 12).toFixed(1)) : 0.0;
 
-    const CONGESTION_THRESHOLD = 85; // Mbps
+    const CONGESTION_THRESHOLD = this.congestionThresholdMbps;
 
     if (this.mode === 'AUTO_AI') {
       if ((predictedBandwidth >= CONGESTION_THRESHOLD || actualBandwidth >= CONGESTION_THRESHOLD) && this.activePolicy === 'NORMAL') {
-        this.executePolicy('REROUTE', 'AI Predictor phát hiện nguy cơ nghẽn tải (Băng thông > 85 Mbps).');
+        this.executePolicy('REROUTE', `AI Predictor phát hiện nguy cơ nghẽn tải (Băng thông >= ${CONGESTION_THRESHOLD.toFixed(1)} Mbps).`);
       }
 
       if (!this.isSpikeActive && actualBandwidth < 30 && this.activePolicy !== 'NORMAL') {
@@ -208,7 +220,31 @@ class NetworkSimulator {
     if (this.logs.length > 50) this.logs.pop();
   }
 
+  public setThresholdRatio(ratio: number) {
+    if (ratio >= 0.1 && ratio <= 1.0) {
+      this.surgeThresholdRatio = ratio;
+      this.congestionThresholdMbps = Number((this.primaryCapacity * ratio).toFixed(1));
+      this.addLog('INFO', `Đã cập nhật ngưỡng kích hoạt: ${(ratio * 100).toFixed(0)}% (${this.congestionThresholdMbps} Mbps)`);
+    }
+  }
+
+  public notifyBackendOffline(errorMsg?: string) {
+    if (this.isRealMode) {
+      this.addLog('WARNING', `[FALLBACK CẢNH BÁO] Mất kết nối tới Backend Python: ${errorMsg || 'Connection Refused'}. Chuyển sang mô phỏng dự phòng.`);
+    }
+    this.isRealMode = false;
+    this.backendConnected = false;
+    this.controllerConnected = false;
+    this.activeSwitches = 0;
+    this.dataSource = 'OFFLINE_FALLBACK';
+    this.statusMessage = errorMsg || 'Không kết nối được Backend Python (:8000). Đang chạy chế độ mô phỏng fallback.';
+  }
+
   public pushRealMetric(real: {
+    status?: string;
+    is_controller_connected?: boolean;
+    active_switches?: number;
+    has_ai_checkpoint?: boolean;
     current_bandwidth: number;
     predicted_bandwidth: number;
     latency_ms: number;
@@ -216,15 +252,40 @@ class NetworkSimulator {
     active_path: 'PRIMARY' | 'BACKUP' | string;
     mode: 'AUTO_AI' | 'MANUAL' | string;
     surge_active: boolean;
+    surge_threshold_ratio?: number;
+    surge_threshold_mbps?: number;
+    primary_capacity_mbps?: number;
+    backup_capacity_mbps?: number;
   }) {
     if (!real) return;
 
     this.isRealMode = true;
     this.lastRealTime = Date.now();
+    this.backendConnected = true;
+    this.controllerConnected = Boolean(real.is_controller_connected);
+    this.activeSwitches = Number(real.active_switches || 0);
+    this.hasAiCheckpoint = Boolean(real.has_ai_checkpoint);
+    this.dataSource = this.controllerConnected ? 'LIVE_SDN' : 'BACKEND_NO_CONTROLLER';
+    this.statusMessage = this.controllerConnected 
+      ? `Đã kết nối Ryu Controller (${this.activeSwitches} Switch OpenFlow online)` 
+      : 'Backend online nhưng chưa kết nối được Ryu Controller (cổng 8080)';
+
     this.activePath = real.active_path === 'BACKUP' ? 'BACKUP' : 'PRIMARY';
     this.isSpikeActive = real.surge_active;
     if (real.mode === 'AUTO_AI' || real.mode === 'MANUAL') {
       this.mode = real.mode;
+    }
+    if (typeof real.primary_capacity_mbps === 'number' && real.primary_capacity_mbps > 0) {
+      this.primaryCapacity = real.primary_capacity_mbps;
+    }
+    if (typeof real.backup_capacity_mbps === 'number' && real.backup_capacity_mbps > 0) {
+      this.backupCapacity = real.backup_capacity_mbps;
+    }
+    if (typeof real.surge_threshold_ratio === 'number') {
+      this.surgeThresholdRatio = real.surge_threshold_ratio;
+    }
+    if (typeof real.surge_threshold_mbps === 'number') {
+      this.congestionThresholdMbps = real.surge_threshold_mbps;
     }
     if (this.activePath === 'BACKUP') {
       this.activePolicy = 'REROUTE';
@@ -244,6 +305,7 @@ class NetworkSimulator {
       packetLoss: Number(real.packet_loss.toFixed(1)),
       primaryPathLoad: this.activePath === 'PRIMARY' ? load : 0,
       backupPathLoad: this.activePath === 'BACKUP' ? load : 0,
+      isReal: true,
     };
 
     const last = this.history[this.history.length - 1];
@@ -271,6 +333,14 @@ class NetworkSimulator {
       activePolicy: this.activePolicy,
       primaryCapacity: this.activePolicy === 'QOS_SCALE' ? 150 : this.primaryCapacity,
       backupCapacity: this.backupCapacity,
+      surgeThresholdRatio: this.surgeThresholdRatio,
+      congestionThresholdMbps: this.congestionThresholdMbps,
+      backendConnected: this.backendConnected,
+      controllerConnected: this.controllerConnected,
+      activeSwitches: this.activeSwitches,
+      hasAiCheckpoint: this.hasAiCheckpoint,
+      dataSource: this.dataSource,
+      statusMessage: this.statusMessage,
     };
   }
 }

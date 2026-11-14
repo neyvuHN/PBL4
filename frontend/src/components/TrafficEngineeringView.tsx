@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Sliders, Bot, ArrowRightLeft, Shield, Zap, CheckCircle2, Flame, RefreshCw, Eye, Play, AlertTriangle, Cpu, Layers } from 'lucide-react';
 import { PolicyMode, ActivePolicy, RoutingPath } from '@/lib/simulator';
+import { NETWORK_DEFAULTS } from '@/lib/constants';
 
 interface TrafficEngineeringViewProps {
   isSpikeActive: boolean;
@@ -10,6 +11,8 @@ interface TrafficEngineeringViewProps {
   activePolicy: ActivePolicy;
   activePath: RoutingPath;
   bandwidth: number;
+  primaryCapacity?: number;
+  backupCapacity?: number;
   onToggleSpike: (val: boolean) => void;
   onSetMode: (mode: PolicyMode) => void;
   onExecutePolicy: (policy: ActivePolicy) => void;
@@ -21,6 +24,8 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
   activePolicy,
   activePath,
   bandwidth,
+  primaryCapacity = NETWORK_DEFAULTS.PRIMARY_CAPACITY_MBPS,
+  backupCapacity = NETWORK_DEFAULTS.BACKUP_CAPACITY_MBPS,
   onToggleSpike,
   onSetMode,
   onExecutePolicy,
@@ -344,14 +349,18 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
                     <div className="flex justify-between items-center p-2 rounded bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-700 dark:text-gray-400 font-medium font-sans">Primary WAN2 Load:</span>
                       <span className={manualPath === 'PATH_2' ? 'text-emerald-700 dark:text-emerald-400 font-extrabold' : 'text-rose-700 dark:text-rose-400 font-extrabold'}>
-                        {manualPath === 'PATH_2' ? '85% → 20% (-65%)' : '85% (Unchanged)'}
+                        {manualPath === 'PATH_2'
+                          ? `${Math.min(100, Math.round((bandwidth / primaryCapacity) * 100))}% → 0% (-${Math.min(100, Math.round((bandwidth / primaryCapacity) * 100))}%)`
+                          : `${Math.min(100, Math.round((bandwidth / primaryCapacity) * 100))}% (Giữ nguyên)`}
                       </span>
                     </div>
 
                     <div className="flex justify-between items-center p-2 rounded bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-700 dark:text-gray-400 font-medium font-sans">Backup WAN3 Load:</span>
                       <span className={manualPath === 'PATH_2' ? 'text-amber-700 dark:text-amber-400 font-extrabold' : 'text-slate-600 dark:text-gray-400 font-bold'}>
-                        {manualPath === 'PATH_2' ? '5% → 45% (+40%)' : '5% (Idle)'}
+                        {manualPath === 'PATH_2'
+                          ? `0% → ${Math.min(100, Math.round((bandwidth / backupCapacity) * 100))}% (+${Math.min(100, Math.round((bandwidth / backupCapacity) * 100))}%)`
+                          : '0% (Dự phòng)'}
                       </span>
                     </div>
 
