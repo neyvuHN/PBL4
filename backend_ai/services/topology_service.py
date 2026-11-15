@@ -472,14 +472,14 @@ class TopologyService:
             probe_rtt = link_probe.get("avg_rtt_ms") or link_probe.get("last_rtt_ms")
             probe_loss = link_probe.get("loss_pct")
 
-            # Tính % Utilization thực tế và cờ nghẽn mạng (ngưỡng 85%)
+            # Tính % Utilization thực tế và cờ nghẽn mạng theo ngưỡng động
             port_util_src = self.monitor.get_port_utilization(src_dpid, src_port) if self.monitor else 0.0
             port_util_dst = self.monitor.get_port_utilization(dst_dpid, dst_port) if self.monitor else 0.0
             try:
                 measured_util = float(max(float(port_util_src), float(port_util_dst)))
             except (ValueError, TypeError):
                 measured_util = 0.0
-            is_congested_link = measured_util >= 85.0
+            is_congested_link = measured_util >= (self.congestion_threshold * 100.0)
 
             links.append({
                 "id": lk.get("id", f"link_{src_name}_{dst_name}"),
@@ -502,7 +502,6 @@ class TopologyService:
         # Gộp cả host-to-switch links vào đồ thị tổng thể
         links.extend(host_to_switch_links)
 
-        # 5. Lần vết đường chuyển tiếp động bằng FlowPathTracer (Flow-rule-guided Traversal)
         # 5. Lần vết đường chuyển tiếp động bằng FlowPathTracer (Flow-rule-guided Traversal)
         active_flow_paths = []
         flow_rate_map: Dict[str, float] = {}
@@ -621,10 +620,11 @@ class TopologyService:
                 lk_entry["current_traffic_mbps"] = round(current_bandwidth, 1)
             cap_numeric = self.parse_capacity_mbps(lk_entry.get("capacity"))
             try:
-                cur_traffic = float(lk_entry.get("current_traffic_mbps", 0.0) or 0.0)
+                cur_traffic = float(lk_entry.get("current_traffic_mbps") or 0.0)
             except (ValueError, TypeError):
                 cur_traffic = 0.0
-            lk_entry["is_congested"] = (cur_traffic >= cap_numeric * self.congestion_threshold) if cap_numeric > 0 else False
+            is_bw_congested = (cur_traffic >= cap_numeric * self.congestion_threshold) if cap_numeric > 0 else False
+            lk_entry["is_congested"] = is_bw_congested or lk_entry.get("is_congested", False)
 
         # 6. Tính toán tải thực tế (load_percent) động cho tất cả các Switch và Host
         # Tải của node phản ánh lưu lượng đỉnh (Peak Throughput) chia cho dung lượng tối đa của các liên kết kết nối vào node
@@ -634,7 +634,10 @@ class TopologyService:
         for lk_entry in links:
             s_name = lk_entry.get("source")
             t_name = lk_entry.get("target")
-            bw_val = float(lk_entry.get("current_traffic_mbps", 0.0))
+            try:
+                bw_val = float(lk_entry.get("current_traffic_mbps") or 0.0)
+            except (ValueError, TypeError):
+                bw_val = 0.0
             cap_val = self.parse_capacity_mbps(lk_entry.get("capacity"))
 
             if s_name:
