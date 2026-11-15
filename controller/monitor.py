@@ -309,7 +309,7 @@ class ControllerMonitor:
         switches = []
         for i in range(1, 18):
             switches.append({
-                "dpid": f"{i:016d}",
+                "dpid": f"{i:016x}",
                 "dpid_int": i,
                 "name": f"s{i}",
                 "ports": []
@@ -335,11 +335,11 @@ class ControllerMonitor:
                 "pair_key": f"{min(u, v)}-{max(u, v)}",
                 "source": f"s{u}",
                 "target": f"s{v}",
-                "src_dpid": f"{u:016d}",
+                "src_dpid": f"{u:016x}",
                 "src_dpid_int": u,
                 "src_port": u_port,
                 "src_name": f"s{u}-eth{u_port}",
-                "dst_dpid": f"{v:016d}",
+                "dst_dpid": f"{v:016x}",
                 "dst_dpid_int": v,
                 "dst_port": v_port,
                 "dst_name": f"s{v}-eth{v_port}",
@@ -374,7 +374,7 @@ class ControllerMonitor:
                 "mac": mac,
                 "ipv4": ips,
                 "attached_switch": f"s{dp_int}",
-                "attached_dpid": f"{dp_int:016d}",
+                "attached_dpid": f"{dp_int:016x}",
                 "attached_dpid_int": dp_int,
                 "attached_port": port_no
             })
@@ -511,6 +511,35 @@ class ControllerMonitor:
             return stale_topo
 
         return self.get_default_fallback_topology()
+
+    def get_port_events(self) -> List[Dict[str, Any]]:
+        """Lấy danh sách các sự kiện thay đổi trạng thái cổng (OFPT_PORT_STATUS) từ Ryu Controller."""
+        url = f"{self.base_url}/v1.0/topology/port_events"
+        try:
+            res = self.session.get(url, timeout=1.5)
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, list):
+                    return data
+        except Exception:
+            pass
+        return []
+
+    def get_active_probe_metrics(self) -> Dict[str, Any]:
+        """
+        Lấy các chỉ số đo RTT & Loss thực tế từ Active Probing Engine (/v1.0/probe/link_metrics).
+        Cung cấp dữ liệu đo kiểm khách quan trực tiếp từ các gói thăm dò Ethernet (0x07C3).
+        """
+        url = f"{self.base_url}/v1.0/probe/link_metrics"
+        try:
+            res = self.session.get(url, timeout=1.5)
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+        return {"timestamp": time.time(), "total_probed_links": 0, "links": {}}
 
     def get_switches(self) -> List[str]:
         """Lấy danh sách các DPID của Switch đang kết nối tới Ryu Controller (cache 5s)."""
@@ -914,11 +943,23 @@ class ControllerMonitor:
         return round(loss_percent, 2)
 
     def calculate_latency_ms(self, throughput_mbps: float, base_latency_ms: float = 14.0, link_capacity_mbps: float = 50.0) -> float:
-        """Tính toán độ trễ RTT thực tế dựa trên Base Latency của tuyến + Queueing Delay khi nghẽn băng thông."""
+        """
+        Tính toán độ trễ RTT thực tế.
+        Ưu tiên sử dụng số liệu RTT đo thực nghiệm từ Active Probing Engine (Probe RTT).
+        Nếu chưa có dữ liệu probe, tự động fallback sang mô hình lý thuyết M/M/1.
+        """
+        # 1. Thử lấy RTT đo thực tế từ Active Probing
+        probe_data = self.get_active_probe_metrics()
+        links_data = probe_data.get("links", {})
+        if links_data:
+            valid_rtts = [l["avg_rtt_ms"] for l in links_data.values() if l.get("avg_rtt_ms", 0.0) > 0.0]
+            if valid_rtts:
+                return round(sum(valid_rtts) / float(len(valid_rtts)), 1)
+
+        # 2. Fallback sang mô hình xếp hàng M/M/1
         if throughput_mbps <= 0:
             return round(base_latency_ms, 1)
 
-        # Queueing delay tăng phi tuyến khi throughput tiệm cận capacity của link (M/M/1 queue model)
         utilization = min(0.98, throughput_mbps / max(0.1, link_capacity_mbps))
         queueing_delay = (utilization / max(0.02, 1.0 - utilization)) * 2.0  # ms
         total_latency = base_latency_ms + queueing_delay

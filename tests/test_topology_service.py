@@ -152,6 +152,36 @@ class TestTopologyService(unittest.TestCase):
         self.assertGreater(len(validated_response.links), 0)
         self.assertGreater(len(validated_response.zones), 0)
 
+    def test_multi_flow_path_tracing_when_remote_site_b_active(self):
+        """Kiểm tra khi có lưu lượng thực tế tại Remote Site B (h_b1 -> s13), hệ thống tự động sinh active_flow_b màu tím."""
+        # Giả lập monitor đo được traffic trên port của switch s13
+        mock_monitor = MagicMock()
+        mock_monitor.get_raw_topology.return_value = self.service.monitor.get_default_fallback_topology()
+        mock_monitor.get_network_telemetry.return_value = {
+            "max_bandwidth_mbps": 40.0,
+            "active_switches": 17,
+            "is_connected": True,
+            "packet_loss": 0.0,
+            "port_bandwidth_map": {
+                "s13_1": 40.0,
+                "s13_4": 40.0,
+                "s14_1": 40.0
+            }
+        }
+        mock_monitor.get_port_bandwidth.side_effect = lambda dpid, port: 40.0 if any(k in str(dpid).lower() for k in ("13", "14", "s13", "s14", "000d", "000e")) else 0.0
+
+        custom_service = TopologyService(monitor=mock_monitor)
+        topo = custom_service.get_unified_topology(force_refresh=True)
+
+        # Kiểm tra có 2 active flow: Site A (mặc định) và Site B (do có traffic 40M)
+        self.assertEqual(len(topo["active_flow_paths"]), 2)
+        flow_ids = [f["flow_id"] for f in topo["active_flow_paths"]]
+        self.assertIn("flow_h_traf_a_to_h_web1", flow_ids)
+        self.assertIn("flow_h_b1_to_h_web1", flow_ids)
+
+        flow_b = next(f for f in topo["active_flow_paths"] if f["source"] == "h_b1")
+        self.assertEqual(flow_b["highlight_color"], "#a855f7")  # Màu tím của Remote Site B
+
 
 if __name__ == "__main__":
     unittest.main()

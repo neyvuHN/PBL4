@@ -55,7 +55,9 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
                 "packet_loss": system_state["packet_loss"],
                 "active_path": system_state["active_path"],
                 "mode": system_state["mode"],
-                "surge_active": system_state["surge_active"]
+                "surge_active": system_state["surge_active"],
+                "port_events": system_state.get("port_events", []),
+                "active_probe_links": system_state.get("active_probe_links", {})
             }
 
             await websocket.send_json(telemetry_payload)

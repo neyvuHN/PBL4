@@ -15,16 +15,16 @@ class TestRawTopology(unittest.TestCase):
 
     def test_dpid_and_port_parsing(self):
         """Kiểm tra độ chính xác của hàm chuẩn hóa DPID và Port."""
-        # Switch s12 (Edge Switch A: dpid=0000000000000012, int datapath=18)
+        # Switch s12 (Edge Switch A: dpid=000000000000000c, int datapath=12)
         hex_16, int_id, short_name = self.monitor._parse_dpid("12")
-        self.assertEqual(int_id, 18)
-        self.assertEqual(hex_16, "0000000000000012")
+        self.assertEqual(int_id, 12)
+        self.assertEqual(hex_16, "000000000000000c")
         self.assertEqual(short_name, "s12")
 
-        # 16-hex string DPID của switch s10 (DC Switch 2: dpid=0000000000000010, int datapath=16)
-        hex_16, int_id, short_name = self.monitor._parse_dpid("0000000000000010")
-        self.assertEqual(int_id, 16)
-        self.assertEqual(hex_16, "0000000000000010")
+        # 16-hex string DPID của switch s10 (DC Switch 2: dpid=000000000000000a, int datapath=10)
+        hex_16, int_id, short_name = self.monitor._parse_dpid("000000000000000a")
+        self.assertEqual(int_id, 10)
+        self.assertEqual(hex_16, "000000000000000a")
         self.assertEqual(short_name, "s10")
 
         # "s7" string format (Core Switch 1: dpid=0000000000000007, int datapath=7)
@@ -70,25 +70,25 @@ class TestRawTopology(unittest.TestCase):
         """Giả lập phản hồi từ Ryu REST API để kiểm thử live discovery."""
         mock_switches = [
             {
-                "dpid": "0000000000000012",
+                "dpid": "000000000000000c",
                 "ports": [
-                    {"dpid": "0000000000000012", "port_no": "00000001", "name": "s12-eth1", "hw_addr": "00:00:00:00:00:12"},
-                    {"dpid": "0000000000000012", "port_no": "00000002", "name": "s12-eth2", "hw_addr": "00:00:00:00:00:12"},
-                    {"dpid": "0000000000000012", "port_no": "00000003", "name": "s12-eth3", "hw_addr": "00:00:00:00:00:12"}
+                    {"dpid": "000000000000000c", "port_no": "00000001", "name": "s12-eth1", "hw_addr": "00:00:00:00:00:0c"},
+                    {"dpid": "000000000000000c", "port_no": "00000002", "name": "s12-eth2", "hw_addr": "00:00:00:00:00:0c"},
+                    {"dpid": "000000000000000c", "port_no": "00000003", "name": "s12-eth3", "hw_addr": "00:00:00:00:00:0c"}
                 ]
             },
             {
-                "dpid": "0000000000000016",
+                "dpid": "0000000000000010",
                 "ports": [
-                    {"dpid": "0000000000000016", "port_no": "00000001", "name": "s16-eth1", "hw_addr": "00:00:00:00:00:16"}
+                    {"dpid": "0000000000000010", "port_no": "00000001", "name": "s16-eth1", "hw_addr": "00:00:00:00:00:10"}
                 ]
             }
         ]
 
         mock_links = [
             {
-                "src": {"dpid": "0000000000000012", "port_no": "00000003", "name": "s12-eth3"},
-                "dst": {"dpid": "0000000000000016", "port_no": "00000001", "name": "s16-eth1"}
+                "src": {"dpid": "000000000000000c", "port_no": "00000003", "name": "s12-eth3"},
+                "dst": {"dpid": "0000000000000010", "port_no": "00000001", "name": "s16-eth1"}
             }
         ]
 
@@ -96,7 +96,7 @@ class TestRawTopology(unittest.TestCase):
             {
                 "mac": "00:00:00:00:05:30",
                 "ipv4": ["10.0.5.30"],
-                "port": {"dpid": "0000000000000012", "port_no": "00000001"}
+                "port": {"dpid": "000000000000000c", "port_no": "00000001"}
             }
         ]
 
@@ -124,9 +124,9 @@ class TestRawTopology(unittest.TestCase):
         self.assertEqual(topo["raw_links_count"], 1)
         self.assertEqual(topo["raw_hosts_count"], 1)
 
-        # Kiểm tra parse Switch s12 (dpid=0000000000000012, int=18)
+        # Kiểm tra parse Switch s12 (dpid=000000000000000c, int=12)
         sw12 = next(s for s in topo["switches"] if s["name"] == "s12")
-        self.assertEqual(sw12["dpid_int"], 18)
+        self.assertEqual(sw12["dpid_int"], 12)
         self.assertEqual(len(sw12["ports"]), 3)
 
         # Kiểm tra parse Link s12 <-> s16 (một chiều do mock chỉ có 1 hướng)
@@ -139,8 +139,8 @@ class TestRawTopology(unittest.TestCase):
 
         # Thêm chiều ngược lại s16 -> s12 để kiểm tra 2 chiều
         mock_links.append({
-            "src": {"dpid": "0000000000000016", "port_no": "00000001", "name": "s16-eth1"},
-            "dst": {"dpid": "0000000000000012", "port_no": "00000003", "name": "s12-eth3"}
+            "src": {"dpid": "0000000000000010", "port_no": "00000001", "name": "s16-eth1"},
+            "dst": {"dpid": "000000000000000c", "port_no": "00000003", "name": "s12-eth3"}
         })
         topo_bi = self.monitor.get_raw_topology(force_refresh=True)
         self.assertEqual(topo_bi["raw_links_count"], 2)

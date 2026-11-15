@@ -456,7 +456,7 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
 
         <div className="p-4 rounded-xl bg-slate-950 font-mono text-xs text-slate-300 border border-slate-800 space-y-1.5">
           <div className="text-emerald-400 font-bold">[SDN_ORCHESTRATOR] Active Path: {activePath} | Policy: {activePolicy}</div>
-          <div className="text-cyan-300">OpenFlow 1.3 Command: OFPT_FLOW_MOD (dpid=0000000000000012 [Edge SW A], priority=100, match=in_port:1, actions=output:{activePath === 'BACKUP' ? 3 : 2} [WAN {activePath === 'BACKUP' ? 'Path B / Backup (s16/s17)' : 'Path A (s15)'}])</div>
+          <div className="text-cyan-300">OpenFlow 1.3 Command: OFPT_FLOW_MOD (dpid=000000000000000c [Edge SW A], priority=100, match=in_port:1, actions=output:{activePath === 'BACKUP' ? 3 : 2} [WAN {activePath === 'BACKUP' ? 'Path B / Backup (s16/s17)' : 'Path A (s15)'}])</div>
           {lastActionMsg && <div className="text-amber-300 pt-1 border-t border-slate-800 font-sans">{lastActionMsg}</div>}
         </div>
       </div>

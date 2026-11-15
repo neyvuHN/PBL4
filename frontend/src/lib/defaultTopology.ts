@@ -99,20 +99,20 @@ export const DEFAULT_NODES: TopologyNode[] = [
   { id: 'h_a1', label: 'Employee A1', sublabel: 'Branch Site A', type: 'host', zone: 'REMOTE_A', ip: '10.0.5.10', mac: '00:00:00:00:05:10', status: 'online', load_percent: 10, is_unconfigured: false },
   { id: 'h_a2', label: 'Employee A2', sublabel: 'Branch Site A', type: 'host', zone: 'REMOTE_A', ip: '10.0.5.20', mac: '00:00:00:00:05:20', status: 'online', load_percent: 12, is_unconfigured: false },
   { id: 'h_traf_a', label: 'TrafGen A', sublabel: 'Spike Src A', type: 'host', zone: 'REMOTE_A', ip: '10.0.5.30', mac: '00:00:00:00:05:30', status: 'online', load_percent: 15, is_unconfigured: false },
-  { id: 's11', dpid: '0000000000000011', label: 'Access SW A', sublabel: 'Site A S11', type: 'switch', zone: 'REMOTE_A', status: 'online', load_percent: 18, is_unconfigured: false },
-  { id: 's12', dpid: '0000000000000012', label: 'Edge SW A', sublabel: 'WAN Ingress S12', type: 'switch', zone: 'REMOTE_A', status: 'online', load_percent: 45, is_unconfigured: false },
+  { id: 's11', dpid: '000000000000000b', label: 'Access SW A', sublabel: 'Site A S11', type: 'switch', zone: 'REMOTE_A', status: 'online', load_percent: 18, is_unconfigured: false },
+  { id: 's12', dpid: '000000000000000c', label: 'Edge SW A', sublabel: 'WAN Ingress S12', type: 'switch', zone: 'REMOTE_A', status: 'online', load_percent: 45, is_unconfigured: false },
 
   // 3. REMOTE SITE B (order 2)
   { id: 'h_b1', label: 'Employee B1', sublabel: 'Branch Site B', type: 'host', zone: 'REMOTE_B', ip: '10.0.6.10', mac: '00:00:00:00:06:10', status: 'online', load_percent: 8, is_unconfigured: false },
   { id: 'h_b2', label: 'Employee B2', sublabel: 'Branch Site B', type: 'host', zone: 'REMOTE_B', ip: '10.0.6.20', mac: '00:00:00:00:06:20', status: 'online', load_percent: 10, is_unconfigured: false },
   { id: 'h_traf_b', label: 'TrafGen B', sublabel: 'Spike Src B', type: 'host', zone: 'REMOTE_B', ip: '10.0.6.30', mac: '00:00:00:00:06:30', status: 'online', load_percent: 10, is_unconfigured: false },
-  { id: 's13', dpid: '0000000000000013', label: 'Access SW B', sublabel: 'Site B S13', type: 'switch', zone: 'REMOTE_B', status: 'online', load_percent: 14, is_unconfigured: false },
-  { id: 's14', dpid: '0000000000000014', label: 'Edge SW B', sublabel: 'WAN Ingress S14', type: 'switch', zone: 'REMOTE_B', status: 'online', load_percent: 16, is_unconfigured: false },
+  { id: 's13', dpid: '000000000000000d', label: 'Access SW B', sublabel: 'Site B S13', type: 'switch', zone: 'REMOTE_B', status: 'online', load_percent: 14, is_unconfigured: false },
+  { id: 's14', dpid: '000000000000000e', label: 'Edge SW B', sublabel: 'WAN Ingress S14', type: 'switch', zone: 'REMOTE_B', status: 'online', load_percent: 16, is_unconfigured: false },
 
   // 4. WAN (order 3)
-  { id: 's15', dpid: '0000000000000015', label: 'WAN1 (Path A)', sublabel: '20Mbps • 20ms', type: 'wan', zone: 'WAN', status: 'online', load_percent: 20, is_unconfigured: false },
-  { id: 's16', dpid: '0000000000000016', label: 'WAN2 (Path B)', sublabel: '50Mbps • 10ms', type: 'wan', zone: 'WAN', status: 'online', load_percent: 65, is_unconfigured: false },
-  { id: 's17', dpid: '0000000000000017', label: 'WAN3 (Backup)', sublabel: '10Mbps • 30ms', type: 'wan', zone: 'WAN', status: 'online', load_percent: 5, is_unconfigured: false },
+  { id: 's15', dpid: '000000000000000f', label: 'WAN1 (Path A)', sublabel: '20Mbps • 20ms', type: 'wan', zone: 'WAN', status: 'online', load_percent: 20, is_unconfigured: false },
+  { id: 's16', dpid: '0000000000000010', label: 'WAN2 (Path B)', sublabel: '50Mbps • 10ms', type: 'wan', zone: 'WAN', status: 'online', load_percent: 65, is_unconfigured: false },
+  { id: 's17', dpid: '0000000000000011', label: 'WAN3 (Backup)', sublabel: '10Mbps • 30ms', type: 'wan', zone: 'WAN', status: 'online', load_percent: 5, is_unconfigured: false },
 
   // 5. MAIN OFFICE (order 4)
   { id: 'h_hr', label: 'HR Workstation', sublabel: 'Employee LAN', type: 'host', zone: 'MAIN_OFFICE', ip: '10.0.3.10', mac: '00:00:00:00:03:10', status: 'online', load_percent: 10, is_unconfigured: false },
@@ -124,7 +124,7 @@ export const DEFAULT_NODES: TopologyNode[] = [
 
   // 6. DATA CENTER (order 5)
   { id: 's9', dpid: '0000000000000009', label: 'DC SDN SW1', sublabel: 'Public Services', type: 'core', zone: 'DATA_CENTER', status: 'online', load_percent: 50, is_unconfigured: false },
-  { id: 's10', dpid: '0000000000000010', label: 'DC SDN SW2', sublabel: 'Internal Services', type: 'core', zone: 'DATA_CENTER', status: 'online', load_percent: 25, is_unconfigured: false },
+  { id: 's10', dpid: '000000000000000a', label: 'DC SDN SW2', sublabel: 'Internal Services', type: 'core', zone: 'DATA_CENTER', status: 'online', load_percent: 25, is_unconfigured: false },
   { id: 'h_web1', label: 'Web Server 1', sublabel: 'Public HTTP', type: 'server', zone: 'DATA_CENTER', ip: '10.0.4.11', mac: '00:00:00:00:04:11', status: 'online', load_percent: 45, is_unconfigured: false },
   { id: 'h_web2', label: 'Web Server 2', sublabel: 'Public HTTP', type: 'server', zone: 'DATA_CENTER', ip: '10.0.4.12', mac: '00:00:00:00:04:12', status: 'online', load_percent: 40, is_unconfigured: false },
   { id: 'h_app', label: 'App Server', sublabel: 'API Backend', type: 'server', zone: 'DATA_CENTER', ip: '10.0.4.13', mac: '00:00:00:00:04:13', status: 'online', load_percent: 55, is_unconfigured: false },

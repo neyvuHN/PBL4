@@ -165,7 +165,20 @@ export const Header: React.FC<HeaderProps> = ({
         </nav>
 
         <span className="text-[11px] text-slate-600 dark:text-gray-400 hidden lg:inline-block font-mono whitespace-nowrap pr-2 font-medium">
-          Ryu Controller: <span className="text-emerald-700 dark:text-emerald-400 font-extrabold">Connected (127.0.0.1:6653)</span>
+          Ryu Controller:{' '}
+          {dataSource === 'LIVE_SDN' ? (
+            <span className="text-emerald-700 dark:text-emerald-400 font-extrabold">
+              Connected ({activeSwitches} Switches)
+            </span>
+          ) : dataSource === 'BACKEND_NO_CONTROLLER' ? (
+            <span className="text-amber-600 dark:text-amber-400 font-bold">
+              Waiting Switches (0/17)
+            </span>
+          ) : (
+            <span className="text-rose-600 dark:text-rose-400 font-bold">
+              Offline (Waiting Backend :8000)
+            </span>
+          )}
         </span>
       </div>
     </header>

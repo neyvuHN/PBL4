@@ -105,7 +105,7 @@ class PBL4ComplexTopoV1(Topo):
         # 4. MAIN DATA CENTER
         # ----------------------------------------------------------------------
         s_dc1 = self.addSwitch('s9', dpid='0000000000000009')  # DC SDN Switch 1
-        s_dc2 = self.addSwitch('s10', dpid='0000000000000010') # DC SDN Switch 2
+        s_dc2 = self.addSwitch('s10', dpid='000000000000000a') # DC SDN Switch 2 (0x0a = 10)
 
         # Public Services
         h_web1 = self.addHost('h_web1', ip='10.0.4.11/8', mac='00:00:00:00:04:11')
@@ -144,8 +144,8 @@ class PBL4ComplexTopoV1(Topo):
         h_a1      = self.addHost('h_a1', ip='10.0.5.10/8', mac='00:00:00:00:05:10')
         h_a2      = self.addHost('h_a2', ip='10.0.5.20/8', mac='00:00:00:00:05:20')
         h_traf_a  = self.addHost('h_traf_a', ip='10.0.5.30/8', mac='00:00:00:00:05:30')
-        s_acc_a   = self.addSwitch('s11', dpid='0000000000000011') # Access SW A
-        s_edge_a  = self.addSwitch('s12', dpid='0000000000000012') # SDN Edge SW A
+        s_acc_a   = self.addSwitch('s11', dpid='000000000000000b') # Access SW A (0x0b = 11)
+        s_edge_a  = self.addSwitch('s12', dpid='000000000000000c') # SDN Edge SW A (0x0c = 12)
 
         self.addLink(h_a1, s_acc_a, bw=100, delay='1ms')
         self.addLink(h_a2, s_acc_a, bw=100, delay='1ms')
@@ -158,8 +158,8 @@ class PBL4ComplexTopoV1(Topo):
         h_b1      = self.addHost('h_b1', ip='10.0.6.10/8', mac='00:00:00:00:06:10')
         h_b2      = self.addHost('h_b2', ip='10.0.6.20/8', mac='00:00:00:00:06:20')
         h_traf_b  = self.addHost('h_traf_b', ip='10.0.6.30/8', mac='00:00:00:00:06:30')
-        s_acc_b   = self.addSwitch('s13', dpid='0000000000000013') # Access SW B
-        s_edge_b  = self.addSwitch('s14', dpid='0000000000000014') # SDN Edge SW B
+        s_acc_b   = self.addSwitch('s13', dpid='000000000000000d') # Access SW B (0x0d = 13)
+        s_edge_b  = self.addSwitch('s14', dpid='000000000000000e') # SDN Edge SW B (0x0e = 14)
 
         self.addLink(h_b1, s_acc_b, bw=100, delay='1ms')
         self.addLink(h_b2, s_acc_b, bw=100, delay='1ms')
@@ -172,9 +172,9 @@ class PBL4ComplexTopoV1(Topo):
         # Path B: 50 Mbps / 10 ms
         # Backup Path: 10 Mbps / 30 ms
         # ----------------------------------------------------------------------
-        s_wan1 = self.addSwitch('s15', dpid='0000000000000015') # Path A
-        s_wan2 = self.addSwitch('s16', dpid='0000000000000016') # Path B
-        s_wan3 = self.addSwitch('s17', dpid='0000000000000017') # Backup Path
+        s_wan1 = self.addSwitch('s15', dpid='000000000000000f') # Path A (0x0f = 15)
+        s_wan2 = self.addSwitch('s16', dpid='0000000000000010') # Path B (0x10 = 16)
+        s_wan3 = self.addSwitch('s17', dpid='0000000000000011') # Backup Path (0x11 = 17)
 
         # Remote Site A -> Multipath WAN
         self.addLink(s_edge_a, s_wan1, bw=20, delay='20ms', max_queue_size=100) # Path A

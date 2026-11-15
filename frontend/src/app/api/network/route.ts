@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { simulator } from '@/lib/simulator';
 import { getDefaultTopology, TopologyData } from '@/lib/defaultTopology';
 
+export const dynamic = 'force-dynamic';
+
 export async function GET() {
   let topologyData: TopologyData | null = null;
 
