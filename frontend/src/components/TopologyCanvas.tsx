@@ -598,9 +598,12 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           if (itemId.startsWith('s') && cleanId === itemId.substring(1)) return true;
           if (item.dpid) {
             const dClean = item.dpid.toLowerCase().trim();
-            if (dClean === cleanId || dClean.endsWith(cleanId)) return true;
-            const stripped = dClean.replace(/^0+/, '') || '0';
-            if (stripped === cleanId || `s${stripped}` === cleanId) return true;
+            if (dClean === cleanId) return true;
+            // Parse DPID dạng Hex sang số nguyên thập phân (tránh nhầm lẫn 0x10=16 với s10)
+            const dpidInt = parseInt(dClean, 16);
+            if (!isNaN(dpidInt)) {
+              if (cleanId === String(dpidInt) || cleanId === `s${dpidInt}`) return true;
+            }
           }
           return false;
         });

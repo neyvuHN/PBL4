@@ -235,13 +235,15 @@ class TopologyService:
                 meta_id = str(meta.get("meta_id", ""))
                 canonical_id = f"s{meta_id}" if meta_id.isdigit() else (meta_id or sw_name)
 
-                # Lưu ánh xạ an toàn theo hardware DPID và canonical ID, tránh xung đột tên giả định
+                # Lưu ánh xạ an toàn theo hardware DPID và canonical ID, tránh xung đột tên giả định (không dùng lstrip("0") vì 0x10=16 sẽ nhầm thành '10')
                 sw_id_map[sw_dpid] = canonical_id
-                sw_id_map[sw_dpid.lstrip("0") or "0"] = canonical_id
+                if sw_dpid_int > 0:
+                    sw_id_map[str(sw_dpid_int)] = canonical_id
+                    sw_id_map[f"s{sw_dpid_int}"] = canonical_id
                 if meta_id:
                     sw_id_map[meta_id] = canonical_id
                     sw_id_map[f"s{meta_id}"] = canonical_id
-                if sw_name and sw_name == canonical_id:
+                if sw_name:
                     sw_id_map[sw_name] = canonical_id
 
                 node_entry = {

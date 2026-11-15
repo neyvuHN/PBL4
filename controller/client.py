@@ -15,6 +15,7 @@ class ControllerClient:
         self.backend_url = backend_url
         self.interval_sec = interval_sec
         self.monitor = ControllerMonitor()
+        self.session = requests.Session()
 
     def send_telemetry(self, bandwidth_mbps: float, latency_ms: float, packet_loss: float):
         """Gửi gói dữ liệu telemetry JSON lên REST API."""
@@ -28,7 +29,7 @@ class ControllerClient:
             "timestamp": time.time()
         }
         try:
-            res = requests.post(url, json=payload, timeout=1.0)
+            res = self.session.post(url, json=payload, timeout=1.0)
             return res.status_code == 200
         except Exception:
             return False
