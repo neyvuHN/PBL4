@@ -23,30 +23,18 @@ if hasattr(sys.stdout, 'reconfigure'):
     except Exception:
         pass
 
-try:
-    from mininet.topo import Topo
-    from mininet.net import Mininet
-    from mininet.node import RemoteController, OVSKernelSwitch
-    from mininet.link import TCLink
-    from mininet.cli import CLI
-    from mininet.log import setLogLevel, info
-except ImportError:
-    # Hỗ trợ chạy thử hoặc xem thông tin trên môi trường không có Mininet (Windows)
-    Topo = object
-    Mininet = None
-    RemoteController = None
-    OVSKernelSwitch = None
-    TCLink = None
-    CLI = None
-    setLogLevel = None
-    info = print
 
-# Import tham số mặc định từ network.config nếu có
-try:
-    from network.config import CONTROLLER_IP, CONTROLLER_PORT
-except ImportError:
-    CONTROLLER_IP = '127.0.0.1'
-    CONTROLLER_PORT = 6653
+from mininet.topo import Topo
+from mininet.net import Mininet
+from mininet.node import RemoteController, OVSKernelSwitch
+from mininet.link import TCLink
+from mininet.cli import CLI
+from mininet.log import setLogLevel, info
+
+from network.config import CONTROLLER_IP, CONTROLLER_PORT
+from mininet.clean import Cleanup
+
+
 
 
 class PBL4ComplexTopoV1(Topo):
@@ -215,11 +203,9 @@ def create_topology():
 
     setLogLevel('info')
     info('*** Dọn dẹp các cổng mạng rác dư thừa từ phiên làm việc trước...\n')
-    try:
-        from mininet.clean import Cleanup
-        Cleanup.cleanup()
-    except Exception:
-        pass
+    
+    Cleanup.cleanup()
+
 
     info('*** Đang tạo cấu trúc mạng PBL4 Topology Version 1...\n')
     topo = PBL4ComplexTopoV1()
