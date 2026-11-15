@@ -1,0 +1,28 @@
+# Project Guidelines: Spec-Driven Development (Spec-Kit)
+
+This project integrates **GitHub Spec-Kit** for Spec-Driven Development (SDD) alongside the Antigravity agent.
+
+## Core Rules & Constitution
+- **Ratified Constitution**: Adhere strictly to the project constitution defined in [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
+  - **Principle I**: Separation of Scenario Definition and Routing (No hardcoding switch paths in scenarios).
+  - **Principle II**: Topology Truthfulness & Device Capability Discipline (Check `network/topo_v1.py` and `backend_ai/config/topology_metadata.json`).
+  - **Principle III**: Orchestration-First Scope (SDN AI resource orchestration; no out-of-scope cyber-attack scenarios).
+  - **Principle IV**: Controlled Randomness & Strict Reproducibility (Explicit random seeds).
+  - **Principle V - VII**: Telemetry alignment, scoped bottleneck measurement, and clean lifecycle.
+  - **Principle VIII (NON-NEGOTIABLE)**: **Absolute Prohibition of Hardcoding, Silent Fallbacks & Mock Data**.
+    - **No Hardcoding**: Never hardcode IP/MAC, DPIDs, switch ports, thresholds, capacities, or paths. All must be discovered dynamically or loaded from authoritative configs (`network/topo_v1.py`, `backend_ai/config/topology_metadata.json`, `network/config.py`).
+    - **No Silent Fallback**: Do not swallow exceptions or silently fallback to fake defaults. Failures must be surfaced and logged as `ERROR`.
+    - **No Mock Data**: Generating mock/synthetic metric data is strictly banned unless explicitly requested by the user prompt.
+    - **Notification & Tagging**: If a hardcode, fallback, or mock is strictly required or requested by the user, you MUST annotate with `# WARNING: HARDCODED / MOCK / FALLBACK - [REASON]` and notify the user.
+    - **Self-Restraint & Risk Reporting**: In every response after editing code, you MUST explicitly report:
+      1. Any place where you prevented yourself from using a hardcode/silent fallback/mock data.
+      2. Any latent risks of hardcoding or silent fallbacks identified in the touched code.
+
+## Spec-Kit SDD Workflow
+When developing new features, bugfixes, or test suites, follow the Spec-Kit pipeline:
+1. **Specify** (`speckit-specify`): Define the feature specification in `specs/<feature>/spec.md`.
+2. **Clarify** (`speckit-clarify`): Resolve ambiguities before planning.
+3. **Plan** (`speckit-plan`): Draft the technical implementation plan in `specs/<feature>/plan.md`.
+4. **Tasks** (`speckit-tasks`): Break down the plan into ordered, testable tasks in `specs/<feature>/tasks.md`.
+5. **Analyze / Checklist** (`speckit-analyze`, `speckit-checklist`): Verify consistency across spec, plan, and tasks.
+6. **Implement** (`speckit-implement`): Execute the tasks incrementally with automated validation.

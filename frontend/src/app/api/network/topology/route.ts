@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getDefaultTopology } from '@/lib/defaultTopology';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * API Route: GET /api/network/topology
  * Chuyển tiếp (proxy) dữ liệu đồ thị động từ Backend FastAPI (cổng 8000).

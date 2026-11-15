@@ -37,13 +37,13 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
     { id: 's8', name: 'Core SDN Switch 2 (S8)', role: 'Core SDN Switch', ip: '10.0.0.8', mac: '-', dpid: '0000000000000008', zone: 'MAIN_OFFICE', status: 'Online', util: 42, availability: 100 },
 
     // WAN
-    { id: 's15', name: 'SDN WAN1 (Path A 20M)', role: 'WAN Switch', ip: '10.0.0.15', mac: '-', dpid: '0000000000000015', zone: 'WAN', status: activePath === 'PRIMARY' ? 'Active Route' : 'Idle', util: activePath === 'PRIMARY' ? 35 : 10, availability: 100 },
-    { id: 's16', name: 'SDN WAN2 (Path B 50M)', role: 'WAN Switch', ip: '10.0.0.16', mac: '-', dpid: '0000000000000016', zone: 'WAN', status: activePath === 'PRIMARY' ? (bandwidth > 40 ? 'High Load' : 'Active Route') : 'Idle', util: activePath === 'PRIMARY' ? Math.min(98, Math.round((bandwidth / 50) * 100)) : 5, availability: 100 },
-    { id: 's17', name: 'SDN WAN3 (Backup 10M)', role: 'WAN Switch', ip: '10.0.0.17', mac: '-', dpid: '0000000000000017', zone: 'WAN', status: activePath === 'BACKUP' ? 'Active Backup' : 'Standby', util: activePath === 'BACKUP' ? Math.min(98, Math.round((bandwidth / 10) * 100)) : 2, availability: 100 },
+    { id: 's15', name: 'SDN WAN1 (Path A 20M)', role: 'WAN Switch', ip: '10.0.0.15', mac: '-', dpid: '000000000000000f', zone: 'WAN', status: activePath === 'PRIMARY' ? 'Active Route' : 'Idle', util: activePath === 'PRIMARY' ? 35 : 10, availability: 100 },
+    { id: 's16', name: 'SDN WAN2 (Path B 50M)', role: 'WAN Switch', ip: '10.0.0.16', mac: '-', dpid: '0000000000000010', zone: 'WAN', status: activePath === 'PRIMARY' ? (bandwidth > 40 ? 'High Load' : 'Active Route') : 'Idle', util: activePath === 'PRIMARY' ? Math.min(98, Math.round((bandwidth / 50) * 100)) : 5, availability: 100 },
+    { id: 's17', name: 'SDN WAN3 (Backup 10M)', role: 'WAN Switch', ip: '10.0.0.17', mac: '-', dpid: '0000000000000011', zone: 'WAN', status: activePath === 'BACKUP' ? 'Active Backup' : 'Standby', util: activePath === 'BACKUP' ? Math.min(98, Math.round((bandwidth / 10) * 100)) : 2, availability: 100 },
 
     // Data Center
     { id: 's9', name: 'DC SDN SW1 (Public)', role: 'DC Switch', ip: '10.0.4.1', mac: '-', dpid: '0000000000000009', zone: 'DATA_CENTER', status: 'Online', util: 62, availability: 100 },
-    { id: 's10', name: 'DC SDN SW2 (Internal)', role: 'DC Switch', ip: '10.0.4.2', mac: '-', dpid: '0000000000000010', zone: 'DATA_CENTER', status: 'Online', util: 55, availability: 100 },
+    { id: 's10', name: 'DC SDN SW2 (Internal)', role: 'DC Switch', ip: '10.0.4.2', mac: '-', dpid: '000000000000000a', zone: 'DATA_CENTER', status: 'Online', util: 55, availability: 100 },
     { id: 'h_web1', name: 'Public Web Server 1', role: 'Server', ip: '10.0.4.11', mac: '00:00:00:00:04:11', dpid: '-', zone: 'DATA_CENTER', status: 'Online', util: 68, availability: 100 },
     { id: 'h_web2', name: 'Public Web Server 2', role: 'Server', ip: '10.0.4.12', mac: '00:00:00:00:04:12', dpid: '-', zone: 'DATA_CENTER', status: 'Online', util: 64, availability: 100 },
     { id: 'h_app', name: 'Application Server', role: 'Server', ip: '10.0.4.13', mac: '00:00:00:00:04:13', dpid: '-', zone: 'DATA_CENTER', status: 'Online', util: 75, availability: 100 },
@@ -54,8 +54,8 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
     // Remote Sites
     { id: 'h_a1', name: 'Remote Site A - Emp 1', role: 'Remote Host', ip: '10.0.5.10', mac: '00:00:00:00:05:10', dpid: '-', zone: 'REMOTE_A', status: 'Online', util: 20, availability: 100 },
     { id: 'h_traf_a', name: 'Remote Site A - TrafGen', role: 'Traffic Generator', ip: '10.0.5.30', mac: '00:00:00:00:05:30', dpid: '-', zone: 'REMOTE_A', status: isSpikeActive ? 'Surge Src' : 'Online', util: isSpikeActive ? 95 : 8, availability: 100 },
-    { id: 's11', name: 'Access SW Site A (S11)', role: 'Access Switch', ip: '10.0.5.1', mac: '-', dpid: '0000000000000011', zone: 'REMOTE_A', status: 'Online', util: 32, availability: 100 },
-    { id: 's12', name: 'SDN Edge SW A (S12)', role: 'SDN Edge Switch', ip: '10.0.5.2', mac: '-', dpid: '0000000000000012', zone: 'REMOTE_A', status: isSpikeActive ? 'Traffic Surge' : 'Online', util: isSpikeActive ? 92 : 36, availability: 100 },
+    { id: 's11', name: 'Access SW Site A (S11)', role: 'Access Switch', ip: '10.0.5.1', mac: '-', dpid: '000000000000000b', zone: 'REMOTE_A', status: 'Online', util: 32, availability: 100 },
+    { id: 's12', name: 'SDN Edge SW A (S12)', role: 'SDN Edge Switch', ip: '10.0.5.2', mac: '-', dpid: '000000000000000c', zone: 'REMOTE_A', status: isSpikeActive ? 'Traffic Surge' : 'Online', util: isSpikeActive ? 92 : 36, availability: 100 },
   ];
 
   const filteredDevices = allDevices.filter(d => {

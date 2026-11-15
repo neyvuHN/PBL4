@@ -227,7 +227,7 @@ class ControllerMonitor:
         switches = []
         for i in range(1, 18):
             switches.append({
-                "dpid": f"{i:016d}",
+                "dpid": f"{i:016x}",
                 "dpid_int": i,
                 "name": f"s{i}",
                 "ports": []
@@ -252,11 +252,11 @@ class ControllerMonitor:
                 "pair_key": f"{min(u, v)}-{max(u, v)}",
                 "source": f"s{u}",
                 "target": f"s{v}",
-                "src_dpid": f"{u:016d}",
+                "src_dpid": f"{u:016x}",
                 "src_dpid_int": u,
                 "src_port": u_port,
                 "src_name": f"s{u}-eth{u_port}",
-                "dst_dpid": f"{v:016d}",
+                "dst_dpid": f"{v:016x}",
                 "dst_dpid_int": v,
                 "dst_port": v_port,
                 "dst_name": f"s{v}-eth{v_port}",
@@ -290,7 +290,7 @@ class ControllerMonitor:
                 "mac": mac,
                 "ipv4": ips,
                 "attached_switch": f"s{dp_int}",
-                "attached_dpid": f"{dp_int:016d}",
+                "attached_dpid": f"{dp_int:016x}",
                 "attached_dpid_int": dp_int,
                 "attached_port": port_no
             })
