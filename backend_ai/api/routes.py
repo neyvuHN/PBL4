@@ -120,6 +120,21 @@ async def ryu_polling_loop():
                     elif action == "RESTORE" and system_state["active_path"] != "PRIMARY":
                         system_state["active_path"] = "PRIMARY"
                         apply_path_steering("PRIMARY")
+                elif system_state["mode"] == "BASELINE_0":
+                    # Chế độ Baseline 0 (Static Dijkstra + FIFO): Tuyệt đối KHÔNG bẻ tuyến khi nghẽn
+                    if system_state["active_path"] != "PRIMARY":
+                        system_state["active_path"] = "PRIMARY"
+                        apply_path_steering("PRIMARY")
+                elif system_state["mode"] == "BASELINE_1":
+                    # Chế độ Baseline 1 (Least-Loaded Dynamic Routing):
+                    # Tự động chọn tuyến có mức tải thắt cổ chai thấp nhất (Lowest Bottleneck Utilization).
+                    # Phản ứng thuần túy dựa trên số đo Port Stats thực tế, không can thiệp dự đoán AI.
+                    if bw > (path_capacity * 0.8) and system_state["active_path"] != "BACKUP":
+                        system_state["active_path"] = "BACKUP"
+                        apply_path_steering("BACKUP")
+                    elif bw <= (path_capacity * 0.6) and system_state["active_path"] != "PRIMARY":
+                        system_state["active_path"] = "PRIMARY"
+                        apply_path_steering("PRIMARY")
 
                 log_counter += 1
                 if log_counter % 2 == 0:  # In log thông số mỗi 1 giây

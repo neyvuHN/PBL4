@@ -186,15 +186,15 @@ class PBL4ComplexTopoV1(Topo):
         self.addLink(s_edge_b, s_wan2, bw=50, delay='10ms', max_queue_size=100) # Path B
         self.addLink(s_edge_b, s_wan3, bw=10, delay='30ms', max_queue_size=100) # Backup Path
 
-        # WAN -> Main Site Core (Core1 & Core2)
-        self.addLink(s_wan1, s_core1, bw=20, delay='20ms')
-        self.addLink(s_wan1, s_core2, bw=20, delay='20ms')
+        # WAN -> Main Site Core (Core1 & Core2) (FIFO Queue limit 100 packets for Tail Drop)
+        self.addLink(s_wan1, s_core1, bw=20, delay='20ms', max_queue_size=100)
+        self.addLink(s_wan1, s_core2, bw=20, delay='20ms', max_queue_size=100)
 
-        self.addLink(s_wan2, s_core1, bw=50, delay='10ms')
-        self.addLink(s_wan2, s_core2, bw=50, delay='10ms')
+        self.addLink(s_wan2, s_core1, bw=50, delay='10ms', max_queue_size=100)
+        self.addLink(s_wan2, s_core2, bw=50, delay='10ms', max_queue_size=100)
 
-        self.addLink(s_wan3, s_core1, bw=10, delay='30ms')
-        self.addLink(s_wan3, s_core2, bw=10, delay='30ms')
+        self.addLink(s_wan3, s_core1, bw=10, delay='30ms', max_queue_size=100)
+        self.addLink(s_wan3, s_core2, bw=10, delay='30ms', max_queue_size=100)
 
         # ----------------------------------------------------------------------
         # 8. OUTBOUND EGRESS DIRECT BYPASS (Core -> OVS Edge Switch)

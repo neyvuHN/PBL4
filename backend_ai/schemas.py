@@ -23,7 +23,7 @@ class ControlRequest(BaseModel):
     """Schema tiếp nhận yêu cầu điều khiển thủ công từ Dashboard Web NOC."""
     action: Optional[str] = Field(None, description="Tên hành động (REROUTE / RESTORE / TOGGLE_SURGE / SET_THRESHOLD)")
     value: Optional[bool] = Field(None, description="Giá trị bật/tắt (true/false)")
-    mode: Optional[str] = Field(None, description="Chế độ vận hành (AUTO_AI / MANUAL)")
+    mode: Optional[str] = Field(None, description="Chế độ vận hành (AUTO_AI / MANUAL / BASELINE_0 / BASELINE_1)")
     policy: Optional[str] = Field(None, description="Chính sách điều phối")
     surge_threshold_ratio: Optional[float] = Field(None, description="Tỷ lệ ngưỡng kích hoạt bẻ tuyến (0.1 - 1.0)")
 
