@@ -9,6 +9,7 @@ export interface TopologyZone {
   name: string;
   order: number;
   color: string;
+  color_hex?: string;
   description?: string;
 }
 
@@ -25,6 +26,7 @@ export interface TopologyNode {
   load_percent: number;
   is_unconfigured: boolean;
   warning_message?: string | null;
+  color_hex?: string | null;
   x?: number;
   y?: number;
 }
@@ -75,13 +77,13 @@ export interface TopologyData {
 }
 
 export const DEFAULT_ZONES: TopologyZone[] = [
-  { id: 'DMZ', name: 'DMZ / Internet Edge', order: 1, color: 'blue' },
-  { id: 'REMOTE_A', name: 'Remote Branch Site A', order: 2, color: 'emerald' },
-  { id: 'REMOTE_B', name: 'Remote Branch Site B', order: 2, color: 'purple' },
-  { id: 'WAN', name: 'SDN Multipath WAN', order: 3, color: 'amber' },
-  { id: 'MAIN_OFFICE', name: 'Main Site Core LAN', order: 4, color: 'indigo' },
-  { id: 'DATA_CENTER', name: 'Enterprise Data Center', order: 5, color: 'cyan' },
-  { id: 'UNASSIGNED', name: 'Discovered / Unassigned Zone', order: 6, color: 'gray' },
+  { id: 'DMZ', name: 'DMZ / Internet Edge', order: 1, color: 'blue', color_hex: '#06b6d4' },
+  { id: 'REMOTE_A', name: 'Remote Branch Site A', order: 2, color: 'emerald', color_hex: '#10b981' },
+  { id: 'REMOTE_B', name: 'Remote Branch Site B', order: 2, color: 'purple', color_hex: '#a855f7' },
+  { id: 'WAN', name: 'SDN Multipath WAN', order: 3, color: 'amber', color_hex: '#f59e0b' },
+  { id: 'MAIN_OFFICE', name: 'Main Site Core LAN', order: 4, color: 'indigo', color_hex: '#6366f1' },
+  { id: 'DATA_CENTER', name: 'Enterprise Data Center', order: 5, color: 'cyan', color_hex: '#3b82f6' },
+  { id: 'UNASSIGNED', name: 'Discovered / Unassigned Zone', order: 6, color: 'gray', color_hex: '#64748b' },
 ];
 
 export const DEFAULT_NODES: TopologyNode[] = [

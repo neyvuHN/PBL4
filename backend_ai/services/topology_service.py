@@ -214,6 +214,7 @@ class TopologyService:
                 "name": zdata.get("display_name", zid),
                 "order": zdata.get("order", 99),
                 "color": zdata.get("color_theme", "gray"),
+                "color_hex": zdata.get("color_hex", "#3b82f6"),
                 "description": zdata.get("description", "")
             })
         zones_list.sort(key=lambda z: z["order"])
@@ -255,7 +256,8 @@ class TopologyService:
                     "mac": None,
                     "load_percent": 0.0,
                     "is_unconfigured": False,
-                    "is_critical": meta.get("is_critical", False)
+                    "is_critical": meta.get("is_critical", False),
+                    "color_hex": meta.get("color_hex")
                 }
             else:
                 sw_id_map[sw_name] = sw_name
@@ -281,7 +283,8 @@ class TopologyService:
                     "load_percent": 0.0,
                     "is_unconfigured": True,
                     "warning_message": warn_msg,
-                    "is_critical": False
+                    "is_critical": False,
+                    "color_hex": None
                 }
 
             nodes.append(node_entry)
@@ -322,7 +325,8 @@ class TopologyService:
                     "status": "online",
                     "load_percent": 0.0,
                     "is_unconfigured": False,
-                    "is_critical": meta.get("is_critical", False)
+                    "is_critical": meta.get("is_critical", False),
+                    "color_hex": meta.get("color_hex")
                 }
             else:
                 # Host lạ mới cắm vào mạng
@@ -343,7 +347,8 @@ class TopologyService:
                     "load_percent": 0.0,
                     "is_unconfigured": True,
                     "warning_message": warn_msg,
-                    "is_critical": False
+                    "is_critical": False,
+                    "color_hex": None
                 }
 
             nodes.append(node_entry)
