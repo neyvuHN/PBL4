@@ -25,6 +25,11 @@ import sys
 import heapq
 from typing import List, Optional
 
+# Đảm bảo đường dẫn gốc dự án luôn có trong sys.path khi chạy từ ryu-manager
+current_dir = os.path.dirname(os.path.abspath(__file__))
+project_root = os.path.abspath(os.path.join(current_dir, ".."))
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
 
 from controller.ryu_app import AutonomousSdnController
 

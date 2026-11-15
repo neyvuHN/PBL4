@@ -513,6 +513,7 @@ class TopologyService:
         # Ưu tiên đọc trực tiếp danh sách các tuyến đường do Ryu Controller cài đặt xuống switch (/v1.0/topology/active_routes).
         # Đây là Single Source of Truth của toàn mạng, triệt tiêu hoàn toàn nhu cầu dò ngược hop-by-hop.
         active_flow_paths: List[Dict[str, Any]] = []
+        flow_rate_map: Dict[str, float] = {}
         node_map = {n["id"]: n for n in nodes}
 
         # Truy vấn các tuyến đường đã cài đặt trực tiếp từ Ryu Controller
@@ -588,6 +589,19 @@ class TopologyService:
                 v_node = step.get("to", "")
                 active_pair_keys.add(f"{u_node}-{v_node}")
                 active_pair_keys.add(f"{v_node}-{u_node}")
+
+        # Ánh xạ lưu lượng từ active_flows vào flow_rate_map nếu có
+        if active_flows:
+            for f_info in active_flows:
+                src_node = f_info.get("source") or f_info.get("src")
+                rate = float(f_info.get("rate_mbps", 0.0) or f_info.get("bandwidth", 0.0) or 0.0)
+                for af in active_flow_paths:
+                    if af.get("source") == src_node:
+                        for step in af.get("links", []):
+                            u_n = step.get("from", "")
+                            v_n = step.get("to", "")
+                            flow_rate_map[f"{u_n}-{v_n}"] = flow_rate_map.get(f"{u_n}-{v_n}", 0.0) + rate
+                            flow_rate_map[f"{v_n}-{u_n}"] = flow_rate_map.get(f"{v_n}-{u_n}", 0.0) + rate
 
         down_pairs = set()
         if down_links:
