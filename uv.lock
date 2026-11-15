@@ -14,6 +14,9 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 
+[manifest]
+build-constraints = [{ name = "setuptools", specifier = "<=59.5.0" }]
+
 [[package]]
 name = "annotated-doc"
 version = "0.0.6"
