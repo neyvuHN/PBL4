@@ -23,30 +23,18 @@ if hasattr(sys.stdout, 'reconfigure'):
     except Exception:
         pass
 
-try:
-    from mininet.topo import Topo
-    from mininet.net import Mininet
-    from mininet.node import RemoteController, OVSKernelSwitch
-    from mininet.link import TCLink
-    from mininet.cli import CLI
-    from mininet.log import setLogLevel, info
-except ImportError:
-    # Hỗ trợ chạy thử hoặc xem thông tin trên môi trường không có Mininet (Windows)
-    Topo = object
-    Mininet = None
-    RemoteController = None
-    OVSKernelSwitch = None
-    TCLink = None
-    CLI = None
-    setLogLevel = None
-    info = print
 
-# Import tham số mặc định từ network.config nếu có
-try:
-    from network.config import CONTROLLER_IP, CONTROLLER_PORT
-except ImportError:
-    CONTROLLER_IP = '127.0.0.1'
-    CONTROLLER_PORT = 6653
+from mininet.topo import Topo
+from mininet.net import Mininet
+from mininet.node import RemoteController, OVSKernelSwitch
+from mininet.link import TCLink
+from mininet.cli import CLI
+from mininet.log import setLogLevel, info
+
+from network.config import CONTROLLER_IP, CONTROLLER_PORT
+from mininet.clean import Cleanup
+
+
 
 
 class PBL4ComplexTopoV1(Topo):
@@ -234,14 +222,10 @@ def create_topology(scenario_path: str = None, seed: int = None, headless: bool 
         return
 
     setLogLevel('info')
-    info('*** Dọn dẹp các cổng mạng rác dư thừa (bảo vệ tiến trình Ryu Controller)...\n')
-    try:
-        import subprocess
-        # Dọn dẹp an toàn các OVS bridge và node Mininet cũ, TUYỆT ĐỐI không kill ryu-manager
-        subprocess.run("ovs-vsctl --timeout=2 list-br 2>/dev/null | xargs -r -n 1 ovs-vsctl del-br 2>/dev/null", shell=True)
-        subprocess.run("pkill -9 -f 'mininet:' 2>/dev/null", shell=True)
-    except Exception:
-        pass
+    info('*** Dọn dẹp các cổng mạng rác dư thừa từ phiên làm việc trước...\n')
+    
+    Cleanup.cleanup()
+
 
     info('*** Đang tạo cấu trúc mạng PBL4 Topology Version 1...\n')
     topo = PBL4ComplexTopoV1()
