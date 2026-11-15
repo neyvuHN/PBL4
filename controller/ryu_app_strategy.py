@@ -16,30 +16,24 @@ import json
 import struct
 import heapq
 
-try:
-    from ryu.base import app_manager
-    from ryu.controller import ofp_event
-    from ryu.controller.handler import MAIN_DISPATCHER, CONFIG_DISPATCHER, set_ev_cls
-    from ryu.ofproto import ofproto_v1_3
-    from ryu.lib.packet import packet, ethernet, arp, ipv4, ether_types
-    from ryu.lib import hub
-    from ryu import cfg
-    CONF = cfg.CONF
-    try:
-        CONF.set_default('observe_links', True)
-    except Exception:
-        pass
-except ImportError:
-    app_manager = None
-    ofproto_v1_3 = None
-    hub = None
 
+from ryu.base import app_manager
+from ryu.controller import ofp_event
+from ryu.controller.handler import MAIN_DISPATCHER, CONFIG_DISPATCHER, set_ev_cls
+from ryu.ofproto import ofproto_v1_3
+from ryu.lib.packet import packet, ethernet, arp, ipv4, ether_types
+from ryu.lib import hub
+from ryu import cfg
+CONF = cfg.CONF
 try:
-    from ryu.app.wsgi import ControllerBase, WSGIApplication, route, Response
-    import json
-    WSGI_AVAILABLE = True
-except ImportError:
-    WSGI_AVAILABLE = False
+    CONF.set_default('observe_links', True)
+except Exception:
+    pass
+
+from controller.routing.dijkstra import DijkstraRoutingStrategy
+
+from ryu.app.wsgi import ControllerBase, WSGIApplication, route, Response
+
 
 
 def _normalize_dpid(dpid: int) -> int:
@@ -67,8 +61,7 @@ def _normalize_dpid(dpid: int) -> int:
         return dpid
 
 
-if WSGI_AVAILABLE:
-    class SdnHostRestController(ControllerBase):
+class SdnHostRestController(ControllerBase):
         """REST Controller cung cấp danh sách host đã học qua ARP snooping phục vụ Topology Aggregator."""
         def __init__(self, req, link, data, **config):
             super(SdnHostRestController, self).__init__(req, link, data, **config)
@@ -113,20 +106,16 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
     Ryu Controller Tự Trị Đạt Chuẩn Nghiên Cứu SDN (PBL4 Engine):
     Kiểm soát hoàn toàn luồng dữ liệu multi-switch với BFS Routing & ARP Proxy.
     """
-    OFP_VERSIONS = [ofproto_v1_3.OFP_VERSION] if ofproto_v1_3 else []
+    OFP_VERSIONS = [ofproto_v1_3.OFP_VERSION]
     _CONTEXTS = {
         'wsgi': WSGIApplication
-    } if WSGI_AVAILABLE else {}
+    }
 
     def __init__(self, *args, **kwargs):
-        if app_manager:
-            super(AutonomousSdnController, self).__init__(*args, **kwargs)
-            if WSGI_AVAILABLE and 'wsgi' in kwargs:
-                wsgi = kwargs['wsgi']
-                try:
-                    wsgi.register(SdnHostRestController, {'controller_app': self})
-                except Exception as e:
-                    print(f"[Ryu SDN Controller] Lỗi đăng ký SdnHostRestController: {e}")
+        super(AutonomousSdnController, self).__init__(*args, **kwargs)
+        if 'wsgi' in kwargs:
+            wsgi = kwargs['wsgi']
+            wsgi.register(SdnHostRestController, {'controller_app': self})
         print("[Ryu SDN Controller] Khởi tạo Bộ Điều Khiển SDN Tự Trị (Strict Zero-Flood Mode & Multi-Switch Routing)...")
 
         # Bảng Datapath kết nối: {dpid: datapath}
@@ -139,7 +128,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         self.link_costs = {}
 
         # Strategy Pattern: Giao diện chiến lược định tuyến (Mặc định: DijkstraRoutingStrategy)
-        from controller.routing.dijkstra import DijkstraRoutingStrategy
+        
         self.routing_strategy = kwargs.get('routing_strategy', DijkstraRoutingStrategy())
 
         self._load_topology_config()
