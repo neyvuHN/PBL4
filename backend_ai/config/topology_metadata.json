@@ -123,7 +123,7 @@
       "is_critical": true
     },
     "10": {
-      "dpid": "0000000000000010",
+      "dpid": "000000000000000a",
       "label": "DC SDN SW2",
       "sublabel": "Internal Services",
       "type": "core",
@@ -132,7 +132,7 @@
       "is_critical": true
     },
     "11": {
-      "dpid": "0000000000000011",
+      "dpid": "000000000000000b",
       "label": "Access SW A",
       "sublabel": "Site A S11",
       "type": "switch",
@@ -140,7 +140,7 @@
       "tier": 1
     },
     "12": {
-      "dpid": "0000000000000012",
+      "dpid": "000000000000000c",
       "label": "Edge SW A",
       "sublabel": "WAN Ingress S12",
       "type": "switch",
@@ -148,7 +148,7 @@
       "tier": 2
     },
     "13": {
-      "dpid": "0000000000000013",
+      "dpid": "000000000000000d",
       "label": "Access SW B",
       "sublabel": "Site B S13",
       "type": "switch",
@@ -156,7 +156,7 @@
       "tier": 1
     },
     "14": {
-      "dpid": "0000000000000014",
+      "dpid": "000000000000000e",
       "label": "Edge SW B",
       "sublabel": "WAN Ingress S14",
       "type": "switch",
@@ -164,7 +164,7 @@
       "tier": 2
     },
     "15": {
-      "dpid": "0000000000000015",
+      "dpid": "000000000000000f",
       "label": "WAN1 (Path A)",
       "sublabel": "20Mbps • 20ms",
       "type": "wan",
@@ -172,7 +172,7 @@
       "tier": 2
     },
     "16": {
-      "dpid": "0000000000000016",
+      "dpid": "0000000000000010",
       "label": "WAN2 (Path B)",
       "sublabel": "50Mbps • 10ms",
       "type": "wan",
@@ -180,7 +180,7 @@
       "tier": 2
     },
     "17": {
-      "dpid": "0000000000000017",
+      "dpid": "0000000000000011",
       "label": "WAN3 (Backup)",
       "sublabel": "10Mbps • 30ms",
       "type": "wan",
@@ -194,7 +194,8 @@
       "zone": "DMZ",
       "ip": "10.0.1.10",
       "mac": "00:00:00:00:01:10",
-      "attached_switch": "s1"
+      "attached_switch": "s1",
+      "attached_port": 1
     },
     "ext_traf": {
       "label": "Ext Traffic Gen",
@@ -203,7 +204,8 @@
       "zone": "DMZ",
       "ip": "10.0.1.20",
       "mac": "00:00:00:00:01:20",
-      "attached_switch": "s1"
+      "attached_switch": "s1",
+      "attached_port": 2
     },
     "h_hr": {
       "label": "HR Workstation",
@@ -212,7 +214,8 @@
       "zone": "MAIN_OFFICE",
       "ip": "10.0.3.10",
       "mac": "00:00:00:00:03:10",
-      "attached_switch": "s6"
+      "attached_switch": "s6",
+      "attached_port": 1
     },
     "h_sales": {
       "label": "Sales Workstation",
@@ -221,7 +224,8 @@
       "zone": "MAIN_OFFICE",
       "ip": "10.0.3.20",
       "mac": "00:00:00:00:03:20",
-      "attached_switch": "s6"
+      "attached_switch": "s6",
+      "attached_port": 2
     },
     "h_it": {
       "label": "IT Workstation",
@@ -230,7 +234,8 @@
       "zone": "MAIN_OFFICE",
       "ip": "10.0.3.30",
       "mac": "00:00:00:00:03:30",
-      "attached_switch": "s6"
+      "attached_switch": "s6",
+      "attached_port": 3
     },
     "h_web1": {
       "label": "Web Server 1",
@@ -239,7 +244,8 @@
       "zone": "DATA_CENTER",
       "ip": "10.0.4.11",
       "mac": "00:00:00:00:04:11",
-      "attached_switch": "s9"
+      "attached_switch": "s9",
+      "attached_port": 1
     },
     "h_web2": {
       "label": "Web Server 2",
@@ -248,7 +254,8 @@
       "zone": "DATA_CENTER",
       "ip": "10.0.4.12",
       "mac": "00:00:00:00:04:12",
-      "attached_switch": "s9"
+      "attached_switch": "s9",
+      "attached_port": 2
     },
     "h_app": {
       "label": "App Server",
@@ -257,7 +264,8 @@
       "zone": "DATA_CENTER",
       "ip": "10.0.4.13",
       "mac": "00:00:00:00:04:13",
-      "attached_switch": "s9"
+      "attached_switch": "s9",
+      "attached_port": 3
     },
     "h_db": {
       "label": "Database Server",
@@ -266,7 +274,8 @@
       "zone": "DATA_CENTER",
       "ip": "10.0.4.21",
       "mac": "00:00:00:00:04:21",
-      "attached_switch": "s10"
+      "attached_switch": "s10",
+      "attached_port": 1
     },
     "h_erp": {
       "label": "ERP Server",
@@ -275,7 +284,8 @@
       "zone": "DATA_CENTER",
       "ip": "10.0.4.22",
       "mac": "00:00:00:00:04:22",
-      "attached_switch": "s10"
+      "attached_switch": "s10",
+      "attached_port": 2
     },
     "h_fileser": {
       "label": "File Server",
@@ -284,7 +294,8 @@
       "zone": "DATA_CENTER",
       "ip": "10.0.4.23",
       "mac": "00:00:00:00:04:23",
-      "attached_switch": "s10"
+      "attached_switch": "s10",
+      "attached_port": 3
     },
     "h_a1": {
       "label": "Employee A1",
@@ -293,7 +304,8 @@
       "zone": "REMOTE_A",
       "ip": "10.0.5.10",
       "mac": "00:00:00:00:05:10",
-      "attached_switch": "s11"
+      "attached_switch": "s11",
+      "attached_port": 1
     },
     "h_a2": {
       "label": "Employee A2",
@@ -302,7 +314,8 @@
       "zone": "REMOTE_A",
       "ip": "10.0.5.20",
       "mac": "00:00:00:00:05:20",
-      "attached_switch": "s11"
+      "attached_switch": "s11",
+      "attached_port": 2
     },
     "h_traf_a": {
       "label": "TrafGen A",
@@ -311,7 +324,8 @@
       "zone": "REMOTE_A",
       "ip": "10.0.5.30",
       "mac": "00:00:00:00:05:30",
-      "attached_switch": "s11"
+      "attached_switch": "s11",
+      "attached_port": 3
     },
     "h_b1": {
       "label": "Employee B1",
@@ -320,7 +334,8 @@
       "zone": "REMOTE_B",
       "ip": "10.0.6.10",
       "mac": "00:00:00:00:06:10",
-      "attached_switch": "s13"
+      "attached_switch": "s13",
+      "attached_port": 1
     },
     "h_b2": {
       "label": "Employee B2",
@@ -329,7 +344,8 @@
       "zone": "REMOTE_B",
       "ip": "10.0.6.20",
       "mac": "00:00:00:00:06:20",
-      "attached_switch": "s13"
+      "attached_switch": "s13",
+      "attached_port": 2
     },
     "h_traf_b": {
       "label": "TrafGen B",
@@ -338,7 +354,8 @@
       "zone": "REMOTE_B",
       "ip": "10.0.6.30",
       "mac": "00:00:00:00:06:30",
-      "attached_switch": "s13"
+      "attached_switch": "s13",
+      "attached_port": 3
     }
   },
   "link_profiles": {
@@ -517,5 +534,34 @@
       "delay": "1ms",
       "role": "CORE"
     }
-  }
+  },
+  "links": [
+    { "src": 1, "src_port": 3, "dst": 2, "dst_port": 1 },
+    { "src": 2, "src_port": 2, "dst": 3, "dst_port": 1 },
+    { "src": 3, "src_port": 2, "dst": 4, "dst_port": 1 },
+    { "src": 4, "src_port": 2, "dst": 5, "dst_port": 1 },
+    { "src": 5, "src_port": 2, "dst": 9, "dst_port": 5 },
+    { "src": 5, "src_port": 3, "dst": 10, "dst_port": 5 },
+    { "src": 6, "src_port": 4, "dst": 7, "dst_port": 1 },
+    { "src": 6, "src_port": 5, "dst": 8, "dst_port": 1 },
+    { "src": 7, "src_port": 2, "dst": 9, "dst_port": 6 },
+    { "src": 7, "src_port": 3, "dst": 10, "dst_port": 6 },
+    { "src": 8, "src_port": 2, "dst": 9, "dst_port": 7 },
+    { "src": 8, "src_port": 3, "dst": 10, "dst_port": 7 },
+    { "src": 9, "src_port": 4, "dst": 10, "dst_port": 4 },
+    { "src": 11, "src_port": 4, "dst": 12, "dst_port": 1 },
+    { "src": 13, "src_port": 4, "dst": 14, "dst_port": 1 },
+    { "src": 12, "src_port": 3, "dst": 16, "dst_port": 1, "role": "WAN2_PRIMARY" },
+    { "src": 12, "src_port": 2, "dst": 15, "dst_port": 1, "role": "WAN1_PATH_A" },
+    { "src": 12, "src_port": 4, "dst": 17, "dst_port": 1, "role": "WAN3_BACKUP" },
+    { "src": 14, "src_port": 3, "dst": 16, "dst_port": 2, "role": "WAN2_PRIMARY" },
+    { "src": 14, "src_port": 2, "dst": 15, "dst_port": 2, "role": "WAN1_PATH_A" },
+    { "src": 14, "src_port": 4, "dst": 17, "dst_port": 2, "role": "WAN3_BACKUP" },
+    { "src": 15, "src_port": 3, "dst": 7, "dst_port": 4 },
+    { "src": 15, "src_port": 4, "dst": 8, "dst_port": 4 },
+    { "src": 16, "src_port": 3, "dst": 7, "dst_port": 5 },
+    { "src": 16, "src_port": 4, "dst": 8, "dst_port": 5 },
+    { "src": 17, "src_port": 3, "dst": 7, "dst_port": 6 },
+    { "src": 17, "src_port": 4, "dst": 8, "dst_port": 6 }
+  ]
 }

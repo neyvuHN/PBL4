@@ -171,7 +171,11 @@ class FlowPathTracer:
             # 2. Nếu Switch chưa có flow cụ thể (hoặc Controller chưa kết nối),
             # chọn đường dựa trên trạng thái active_path ưu tiên
             if not next_sw:
-                neighbors = [n for n in graph_adj.get(current_sw, []) if n not in visited_switches and n != source_id]
+                # Chỉ duyệt qua các Switch lân cận (loại bỏ host/server đóng vai trò trạm chuyển tiếp)
+                neighbors = [
+                    n for n in graph_adj.get(current_sw, [])
+                    if n not in visited_switches and n != source_id and (node_map.get(n, {}).get("type") not in ("host", "server") or n == target_id)
+                ]
                 if not neighbors:
                     break
 

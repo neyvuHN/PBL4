@@ -9,9 +9,12 @@ SDN Controller quản lý mạng tự trị chuẩn hóa cho PBL4:
 4. Tích hợp Ryu REST API ofctl_rest phục vụ Telemetry & Monitoring.
 """
 
+import os
 import sys
 import time
+import json
 import struct
+import heapq
 
 try:
     from ryu.base import app_manager
@@ -37,6 +40,31 @@ try:
     WSGI_AVAILABLE = True
 except ImportError:
     WSGI_AVAILABLE = False
+
+
+def _normalize_dpid(dpid: int) -> int:
+    """
+    Chuẩn hóa DPID sang số nguyên nhận diện (1-17).
+    Đồng bộ 100% với kiến trúc topo_v1 (Switch s1..s17 có DPID số nguyên 1..17).
+    """
+    if isinstance(dpid, int) and 1 <= dpid <= 17:
+        return dpid
+    try:
+        if isinstance(dpid, str):
+            s = dpid.strip().lower()
+            if s.startswith("s") and s[1:].isdigit():
+                return int(s[1:])
+            if s.startswith("0x"):
+                return int(s, 16)
+            if len(s) == 16:
+                return int(s, 16)
+            return int(s)
+    except Exception:
+        pass
+    try:
+        return int(dpid)
+    except Exception:
+        return dpid
 
 
 if WSGI_AVAILABLE:
@@ -104,106 +132,17 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         # Bảng Datapath kết nối: {dpid: datapath}
         self.datapaths = {}
 
-        # Bảng IP sang MAC
-        self.ip_to_mac = {
-            '10.0.1.10': '00:00:00:00:01:10', # ext_usr
-            '10.0.1.20': '00:00:00:00:01:20', # ext_traf
-            '10.0.3.10': '00:00:00:00:03:10', # h_hr
-            '10.0.3.20': '00:00:00:00:03:20', # h_sales
-            '10.0.3.30': '00:00:00:00:03:30', # h_it
-            '10.0.4.11': '00:00:00:00:04:11', # h_web1
-            '10.0.4.12': '00:00:00:00:04:12', # h_web2
-            '10.0.4.13': '00:00:00:00:04:13', # h_app
-            '10.0.4.21': '00:00:00:00:04:21', # h_db
-            '10.0.4.22': '00:00:00:00:04:22', # h_erp
-            '10.0.4.23': '00:00:00:00:04:23', # h_fileser
-            '10.0.5.10': '00:00:00:00:05:10', # h_a1
-            '10.0.5.20': '00:00:00:00:05:20', # h_a2
-            '10.0.5.30': '00:00:00:00:05:30', # h_traf_a
-            '10.0.6.10': '00:00:00:00:06:10', # h_b1
-            '10.0.6.20': '00:00:00:00:06:20', # h_b2
-            '10.0.6.30': '00:00:00:00:06:30', # h_traf_b
-        }
+        # Bảng IP sang MAC, Vị trí Host, và Ma trận liên kết Switch (Tự động nạp từ topology_metadata.json)
+        self.ip_to_mac = {}
+        self.host_locations = {}
+        self.links = {}
+        self.link_costs = {}
 
-        # Bảng vị trí Host trong mạng: {mac: (dpid, port)}
-        self.host_locations = {
-            '00:00:00:00:01:10': (1, 1),
-            '00:00:00:00:01:20': (1, 2),
-            '00:00:00:00:03:10': (6, 1),
-            '00:00:00:00:03:20': (6, 2),
-            '00:00:00:00:03:30': (6, 3),
-            '00:00:00:00:04:11': (9, 1),
-            '00:00:00:00:04:12': (9, 2),
-            '00:00:00:00:04:13': (9, 3),
-            '00:00:00:00:04:21': (10, 1),
-            '00:00:00:00:04:22': (10, 2),
-            '00:00:00:00:04:23': (10, 3),
-            '00:00:00:00:05:10': (11, 1),
-            '00:00:00:00:05:20': (11, 2),
-            '00:00:00:00:05:30': (11, 3),
-            '00:00:00:00:06:10': (13, 1),
-            '00:00:00:00:06:20': (13, 2),
-            '00:00:00:00:06:30': (13, 3),
-        }
+        self._load_topology_config()
 
-        # Ma trận liên kết giữa các Switch: {(u_dpid, v_dpid): out_port_u}
-        self.links = {
-            # s1 <-> s2
-            (1, 2): 3, (2, 1): 1,
-            # s2 <-> s3
-            (2, 3): 2, (3, 2): 1,
-            # s3 <-> s4
-            (3, 4): 2, (4, 3): 1,
-            # s4 <-> s5
-            (4, 5): 2, (5, 4): 1,
-            # s5 <-> s9, s10
-            (5, 9): 2, (9, 5): 5,
-            (5, 10): 3, (10, 5): 5,
-
-            # s6 <-> s7, s8
-            (6, 7): 4, (7, 6): 1,
-            (6, 8): 5, (8, 6): 1,
-
-            # s7 <-> s9, s10
-            (7, 9): 2, (9, 7): 6,
-            (7, 10): 3, (10, 7): 6,
-
-            # s8 <-> s9, s10
-            (8, 9): 2, (9, 8): 7,
-            (8, 10): 3, (10, 8): 7,
-
-            # s9 <-> s10
-            (9, 10): 4, (10, 9): 4,
-
-            # s11 <-> s12
-            (11, 12): 4, (12, 11): 1,
-
-            # s13 <-> s14
-            (13, 14): 4, (14, 13): 1,
-
-            # s12 <-> WANs (s15: WAN1, s16: WAN2 Primary, s17: WAN3 Backup)
-            (12, 15): 2, (15, 12): 1,
-            (12, 16): 3, (16, 12): 1,
-            (12, 17): 4, (17, 12): 1,
-
-            # s14 <-> WANs
-            (14, 15): 2, (15, 14): 2,
-            (14, 16): 3, (16, 14): 2,
-            (14, 17): 4, (17, 14): 2,
-
-            # WANs <-> Core 1 (s7) & Core 2 (s8)
-            (15, 7): 3, (7, 15): 4,
-            (15, 8): 4, (8, 15): 4,
-
-            (16, 7): 3, (7, 16): 5,
-            (16, 8): 4, (8, 16): 5,
-
-            (17, 7): 3, (7, 17): 6,
-            (17, 8): 4, (8, 17): 6,
-        }
-
-        # Lưu bản sao danh sách liên kết gốc (Original Topology Backup) để khôi phục khi Link UP
+        # Lưu bản sao danh sách liên kết gốc và trọng số gốc để khôi phục khi Link UP
         self.original_links = dict(self.links)
+        self.original_link_costs = dict(self.link_costs)
 
         # Lịch sử các sự kiện PORT_STATUS (phục vụ giám sát, audit và REST API)
         self.port_events_log = []
@@ -217,28 +156,207 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         # Ethertype dành riêng cho gói đo kiểm Probe RTT/Loss (0x07C3)
         self.PROBE_ETHERTYPE = 0x07C3
         self.probe_seq = 0
+
+        # Cấu hình kích thước nhị phân gói Probe (Binary Struct Format):
+        # Format '!iiid' gồm: src_dpid (int32 - 4B), dst_dpid (int32 - 4B), seq (int32 - 4B), sent_time (double - 8B)
+        # struct.calcsize('!iiid') = 4 + 4 + 4 + 8 = 20 bytes (Kích thước nhị phân payload chính xác, không phải hardcode)
+        self.PROBE_PAYLOAD_FMT = '!iiid'
+        self.PROBE_PAYLOAD_SIZE = struct.calcsize(self.PROBE_PAYLOAD_FMT)
+
+        # Cửa sổ trượt lưu mẫu RTT (Sliding Window Size): Giữ lại 20 mẫu RTT gần nhất
+        # Chu kỳ probe là 3s/lần -> 20 mẫu tương đương cửa sổ quan sát 60s để tính avg_rtt_ms (Moving Average)
+        self.RTT_WINDOW_SIZE = 20
+
         # Cấu trúc lưu trữ probe stats: {(u, v): {'sent': int, 'recv': int, 'rtt_list': [...], 'last_rtt': float, 'loss_pct': float}}
         self.probe_stats = {}
         # Bắt đầu luồng kiểm tra chủ động định kỳ (Active Probe Loop)
         if hub:
             self.probe_thread = hub.spawn(self._active_probe_loop)
 
+    def _load_topology_config(self):
+        """
+        Tự động nạp cấu hình mạng từ topology_metadata.json:
+        - self.ip_to_mac: Bảng IP -> MAC cho ARP Proxy Engine
+        - self.host_locations: Vị trí cắm Host (DPID, Port)
+        - self.links: Ma trận liên kết giữa các Switch phục vụ BFS Routing
+        Triệt tiêu 100% hardcode và silent fallback trong Controller.
+        Nếu không tìm thấy hoặc metadata lỗi, báo lỗi tường minh và dừng ngay lập tức.
+        """
+        metadata = None
+        candidates = [
+            os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "backend_ai", "config", "topology_metadata.json")),
+            os.path.normpath(os.path.join(os.getcwd(), "backend_ai", "config", "topology_metadata.json")),
+            os.path.normpath(os.path.join(os.path.dirname(__file__), "topology_metadata.json"))
+        ]
+        loaded_path = None
+        for p in candidates:
+            if os.path.exists(p):
+                try:
+                    with open(p, "r", encoding="utf-8") as f:
+                        metadata = json.load(f)
+                    loaded_path = p
+                    break
+                except Exception as e:
+                    print(f"[Ryu SDN Controller ERROR] Lỗi phân tích cú pháp tệp JSON metadata tại {p}: {e}")
+
+        if not metadata or not loaded_path:
+            err_msg = (
+                "[Ryu SDN Controller CRITICAL ERROR] KHÔNG tìm thấy tệp cấu hình topology_metadata.json! "
+                f"Đã quét các đường dẫn: {candidates}. "
+                "Hệ thống TỪ CHỐI silent fallback để đảm bảo tính minh bạch dữ liệu."
+            )
+            print(err_msg)
+            raise FileNotFoundError(err_msg)
+
+        devices = metadata.get("devices", {})
+        for dev_k, dev_v in devices.items():
+            if dev_v.get("type") in ("host", "server"):
+                ip = dev_v.get("ip")
+                mac = dev_v.get("mac")
+                sw = dev_v.get("attached_switch", "")
+                port = dev_v.get("attached_port", 1)
+                if ip and mac:
+                    self.ip_to_mac[ip] = mac.lower()
+                if mac and sw:
+                    sw_num = int("".join(filter(str.isdigit, sw))) if any(c.isdigit() for c in sw) else 0
+                    if sw_num > 0:
+                        self.host_locations[mac.lower()] = (sw_num, int(port))
+
+        raw_links = metadata.get("links", [])
+        for lk in raw_links:
+            u = lk.get("src")
+            u_port = lk.get("src_port")
+            v = lk.get("dst")
+            v_port = lk.get("dst_port")
+            if u and v and u_port and v_port:
+                self.links[(u, v)] = u_port
+                self.links[(v, u)] = v_port
+
+        # ==============================================================================
+        # TÍNH TOÁN BĂNG THÔNG THAM CHIẾU (REFERENCE BANDWIDTH) TỰ ĐỘNG
+        # ==============================================================================
+        # Quét toàn bộ link_profiles để tìm băng thông lớn nhất trong mạng (Max Bandwidth)
+        # Tự động hóa 100%, không fix cứng 1000 Mbps để thích ứng linh hoạt với mọi metadata.
+        link_profiles = metadata.get("link_profiles", {})
+        discovered_bws = []
+        for prof in link_profiles.values():
+            bw_s = prof.get("bandwidth", "")
+            if isinstance(bw_s, str):
+                s = bw_s.upper().replace("MBPS", "").replace("M", "").strip()
+                try:
+                    discovered_bws.append(float(s))
+                except ValueError:
+                    pass
+            elif isinstance(bw_s, (int, float)):
+                discovered_bws.append(float(bw_s))
+
+        # Triệt tiêu 100% silent fallback: Nếu không quét được max bandwidth, báo lỗi tường minh và dừng ngay
+        if not discovered_bws:
+            err_msg = (
+                f"[Ryu SDN Controller CRITICAL ERROR] Quét Max Bandwidth THẤT BẠI từ tệp {loaded_path}! "
+                "Mục 'link_profiles' bị rỗng hoặc không chứa thông số 'bandwidth' hợp lệ nào. "
+                "Hệ thống TỪ CHỐI silent fallback để đảm bảo tính minh bạch dữ liệu."
+            )
+            print(err_msg)
+            raise ValueError(err_msg)
+
+        self.reference_bandwidth_mbps = max(discovered_bws)
+
+        # Nạp bảng trọng số liên kết (Link Costs) phục vụ Dijkstra Routing
+        # Công thức chuẩn OSPF: Cost = Reference_BW / Link_BW
+        # - Link có Max BW (1000M)   -> Cost = 1 (Tối ưu nhất)
+        # - Link Access (100M)       -> Cost = 10
+        # - Link WAN2 (50M Primary)  -> Cost = 20
+        # - Link WAN1 (20M Path A)   -> Cost = 50
+        # - Link WAN3 (10M Backup)   -> Cost = 100
+        for (u, v) in list(self.links.keys()):
+            prof = link_profiles.get(f"{u}-{v}") or link_profiles.get(f"{v}-{u}")
+            if not prof or not prof.get("bandwidth"):
+                err_msg = (
+                    f"[Ryu SDN Controller CRITICAL ERROR] Liên kết Switch s{u} <-> s{v} thiếu thông số 'bandwidth' "
+                    f"trong 'link_profiles' tại {loaded_path}! Hệ thống TỪ CHỐI silent fallback giả định băng thông."
+                )
+                print(err_msg)
+                raise ValueError(err_msg)
+
+            bw_str = prof.get("bandwidth")
+            bw_val = None
+            if isinstance(bw_str, str):
+                s = bw_str.upper().replace("MBPS", "").replace("M", "").strip()
+                try:
+                    bw_val = float(s)
+                except ValueError:
+                    pass
+            elif isinstance(bw_str, (int, float)):
+                bw_val = float(bw_str)
+
+            if bw_val is None or bw_val <= 0:
+                err_msg = (
+                    f"[Ryu SDN Controller CRITICAL ERROR] Băng thông '{bw_str}' của liên kết s{u} <-> s{v} không hợp lệ! "
+                    "Hệ thống TỪ CHỐI silent fallback."
+                )
+                print(err_msg)
+                raise ValueError(err_msg)
+
+            cost = max(1, int(self.reference_bandwidth_mbps / bw_val))
+            self.link_costs[(u, v)] = cost
+
+        if not self.links or not self.ip_to_mac:
+            err_msg = (
+                f"[Ryu SDN Controller CRITICAL ERROR] Tệp {loaded_path} bị thiếu mục 'links' hoặc 'devices' hợp lệ! "
+                f"Số host nạp được: {len(self.ip_to_mac)}, số links: {len(self.links)}. "
+                "Không thể khởi động mạng thiếu sơ đồ liên kết."
+            )
+            print(err_msg)
+            raise ValueError(err_msg)
+
+        print(f"[Ryu SDN Controller] ✅ Tải THÀNH CÔNG cấu hình mạng từ: {loaded_path}")
+        print(f"[Ryu SDN Controller] -> Đã nạp {len(self.ip_to_mac)} host (ARP Proxy & Host Locations)")
+        print(f"[Ryu SDN Controller] -> Reference Bandwidth tự động phát hiện: {self.reference_bandwidth_mbps} Mbps")
+        print(f"[Ryu SDN Controller] -> Đã nạp {len(self.links) // 2} links vật lý hai chiều (Dijkstra Weighted Graph)")
+
     def find_path(self, src_dpid, dst_dpid):
-        """Tìm đường đi ngắn nhất giữa 2 switch qua giải thuật BFS."""
+        """
+        Tìm đường đi tối ưu nhất giữa 2 switch qua giải thuật Dijkstra có trọng số băng thông.
+        Trọng số link: Cost = Ref_BW (1000M) / Link_BW.
+        - WAN2 (s16 - 50M) có Cost = 20 (Được ưu tiên chọn làm Tuyến chính Primary Path B)
+        - WAN1 (s15 - 20M) có Cost = 50 (Tuyến phụ Path A)
+        - WAN3 (s17 - 10M) có Cost = 100 (Tuyến dự phòng Backup Path)
+        Triệt tiêu 100% hiện tượng chọn nhầm WAN1 do BFS unweighted.
+        """
         if src_dpid == dst_dpid:
             return [src_dpid]
-        queue = [[src_dpid]]
-        visited = {src_dpid}
-        while queue:
-            path = queue.pop(0)
-            node = path[-1]
-            for (u, v) in self.links:
-                if u == node and v not in visited:
-                    new_path = list(path) + [v]
-                    if v == dst_dpid:
-                        return new_path
-                    visited.add(v)
-                    queue.append(new_path)
+
+        # Priority Queue: (cumulative_cost, hop_count, current_node, path)
+        pq = [(0, 0, src_dpid, [src_dpid])]
+        best_cost = {src_dpid: 0}
+
+        # Xây dựng danh sách kề (adjacency map) từ các link đang hoạt động
+        adj = {}
+        for (u, v) in self.links:
+            if u not in adj:
+                adj[u] = []
+            adj[u].append(v)
+
+        while pq:
+            cost, hops, curr, path = heapq.heappop(pq)
+
+            if curr == dst_dpid:
+                return path
+
+            if cost > best_cost.get(curr, float('inf')):
+                continue
+
+            for neighbor in adj.get(curr, []):
+                if (curr, neighbor) not in self.links:
+                    continue
+                edge_cost = self.link_costs.get((curr, neighbor), 1)
+                new_cost = cost + edge_cost
+
+                if new_cost < best_cost.get(neighbor, float('inf')):
+                    best_cost[neighbor] = new_cost
+                    heapq.heappush(pq, (new_cost, hops + 1, neighbor, path + [neighbor]))
+
         return None
 
     def add_flow(self, datapath, priority, match, actions, idle_timeout=0, hard_timeout=0, buffer_id=None):
@@ -371,8 +489,13 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             dst=dst_mac,
             src=src_mac
         ))
-        # Payload gồm: src_dpid (int32), dst_dpid (int32), seq (int32), timestamp (double 64-bit)
-        payload = struct.pack('!iiid', src_dpid, dst_dpid, seq, time.time())
+        # Payload gồm 4 trường nhị phân theo self.PROBE_PAYLOAD_FMT ('!iiid'):
+        # 1. src_dpid (int32 - 4 bytes)
+        # 2. dst_dpid (int32 - 4 bytes)
+        # 3. seq (int32 - 4 bytes)
+        # 4. timestamp (double 64-bit - 8 bytes)
+        # => Tổng kích thước: 4 + 4 + 4 + 8 = 20 bytes (self.PROBE_PAYLOAD_SIZE, chuẩn nhị phân)
+        payload = struct.pack(self.PROBE_PAYLOAD_FMT, src_dpid, dst_dpid, seq, time.time())
         pkt.add_protocol(payload)
         pkt.serialize()
         return pkt.data
@@ -450,14 +573,16 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             ofproto = datapath.ofproto
             parser = datapath.ofproto_parser
             dpid = datapath.id
+            norm_dpid = _normalize_dpid(dpid)
 
             self.datapaths[dpid] = datapath
+            self.datapaths[norm_dpid] = datapath
 
             # Table-miss Flow Entry (Priority 0): Gửi gói chưa khớp về Controller
             match = parser.OFPMatch()
             actions = [parser.OFPActionOutput(ofproto.OFPP_CONTROLLER, ofproto.OFPCML_NO_BUFFER)]
             self.add_flow(datapath, priority=0, match=match, actions=actions)
-            print(f"[SDN Controller] Switch dpid={dpid} đã gia nhập mạng thành công.")
+            print(f"[SDN Controller] Switch dpid={dpid} (norm={norm_dpid}) đã gia nhập mạng thành công.")
 
         @set_ev_cls(ofp_event.EventOFPPacketIn, MAIN_DISPATCHER)
         def _packet_in_handler(self, ev):
@@ -481,9 +606,17 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             # XỬ LÝ GÓI ACTIVE PROBE (RTT & LOSS MEASUREMENT)
             if eth.ethertype == self.PROBE_ETHERTYPE:
                 try:
-                    payload = msg.data[14:]  # Skip Ethernet header (14 bytes)
-                    if len(payload) >= 20:
-                        src_dp, dst_dp, seq, sent_time = struct.unpack('!iiid', payload[:20])
+                    payload = msg.data[14:]  # Bỏ qua Ethernet header chuẩn (14 bytes)
+
+                    # [GIẢI THÍCH CON SỐ 20 - KÍCH THƯỚC BYTE NHỊ PHÂN]:
+                    # Format '!iiid' có kích thước đúng bằng 20 bytes (self.PROBE_PAYLOAD_SIZE):
+                    # - 3 số nguyên 32-bit (src_dp, dst_dp, seq): 3 * 4 = 12 bytes
+                    # - 1 số thực timestamp 64-bit: 8 bytes
+                    # -> Điều kiện >= self.PROBE_PAYLOAD_SIZE để bảo vệ buffer, tránh crash struct.unpack
+                    if len(payload) >= self.PROBE_PAYLOAD_SIZE:
+                        src_dp, dst_dp, seq, sent_time = struct.unpack(
+                            self.PROBE_PAYLOAD_FMT, payload[:self.PROBE_PAYLOAD_SIZE]
+                        )
                         recv_time = time.time()
                         rtt_ms = round((recv_time - sent_time) * 1000.0, 2)
                         
@@ -494,8 +627,15 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                             stat["recv"] += 1
                             stat["last_rtt_ms"] = rtt_ms
                             stat["rtt_list"].append(rtt_ms)
-                            if len(stat["rtt_list"]) > 20:
+
+                            # [GIẢI THÍCH CON SỐ 20 - CỬA SỔ TRƯỢT SLIDING WINDOW]:
+                            # Chu kỳ thăm dò là 3 giây/lần.
+                            # Giữ lại 20 mẫu RTT gần nhất (self.RTT_WINDOW_SIZE) tương đương cửa sổ quan sát
+                            # trong 60 giây gần nhất (20 * 3s = 60s) để tính Moving Average (avg_rtt_ms) ổn định,
+                            # tránh biến động giật cục. Mẫu thứ 21 tới thì pop(0) mẫu cũ nhất.
+                            if len(stat["rtt_list"]) > self.RTT_WINDOW_SIZE:
                                 stat["rtt_list"].pop(0)
+
                             stat["avg_rtt_ms"] = round(sum(stat["rtt_list"]) / float(len(stat["rtt_list"])), 2)
                             sent = stat.get("sent", 1)
                             stat["loss_pct"] = round(max(0.0, (sent - stat["recv"]) / float(sent) * 100.0), 2)
@@ -508,7 +648,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
             dst = eth.dst
             src = eth.src
-            dpid = datapath.id
+            dpid = _normalize_dpid(datapath.id)
 
             # Học và cập nhật vị trí host linh hoạt (hỗ trợ cả host mới xuất hiện lẫn host đổi cổng / Roaming)
             self.host_locations[src] = (dpid, in_port)
@@ -628,23 +768,29 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     affected_links.append((u, v))
 
             if link_status == "DOWN":
-                # ĐỨT CÁP: Gỡ liên kết khỏi self.links
+                # ĐỨT CÁP: Gỡ liên kết khỏi self.links và self.link_costs
                 for (u, v) in affected_links:
                     print(f"[SDN Topology Alert] Phát hiện ĐỨT CÁP giữa Switch s{u} và Switch s{v}!")
                     # Xóa cả 2 chiều liên kết khỏi đồ thị định tuyến
                     self.links.pop((u, v), None)
                     self.links.pop((v, u), None)
+                    self.link_costs.pop((u, v), None)
+                    self.link_costs.pop((v, u), None)
                     # Xóa các flow đang chạy qua liên kết này và kích hoạt Instant Failover Reroute
                     self.delete_flows_for_link(u, v)
 
             elif link_status == "UP":
-                # KHÔI PHỤC CÁP: Phục hồi lại liên kết vào self.links
+                # KHÔI PHỤC CÁP: Phục hồi lại liên kết vào self.links và self.link_costs
                 for (u, v) in affected_links:
                     print(f"[SDN Topology Recovery] Cáp giữa Switch s{u} và Switch s{v} đã KHÔI PHỤC thành công!")
                     if (u, v) in self.original_links:
                         self.links[(u, v)] = self.original_links[(u, v)]
                     if (v, u) in self.original_links:
                         self.links[(v, u)] = self.original_links[(v, u)]
+                    if (u, v) in self.original_link_costs:
+                        self.link_costs[(u, v)] = self.original_link_costs[(u, v)]
+                    if (v, u) in self.original_link_costs:
+                        self.link_costs[(v, u)] = self.original_link_costs[(v, u)]
 
 
 if __name__ == "__main__":

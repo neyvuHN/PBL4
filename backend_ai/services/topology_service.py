@@ -83,13 +83,13 @@ class TopologyService:
                     try:
                         int_hex = int(d_raw, 16)
                         self.devices_by_dpid[f"{int_hex:016x}"] = dev_entry
-                        self.devices_by_dpid[f"{int_hex:016d}"] = dev_entry
+                        self.devices_by_dpid[str(int_hex)] = dev_entry
                     except Exception:
                         pass
                 elif dev_key.isdigit():
                     int_val = int(dev_key)
-                    self.devices_by_dpid[f"{int_val:016d}"] = dev_entry
                     self.devices_by_dpid[f"{int_val:016x}"] = dev_entry
+                    self.devices_by_dpid[str(int_val)] = dev_entry
 
                 # Chỉ mục theo mac / ip (nếu là host)
                 if "mac" in dev_info:
@@ -160,17 +160,22 @@ class TopologyService:
         ip: Optional[str] = None
     ) -> Optional[Dict[str, Any]]:
         """Tra cứu Metadata cho thiết bị dựa trên DPID phần cứng trước, sau đó tới node_id, MAC, IP."""
-        # 1. DPID là định danh phần cứng duy nhất và chính xác nhất từ Ryu OpenFlow (0000000000000001..0017)
+        # 1. DPID là định danh phần cứng duy nhất và chính xác nhất từ Ryu OpenFlow (0000000000000001..0011)
         if dpid:
-            d_clean = dpid.lower().strip()
+            d_clean = str(dpid).lower().strip()
             if d_clean in self.devices_by_dpid:
                 return self.devices_by_dpid[d_clean]
-            # Thử strip số 0: vd '0000000000000010' -> '10' -> dev '10' (s10)
-            suffix = d_clean.lstrip("0") or "0"
-            if suffix in self.devices_by_id:
-                return self.devices_by_id[suffix]
-            if f"s{suffix}" in self.devices_by_id:
-                return self.devices_by_id[f"s{suffix}"]
+            try:
+                int_dp = int(d_clean, 16)
+                hex_16 = f"{int_dp:016x}"
+                if hex_16 in self.devices_by_dpid:
+                    return self.devices_by_dpid[hex_16]
+                if str(int_dp) in self.devices_by_id:
+                    return self.devices_by_id[str(int_dp)]
+                if f"s{int_dp}" in self.devices_by_id:
+                    return self.devices_by_id[f"s{int_dp}"]
+            except ValueError:
+                pass
 
         # 2. Tra cứu theo node_id chuẩn (vd: 's1', 's10', 's17', 'h_web1')
         nid = node_id.lower().strip() if node_id else ""
@@ -347,8 +352,14 @@ class TopologyService:
                 attached_dpid = h.get("attached_dpid", "")
                 sw_target = (meta.get("attached_switch") if meta and meta.get("attached_switch") else None) or sw_id_map.get(attached_dpid) or sw_id_map.get(h_sw, h_sw)
 
-                # Đọc lưu lượng thực tế đo được trên cổng switch mà host kết nối vào
-                host_traffic = self.monitor.get_port_bandwidth(attached_dpid, h_port) if self.monitor and attached_dpid else 0.0
+                # Đọc lưu lượng thực tế đo được trên cổng switch mà host kết nối vào (dùng target_dpid đảm bảo luôn có khóa tra cứu)
+                target_dpid = attached_dpid or sw_target or h_sw
+                raw_host_traffic = self.monitor.get_port_bandwidth(target_dpid, h_port) if self.monitor and target_dpid else 0.0
+                try:
+                    host_traffic = float(raw_host_traffic)
+                except (ValueError, TypeError):
+                    host_traffic = 0.0
+
                 is_host_unconf = node_entry.get("is_unconfigured", False)
                 host_link_status = "FALLBACK_DEFAULT" if is_host_unconf else "CONFIGURED"
                 host_link_warn = f"Liên kết tới Host chưa định danh '{host_id}'." if is_host_unconf else None
@@ -448,7 +459,10 @@ class TopologyService:
             # Đọc lưu lượng đo đạc thực tế từ Switch Port Stats (nếu có)
             port_bw_src = self.monitor.get_port_bandwidth(src_dpid, src_port) if self.monitor else 0.0
             port_bw_dst = self.monitor.get_port_bandwidth(dst_dpid, dst_port) if self.monitor else 0.0
-            measured_bw = max(port_bw_src, port_bw_dst)
+            try:
+                measured_bw = float(max(float(port_bw_src), float(port_bw_dst)))
+            except (ValueError, TypeError):
+                measured_bw = 0.0
 
             # Đọc chỉ số đo đạc thực tế RTT và Loss từ Active Probing Engine
             probe_report = self.monitor.get_active_probe_metrics() if self.monitor else {}
@@ -478,7 +492,8 @@ class TopologyService:
         links.extend(host_to_switch_links)
 
         # 5. Lần vết đường chuyển tiếp động bằng FlowPathTracer (Flow-rule-guided Traversal)
-        active_flow = self.path_tracer.trace_flow_path(
+        # Hỗ trợ Dynamic Multi-Flow Path Tracing cho tất cả các vùng: Remote Site A, Remote Site B, DMZ
+        active_flow_a = self.path_tracer.trace_flow_path(
             source_id=self.default_source_id,
             target_id=self.default_target_id,
             nodes=nodes,
@@ -486,27 +501,54 @@ class TopologyService:
             target_ip=DEFAULT_TARGET_SERVER_IP,
             active_path=active_path
         )
-        active_flow_paths = [active_flow]
+        active_flow_paths = [active_flow_a]
 
-        # Ánh xạ lưu lượng luồng hoạt động lên các liên kết tương ứng trên đường đi
-        active_pair_keys = set()
-        for step in active_flow.get("links", []):
-            u_node = step.get("from", "")
-            v_node = step.get("to", "")
-            active_pair_keys.add(f"{u_node}-{v_node}")
-            active_pair_keys.add(f"{v_node}-{u_node}")
+        # Kiểm tra và lần vết bổ sung luồng từ Remote Site B (h_b1 / h_traf_b) khi có traffic thực tế
+        has_b_traffic = any(
+            float(lk.get("current_traffic_mbps", 0.0) or 0.0) > 0.1
+            for lk in links
+            if any(k in (lk.get("source", ""), lk.get("target", "")) for k in ("h_b1", "h_b2", "h_traf_b", "s13", "s14"))
+        )
+        if has_b_traffic:
+            active_flow_b = self.path_tracer.trace_flow_path(
+                source_id="h_b1",
+                target_id=self.default_target_id,
+                nodes=nodes,
+                links=links,
+                target_ip=DEFAULT_TARGET_SERVER_IP,
+                active_path=active_path
+            )
+            # Đặt màu đặc trưng cho Remote Site B (Tím #a855f7 hoặc Cam #f97316 nếu đi Backup)
+            active_flow_b["highlight_color"] = "#f97316" if "s17" in active_flow_b.get("path_nodes", []) else "#a855f7"
+            active_flow_paths.append(active_flow_b)
 
+        # Kiểm tra và lần vết bổ sung luồng từ DMZ / Internet Edge (ext_traf / ext_usr) khi có traffic thực tế
+        has_dmz_traffic = any(
+            float(lk.get("current_traffic_mbps", 0.0) or 0.0) > 0.1
+            for lk in links
+            if any(k in (lk.get("source", ""), lk.get("target", "")) for k in ("ext_usr", "ext_traf", "s1", "s2", "s3", "s4", "s5"))
+        )
+        if has_dmz_traffic:
+            active_flow_dmz = self.path_tracer.trace_flow_path(
+                source_id="ext_traf",
+                target_id=self.default_target_id,
+                nodes=nodes,
+                links=links,
+                target_ip=DEFAULT_TARGET_SERVER_IP,
+                active_path=active_path
+            )
+            active_flow_dmz["highlight_color"] = "#06b6d4"
+            active_flow_paths.append(active_flow_dmz)
+
+        # Tính toán trạng thái nghẽn liên kết (is_congested) TUYỆT ĐỐI dựa trên dữ liệu đo đạc thực tế per-port
+        # Triệt tiêu 100% việc gán đè băng thông ảo (Silent Fallback Overwrite) vào các link
         for lk_entry in links:
-            s_name = lk_entry.get("source", "")
-            t_name = lk_entry.get("target", "")
-            is_in_path = f"{s_name}-{t_name}" in active_pair_keys or f"{t_name}-{s_name}" in active_pair_keys
-
-            # Nếu chưa có đo đạc per-port mà đang có traffic tổng thể, gán cho các link trên đường đi active
-            if lk_entry["current_traffic_mbps"] == 0.0 and is_in_path and current_bandwidth > 0:
-                lk_entry["current_traffic_mbps"] = round(current_bandwidth, 1)
-
             cap_numeric = self.parse_capacity_mbps(lk_entry.get("capacity"))
-            lk_entry["is_congested"] = (lk_entry["current_traffic_mbps"] >= cap_numeric * self.congestion_threshold) if cap_numeric > 0 else False
+            try:
+                cur_traffic = float(lk_entry.get("current_traffic_mbps", 0.0) or 0.0)
+            except (ValueError, TypeError):
+                cur_traffic = 0.0
+            lk_entry["is_congested"] = (cur_traffic >= cap_numeric * self.congestion_threshold) if cap_numeric > 0 else False
 
         # 6. Tính toán tải thực tế (load_percent) động cho tất cả các Switch và Host
         # Tải của node phản ánh lưu lượng đỉnh (Peak Throughput) chia cho dung lượng tối đa của các liên kết kết nối vào node

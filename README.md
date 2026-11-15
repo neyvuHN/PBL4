@@ -5,6 +5,8 @@
 
 ---
 
+**NHỚ FIX LẠI CÁCH TÌM ĐƯỜNG ĐI GIỮA CÁC NODE BẰNG DYNAMIC TRAFFIC ENGINEERING: ở file mine/Roadmap_AI_Traffic_Engineering**
+
 ## 📌 Sơ Đồ Cấu Trúc Dự Án (5 Phân Hệ Chuyên Biệt)
 
 Dự án được chuẩn hóa và phân chia thành **5 phân hệ chức năng riêng biệt** giúp tối ưu hóa làm việc nhóm và bảo trì:
