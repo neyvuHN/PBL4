@@ -97,12 +97,12 @@ class TopologyService:
                 if "ip" in dev_info:
                     self.devices_by_ip[dev_info["ip"].strip()] = dev_entry
 
-            # Tự động xác định ID của source và target chuẩn từ network/config.py
-            self.default_source_id = "h_traf_a"
+            # Tự động xác định ID của source và target chuẩn (ưu tiên h_a1 đại diện nhân viên doanh nghiệp)
+            self.default_source_id = "h_a1"
             self.default_target_id = "h_web1"
             for dev_key, dev_info in self.devices_by_id.items():
                 dev_ip = dev_info.get("ip", "")
-                if dev_ip == DEFAULT_SURGE_HOST_IP:
+                if dev_ip == "10.0.5.10":
                     self.default_source_id = dev_info.get("meta_id", dev_key)
                 elif dev_ip == DEFAULT_TARGET_SERVER_IP:
                     self.default_target_id = dev_info.get("meta_id", dev_key)
@@ -190,7 +190,9 @@ class TopologyService:
         self,
         active_path: str = "PRIMARY",
         current_bandwidth: float = 0.0,
-        force_refresh: bool = False
+        force_refresh: bool = False,
+        active_flows: Optional[List[Dict[str, Any]]] = None,
+        down_links: Optional[List[List[str]]] = None
     ) -> Dict[str, Any]:
         """
         Hợp nhất đồ thị mạng thô từ Controller với Metadata để tạo payload chuẩn cho API:
@@ -476,31 +478,82 @@ class TopologyService:
         links.extend(host_to_switch_links)
 
         # 5. Lần vết đường chuyển tiếp động bằng FlowPathTracer (Flow-rule-guided Traversal)
-        active_flow = self.path_tracer.trace_flow_path(
-            source_id=self.default_source_id,
-            target_id=self.default_target_id,
-            nodes=nodes,
-            links=links,
-            target_ip=DEFAULT_TARGET_SERVER_IP,
-            active_path=active_path
-        )
-        active_flow_paths = [active_flow]
+        active_flow_paths = []
+        flow_rate_map: Dict[str, float] = {}
+
+        if active_flows:
+            for f_info in active_flows:
+                src_id = f_info.get("source") or f_info.get("src") or self.default_source_id
+                target_ip = f_info.get("dst_ip") or DEFAULT_TARGET_SERVER_IP
+                tgt_id = f_info.get("target") or f_info.get("dst")
+                if not tgt_id and target_ip:
+                    tgt_id = self.devices_by_ip.get(target_ip, {}).get("meta_id")
+                if not tgt_id:
+                    tgt_id = self.default_target_id
+                rate = float(f_info.get("rate_mbps", 10.0))
+
+                flow_traced = self.path_tracer.trace_flow_path(
+                    source_id=src_id,
+                    target_id=tgt_id,
+                    nodes=nodes,
+                    links=links,
+                    target_ip=target_ip,
+                    active_path=active_path
+                )
+                if flow_traced and flow_traced.get("links"):
+                    active_flow_paths.append(flow_traced)
+                    for step in flow_traced.get("links", []):
+                        u_node = step.get("from", "")
+                        v_node = step.get("to", "")
+                        flow_rate_map[f"{u_node}-{v_node}"] = flow_rate_map.get(f"{u_node}-{v_node}", 0.0) + rate
+                        flow_rate_map[f"{v_node}-{u_node}"] = flow_rate_map.get(f"{v_node}-{u_node}", 0.0) + rate
+
+        # Chỉ tạo fallback path nếu không có danh sách active_flows chỉ định (ví dụ: chạy standalone test khi active_flows is None)
+        if not active_flow_paths and active_flows is None:
+            active_flow = self.path_tracer.trace_flow_path(
+                source_id=self.default_source_id,
+                target_id=self.default_target_id,
+                nodes=nodes,
+                links=links,
+                target_ip=DEFAULT_TARGET_SERVER_IP,
+                active_path=active_path
+            )
+            if active_flow and active_flow.get("links"):
+                active_flow_paths = [active_flow]
 
         # Ánh xạ lưu lượng luồng hoạt động lên các liên kết tương ứng trên đường đi
         active_pair_keys = set()
-        for step in active_flow.get("links", []):
-            u_node = step.get("from", "")
-            v_node = step.get("to", "")
-            active_pair_keys.add(f"{u_node}-{v_node}")
-            active_pair_keys.add(f"{v_node}-{u_node}")
+        for af in active_flow_paths:
+            for step in af.get("links", []):
+                u_node = step.get("from", "")
+                v_node = step.get("to", "")
+                active_pair_keys.add(f"{u_node}-{v_node}")
+                active_pair_keys.add(f"{v_node}-{u_node}")
+
+        down_pairs = set()
+        if down_links:
+            for d_pair in down_links:
+                if len(d_pair) >= 2:
+                    down_pairs.add(f"{d_pair[0]}-{d_pair[1]}")
+                    down_pairs.add(f"{d_pair[1]}-{d_pair[0]}")
 
         for lk_entry in links:
             s_name = lk_entry.get("source", "")
             t_name = lk_entry.get("target", "")
-            is_in_path = f"{s_name}-{t_name}" in active_pair_keys or f"{t_name}-{s_name}" in active_pair_keys
+            pair = f"{s_name}-{t_name}"
+            is_in_path = pair in active_pair_keys or f"{t_name}-{s_name}" in active_pair_keys
 
-            # Nếu chưa có đo đạc per-port mà đang có traffic tổng thể, gán cho các link trên đường đi active
-            if lk_entry["current_traffic_mbps"] == 0.0 and is_in_path and current_bandwidth > 0:
+            # Xử lý sự cố đứt cáp vật lý (Link Down)
+            if pair in down_pairs or f"{t_name}-{s_name}" in down_pairs:
+                lk_entry["status"] = "down"
+                lk_entry["is_down"] = True
+                lk_entry["current_traffic_mbps"] = 0.0
+                lk_entry["is_congested"] = False
+                continue
+
+            if pair in flow_rate_map:
+                lk_entry["current_traffic_mbps"] = round(flow_rate_map[pair], 1)
+            elif is_in_path and current_bandwidth > 0 and lk_entry["current_traffic_mbps"] == 0.0:
                 lk_entry["current_traffic_mbps"] = round(current_bandwidth, 1)
 
             cap_numeric = self.parse_capacity_mbps(lk_entry.get("capacity"))

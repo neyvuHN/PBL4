@@ -69,6 +69,28 @@ class FlowPathTracer:
 
         return None
 
+    def _bfs_path(self, start: str, goal: str, adj: Dict[str, List[str]], active_path: str = "PRIMARY") -> List[str]:
+        """Tìm đường đi ngắn nhất giữa start và goal bằng giải thuật BFS, ưu tiên tuyến WAN theo active_path."""
+        if start == goal:
+            return [start]
+        queue = [[start]]
+        visited = {start}
+        while queue:
+            path = queue.pop(0)
+            u = path[-1]
+            raw_neighbors = list(adj.get(u, []))
+            # Sắp xếp thứ tự ưu tiên switch WAN
+            if u in ("s12", "s14"):
+                pref = "s17" if active_path == "BACKUP" else "s16"
+                raw_neighbors.sort(key=lambda n: 0 if n == pref else (1 if n == "s15" else 2))
+            for v in raw_neighbors:
+                if v == goal:
+                    return path + [v]
+                if v not in visited:
+                    visited.add(v)
+                    queue.append(path + [v])
+        return []
+
     def trace_flow_path(
         self,
         source_id: str,
@@ -218,6 +240,14 @@ class FlowPathTracer:
         if current_sw == egress_switch and egress_switch != target_id:
             path_steps.append({"from": egress_switch, "to": target_id})
             path_nodes.append(target_id)
+
+        # Nếu chưa tới được target_id (ví dụ chưa có FlowMod hoặc luồng đa vùng phức tạp),
+        # sử dụng giải thuật BFS toàn diện để tìm đường đi ngắn nhất chuẩn xác
+        if path_nodes[-1] != target_id:
+            bfs_nodes = self._bfs_path(source_id, target_id, graph_adj, active_path=active_path)
+            if bfs_nodes and len(bfs_nodes) >= 2:
+                path_nodes = bfs_nodes
+                path_steps = [{"from": bfs_nodes[i], "to": bfs_nodes[i + 1]} for i in range(len(bfs_nodes) - 1)]
 
         # Đánh giá trạng thái tuyến (State & Color)
         is_backup = "s17" in path_nodes

@@ -258,6 +258,7 @@ def create_topology(scenario_path: str = None, seed: int = None, headless: bool 
     info(f'*** Đã kết nối thành công tới Ryu SDN Controller tại {CONTROLLER_IP}:{CONTROLLER_PORT}\n')
 
     # Nếu có kịch bản YAML, khởi chạy ScenarioEngine
+    engine = None
     if args.scenario:
         try:
             from network.scenario_engine import ScenarioEngine
@@ -275,6 +276,13 @@ def create_topology(scenario_path: str = None, seed: int = None, headless: bool 
         except Exception as e:
             info(f'*** [LỖI] Không thể chạy Scenario Engine: {e}\n')
             CLI(net)
+        finally:
+            if engine:
+                info('*** Dọn dẹp Scenario Engine và reset telemetry...\n')
+                try:
+                    engine.cleanup(net=net)
+                except Exception:
+                    pass
     else:
         info('*** Bắt đầu CLI giao diện Mininet...\n')
         CLI(net)

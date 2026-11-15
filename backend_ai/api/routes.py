@@ -51,6 +51,8 @@ system_state = {
     "surge_active": False,
     "surge_threshold_ratio": policy_engine.surge_threshold_ratio,
     "top_flows": [],
+    "active_flows": [],
+    "down_links": [],
     "history": [0.0] * 5
 }
 
@@ -129,6 +131,8 @@ async def ryu_polling_loop():
                     system_state["current_bandwidth"] = 0.0
                     system_state["predicted_bandwidth"] = 0.0
                     system_state["packet_loss"] = 0.0
+                    system_state["active_flows"] = []
+                    system_state["down_links"] = []
                     log_counter += 1
                     if log_counter % 4 == 0:  # In cảnh báo chưa kết nối Ryu mỗi 2 giây
                         print("[Backend Telemetry] Warning: Ryu Controller (http://localhost:8080) not connected yet.", flush=True)
@@ -175,7 +179,9 @@ def get_network_topology(force_refresh: bool = False):
     topo = topology_service.get_unified_topology(
         active_path=system_state["active_path"],
         current_bandwidth=system_state["current_bandwidth"],
-        force_refresh=force_refresh
+        force_refresh=force_refresh,
+        active_flows=system_state.get("active_flows"),
+        down_links=system_state.get("down_links")
     )
     return topo
 
@@ -193,6 +199,10 @@ def receive_telemetry(telemetry: TelemetryData):
     system_state["latency_ms"] = telemetry.latency_ms
     system_state["packet_loss"] = telemetry.packet_loss
     system_state["active_path"] = telemetry.active_path
+    if telemetry.active_flows is not None:
+        system_state["active_flows"] = telemetry.active_flows
+    if telemetry.down_links is not None:
+        system_state["down_links"] = telemetry.down_links
 
     # Cập nhật chuỗi lịch sử để đưa vào AI Predictor
     system_state["history"].append(telemetry.bandwidth_mbps)

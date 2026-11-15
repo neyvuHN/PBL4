@@ -14,6 +14,8 @@ class TelemetryData(BaseModel):
     latency_ms: float = Field(default=12.0, description="Độ trễ phản hồi (ms)")
     packet_loss: float = Field(default=0.01, description="Tỷ lệ mất gói (0.0 - 1.0)")
     active_path: str = Field(default="PRIMARY", description="Tuyến đường đang dùng (PRIMARY/BACKUP)")
+    active_flows: Optional[List[Dict[str, Any]]] = Field(default=None, description="Danh sách các luồng đang hoạt động danh định")
+    down_links: Optional[List[List[str]]] = Field(default=None, description="Danh sách các liên kết bị ngắt kết nối vật lý (Link Down)")
     timestamp: Optional[float] = Field(default=None, description="Unix timestamp đo đạc")
 
 
