@@ -6,42 +6,49 @@
       "display_name": "DMZ / Internet Edge",
       "order": 1,
       "color_theme": "blue",
+      "color_hex": "#06b6d4",
       "description": "Vùng biên tiếp nhận lưu lượng từ người dùng Internet và Firewall"
     },
     "REMOTE_A": {
       "display_name": "Remote Branch Site A",
       "order": 2,
       "color_theme": "emerald",
+      "color_hex": "#10b981",
       "description": "Chi nhánh A bao gồm máy trạm nhân viên và nguồn traffic spike"
     },
     "REMOTE_B": {
       "display_name": "Remote Branch Site B",
       "order": 2,
       "color_theme": "purple",
+      "color_hex": "#a855f7",
       "description": "Chi nhánh B phụ trách khối văn phòng phụ trợ"
     },
     "WAN": {
       "display_name": "SDN Multipath WAN",
       "order": 3,
       "color_theme": "amber",
+      "color_hex": "#f59e0b",
       "description": "Hạ tầng truyền dẫn liên kết chi nhánh với trung tâm dữ liệu"
     },
     "MAIN_OFFICE": {
       "display_name": "Main Site Core LAN",
       "order": 4,
       "color_theme": "indigo",
+      "color_hex": "#6366f1",
       "description": "Mạng lõi trụ sở chính và các phòng ban HR, Sales, IT"
     },
     "DATA_CENTER": {
       "display_name": "Enterprise Data Center",
       "order": 5,
       "color_theme": "cyan",
+      "color_hex": "#3b82f6",
       "description": "Khu vực máy chủ ứng dụng, ERP, Database nội bộ"
     },
     "UNASSIGNED": {
       "display_name": "Discovered / Unassigned Zone",
       "order": 6,
       "color_theme": "gray",
+      "color_hex": "#64748b",
       "description": "Vùng đệm chứa các thiết bị mới tự động phát hiện chưa phân loại"
     }
   },

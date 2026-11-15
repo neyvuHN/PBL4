@@ -9,7 +9,6 @@ import json
 import time
 from typing import Dict, Any, List, Optional, Tuple
 from controller.monitor import ControllerMonitor
-from backend_ai.services.path_tracer import FlowPathTracer
 from network.config import DEFAULT_SURGE_HOST_IP, DEFAULT_TARGET_SERVER_IP, SURGE_THRESHOLD_UTILIZATION
 
 
@@ -27,7 +26,6 @@ class TopologyService:
 
         self.metadata_path = metadata_path
         self.monitor = monitor or ControllerMonitor()
-        self.path_tracer = FlowPathTracer(monitor=self.monitor)
         self.metadata: Dict[str, Any] = {}
         self.devices_by_id: Dict[str, Any] = {}
         self.devices_by_dpid: Dict[str, Any] = {}
@@ -97,9 +95,9 @@ class TopologyService:
                 if "ip" in dev_info:
                     self.devices_by_ip[dev_info["ip"].strip()] = dev_entry
 
-            # Tự động xác định ID của source và target chuẩn từ network/config.py
-            self.default_source_id = "h_traf_a"
-            self.default_target_id = "h_web1"
+            # Tự động xác định ID của source và target chuẩn từ network/config.py (Tuyệt đối không gán cứng chuỗi fallback)
+            self.default_source_id = None
+            self.default_target_id = None
             for dev_key, dev_info in self.devices_by_id.items():
                 dev_ip = dev_info.get("ip", "")
                 if dev_ip == DEFAULT_SURGE_HOST_IP:
@@ -292,8 +290,12 @@ class TopologyService:
         # 3. Xử lý Host Nodes (từ raw_topo['hosts'])
         raw_hosts = raw_topo.get("hosts", [])
         if len(raw_hosts) == 0:
-            # Fallback danh sách host nếu Ryu chưa nạp rest_topology hoặc chưa thu thập được ARP
-            raw_hosts = self.monitor.get_default_fallback_topology().get("hosts", [])
+            warn_msg = (
+                "CẢNH BÁO THIẾU DỮ LIỆU HOST: Ryu Controller chưa phát hiện Host nào qua ARP snooping "
+                "(hoặc chưa kết nối). Hệ thống TỪ CHỐI nạp host giả lập theo Principle VIII."
+            )
+            warnings.append(warn_msg)
+            print(f"[TopologyService WARNING] {warn_msg}")
 
         host_to_switch_links = []
         for h in raw_hosts:
@@ -383,8 +385,12 @@ class TopologyService:
         # 4. Xử lý Inter-switch Links (từ raw_topo['links'])
         raw_links = raw_topo.get("links", [])
         if len(raw_links) == 0:
-            # Fallback inter-switch links nếu Ryu chạy ở chế độ ofctl_rest mà chưa load rest_topology
-            raw_links = self.monitor.get_default_fallback_topology().get("links", [])
+            warn_msg = (
+                "CẢNH BÁO THIẾU LIÊN KẾT: Ryu Controller chưa phát hiện liên kết Inter-switch nào qua LLDP "
+                "(hoặc chưa nạp module rest_topology). Hệ thống TỪ CHỐI nạp liên kết giả lập theo Principle VIII."
+            )
+            warnings.append(warn_msg)
+            print(f"[TopologyService WARNING] {warn_msg}")
 
         seen_pairs = set()
         for lk in raw_links:
@@ -491,54 +497,77 @@ class TopologyService:
         # Gộp cả host-to-switch links vào đồ thị tổng thể
         links.extend(host_to_switch_links)
 
-        # 5. Lần vết đường chuyển tiếp động bằng FlowPathTracer (Flow-rule-guided Traversal)
-        # Hỗ trợ Dynamic Multi-Flow Path Tracing cho tất cả các vùng: Remote Site A, Remote Site B, DMZ
-        active_flow_a = self.path_tracer.trace_flow_path(
-            source_id=self.default_source_id,
-            target_id=self.default_target_id,
-            nodes=nodes,
-            links=links,
-            target_ip=DEFAULT_TARGET_SERVER_IP,
-            active_path=active_path
-        )
-        active_flow_paths = [active_flow_a]
+        # 5. Xác định các luồng chuyển tiếp đang hoạt động (Active Forwarding Paths)
+        # NGUYÊN TẮC KIẾN TRÚC SDN CHUẨN: Controller-Authoritative Routing
+        # Ưu tiên đọc trực tiếp danh sách các tuyến đường do Ryu Controller cài đặt xuống switch (/v1.0/topology/active_routes).
+        # Đây là Single Source of Truth của toàn mạng, triệt tiêu hoàn toàn nhu cầu dò ngược hop-by-hop.
+        active_flow_paths: List[Dict[str, Any]] = []
+        node_map = {n["id"]: n for n in nodes}
 
-        # Kiểm tra và lần vết bổ sung luồng từ Remote Site B (h_b1 / h_traf_b) khi có traffic thực tế
-        has_b_traffic = any(
-            float(lk.get("current_traffic_mbps", 0.0) or 0.0) > 0.1
-            for lk in links
-            if any(k in (lk.get("source", ""), lk.get("target", "")) for k in ("h_b1", "h_b2", "h_traf_b", "s13", "s14"))
-        )
-        if has_b_traffic:
-            active_flow_b = self.path_tracer.trace_flow_path(
-                source_id="h_b1",
-                target_id=self.default_target_id,
-                nodes=nodes,
-                links=links,
-                target_ip=DEFAULT_TARGET_SERVER_IP,
-                active_path=active_path
-            )
-            # Đặt màu đặc trưng cho Remote Site B (Tím #a855f7 hoặc Cam #f97316 nếu đi Backup)
-            active_flow_b["highlight_color"] = "#f97316" if "s17" in active_flow_b.get("path_nodes", []) else "#a855f7"
-            active_flow_paths.append(active_flow_b)
+        # Truy vấn các tuyến đường đã cài đặt trực tiếp từ Ryu Controller
+        controller_routes = self.monitor.get_active_routes() if self.monitor else []
 
-        # Kiểm tra và lần vết bổ sung luồng từ DMZ / Internet Edge (ext_traf / ext_usr) khi có traffic thực tế
-        has_dmz_traffic = any(
-            float(lk.get("current_traffic_mbps", 0.0) or 0.0) > 0.1
-            for lk in links
-            if any(k in (lk.get("source", ""), lk.get("target", "")) for k in ("ext_usr", "ext_traf", "s1", "s2", "s3", "s4", "s5"))
-        )
-        if has_dmz_traffic:
-            active_flow_dmz = self.path_tracer.trace_flow_path(
-                source_id="ext_traf",
-                target_id=self.default_target_id,
-                nodes=nodes,
-                links=links,
-                target_ip=DEFAULT_TARGET_SERVER_IP,
-                active_path=active_path
-            )
-            active_flow_dmz["highlight_color"] = "#06b6d4"
-            active_flow_paths.append(active_flow_dmz)
+        if controller_routes:
+            for route_entry in controller_routes:
+                src_mac = str(route_entry.get("src_mac", "")).lower()
+                dst_mac = str(route_entry.get("dst_mac", "")).lower()
+                path_switches = route_entry.get("path_switches", [])
+                if not path_switches and route_entry.get("path_dpids"):
+                    path_switches = [sw_id_map.get(str(d), f"s{d}") for d in route_entry.get("path_dpids", [])]
+
+                # Ánh xạ MAC sang host meta_id từ metadata
+                src_dev = self.devices_by_mac.get(src_mac) or (self.devices_by_ip.get(route_entry.get("src_ip")) if route_entry.get("src_ip") else None)
+                dst_dev = self.devices_by_mac.get(dst_mac) or (self.devices_by_ip.get(route_entry.get("dst_ip")) if route_entry.get("dst_ip") else None)
+
+                src_id = src_dev.get("meta_id") if src_dev else f"host_{src_mac.replace(':', '')[-4:]}"
+                dst_id = dst_dev.get("meta_id") if dst_dev else f"host_{dst_mac.replace(':', '')[-4:]}"
+
+                full_path_nodes = [src_id] + path_switches + [dst_id]
+                full_steps = []
+                for i in range(len(full_path_nodes) - 1):
+                    full_steps.append({"from": full_path_nodes[i], "to": full_path_nodes[i + 1]})
+
+                # Đánh giá xem tuyến đường có đi qua node/link Backup hay không dựa trên metadata
+                is_backup = any(
+                    "backup" in str(node_map.get(n, {}).get("label", "")).lower() or
+                    "backup" in str(node_map.get(n, {}).get("sublabel", "")).lower()
+                    for n in full_path_nodes
+                )
+                if not is_backup:
+                    for step in full_steps:
+                        for lk in links:
+                            if (lk.get("source") == step["from"] and lk.get("target") == step["to"]) or \
+                               (lk.get("source") == step["to"] and lk.get("target") == step["from"]):
+                                if "BACKUP" in str(lk.get("role", "")).upper():
+                                    is_backup = True
+                                    break
+
+                # Lấy mã màu chuẩn trực tiếp từ metadata zones (Không hardcode trong service)
+                src_zone = str(src_dev.get("zone", "")).upper() if src_dev else ""
+                zone_color = self.zones_dict.get(src_zone, {}).get("color_hex", "#3b82f6")
+                highlight_color = "#f97316" if is_backup else zone_color
+
+                active_flow_paths.append({
+                    "flow_id": f"flow_{src_id}_to_{dst_id}",
+                    "source": src_id,
+                    "target": dst_id,
+                    "path_nodes": full_path_nodes,
+                    "links": full_steps,
+                    "state": "REROUTED_BACKUP" if is_backup else "NORMAL_PRIMARY",
+                    "highlight_color": highlight_color,
+                    "used_flow_rules": True
+                })
+        else:
+            # Tuân thủ Principle VIII: Cấm tuyệt đối silent fallback sang path_tracer hay dữ liệu giả lập.
+            # Báo cáo rõ ràng trạng thái: Nếu Controller không kết nối được -> Ghi nhận cảnh báo lỗi.
+            # Nếu Controller kết nối bình thường nhưng chưa có route -> Mạng IDLE (active_flow_paths = []).
+            if self.monitor and not self.monitor.is_connected:
+                err_msg = (
+                    "LỖI KẾT NỐI CONTROLLER: Không thể kết nối tới Ryu REST API (/v1.0/topology/active_routes). "
+                    "Hệ thống không thể lấy danh sách tuyến chuyển tiếp luồng thời gian thực."
+                )
+                warnings.append(err_msg)
+                print(f"[TopologyService ERROR] {err_msg}")
 
         # Tính toán trạng thái nghẽn liên kết (is_congested) TUYỆT ĐỐI dựa trên dữ liệu đo đạc thực tế per-port
         # Triệt tiêu 100% việc gán đè băng thông ảo (Silent Fallback Overwrite) vào các link
@@ -614,18 +643,8 @@ class TopologyService:
                 target_flow = flow
                 break
 
-        # Nếu chưa có flow được lập sẵn trong active_flows, thực hiện trace trực tiếp
-        if not target_flow:
-            target_flow = self.path_tracer.trace_flow_path(
-                source_id=src,
-                target_id=tgt,
-                nodes=topo.get("nodes", []),
-                links=topo.get("links", []),
-                active_path=active_path
-            )
-
         if not target_flow or not target_flow.get("links"):
-            print(f"[TopologyService] [WARNING] Không tìm thấy tuyến đường chuyển tiếp nào giữa {src} và {tgt}.")
+            print(f"[TopologyService WARNING] Tuyến đường giữa '{src}' và '{tgt}' chưa được thiết lập trên SDN Controller (không có trong active_flow_paths).")
             return 0.0, 0.0
 
         # Ánh xạ nhanh thuộc tính của các liên kết

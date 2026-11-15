@@ -140,3 +140,37 @@ docker-compose up --build
 
 - **Web Dashboard NOC**: `http://localhost:3000`
 - **Backend FastAPI Docs**: `http://localhost:8000/docs`
+
+---
+
+## 🌐 Kiến Trúc Tái Hiện Tuyến & Giám Sát Topology (Controller-Authoritative Architecture)
+
+Hệ thống tuân thủ nghiêm ngặt **Hiến chương SDN (Constitution Principle VIII)** về việc cấm tuyệt đối Hardcode, Silent Fallback và Mock Data. Cơ chế hiển thị tuyến đường trên Dashboard được xây dựng theo kiến trúc **Controller-Authoritative Pipeline**:
+
+```mermaid
+flowchart LR
+    subgraph Data_Control_Plane["Tầng Mạng & Điều Khiển SDN"]
+        Host["Host phát lưu lượng"] --> Ryu["Ryu Controller (Weighted Dijkstra)"]
+        Ryu -->|Cài FlowMod| OVS["Switch OVS"]
+        Ryu -->|Lưu tuyến thực tế| Routes["self.installed_routes"]
+    end
+
+    subgraph Management_Plane["Tầng Quản Lý & Trực Quan Hóa (Dashboard)"]
+        Routes -->|REST: /v1.0/topology/active_routes| Monitor["ControllerMonitor"]
+        Monitor --> TopoService["TopologyService (Semantic Resolver)"]
+        Meta["topology_metadata.json (Zones, Profiles, Colors)"] --> TopoService
+        TopoService -->|REST: /api/v1/topology| Canvas["Frontend Topology Canvas"]
+    end
+```
+
+### Nguyên Lý Vận Hành:
+1. **Single Source of Truth (Điểm Tựa Chân Lý Duy Nhất)**:
+   - Ryu Controller là bộ não tính toán đường đi (Weighted Dijkstra) và trực tiếp quản lý bảng `self.installed_routes`.
+   - Ryu xuất endpoint chuẩn: `GET /v1.0/topology/active_routes`.
+2. **Không Dò Ngược Mù Mờ (No Hop-by-Hop Reverse Tracing)**:
+   - Thay vì đi hỏi từng Switch OpenFlow (dễ đứt gãy do race condition hoặc flow timeout), `TopologyService` đọc trực tiếp danh sách tuyến từ Ryu Controller.
+   - Khi mạng IDLE: `active_flow_paths = []`, tuyệt đối không sinh luồng "ma" từ bất kỳ chi nhánh nào.
+   - Khi có lưu lượng: Dashboard vẽ chính xác 100% từng bước nhảy mà Ryu đã cài đặt vào phần cứng.
+3. **Phân Tách Rõ Ràng Cấu Hình & Nghiệp Vụ (Separation of Concerns)**:
+   - Toàn bộ mã màu (`color_hex`), nhãn hiển thị và vai trò liên kết được nạp tự động từ `topology_metadata.json`.
+   - `TopologyService` và `FlowPathTracer` thuần túy xử lý logic nghiệp vụ, không chứa bất kỳ chuỗi ID hay từ điển màu sắc gán cứng nào.

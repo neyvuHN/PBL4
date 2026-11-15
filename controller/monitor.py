@@ -496,6 +496,22 @@ class ControllerMonitor:
         self.last_switches_fetch = now
         return fallback
 
+    def get_active_routes(self) -> List[Dict[str, Any]]:
+        """
+        Lấy danh sách các tuyến đường SDN thực tế do Ryu Controller đã cài đặt
+        (Single Source of Truth: /v1.0/topology/active_routes).
+        """
+        url = f"{self.base_url}/v1.0/topology/active_routes"
+        try:
+            res = self.session.get(url, timeout=1.5)
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, list):
+                    return data
+        except Exception:
+            pass
+        return []
+
     def get_flow_stats(self, dpid: str = "1") -> List[Dict[str, Any]]:
         """
         Lấy toàn bộ Flow Table của OpenFlow Switch từ Ryu REST API (/stats/flow/<dpid>).

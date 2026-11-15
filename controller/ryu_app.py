@@ -107,6 +107,13 @@ if WSGI_AVAILABLE:
             body = json.dumps(metrics)
             return Response(content_type='application/json', body=body)
 
+        @route('sdn_active_routes', '/v1.0/topology/active_routes', methods=['GET'])
+        def get_active_routes(self, req, **kwargs):
+            """Xuất các tuyến đường SDN thực tế đang hoạt động trực tiếp từ Controller (Single Source of Truth)."""
+            routes = getattr(self.controller_app, 'get_installed_routes_report', lambda: [])()
+            body = json.dumps(routes)
+            return Response(content_type='application/json', body=body)
+
 
 class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
     """
@@ -564,6 +571,31 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             "links": self.probe_stats
         }
         return report
+
+    def get_installed_routes_report(self):
+        """
+        Xuất danh sách các tuyến đường SDN thực tế đã được cài đặt xuống Switch (Single Source of Truth).
+        Đảm bảo Dashboard đọc trực tiếp từ Controller, triệt tiêu hoàn toàn nhu cầu dò ngược hop-by-hop.
+        """
+        mac_to_ip = {v: k for k, v in self.ip_to_mac.items()}
+        routes_list = []
+        for (src_mac, dst_mac), info in list(self.installed_routes.items()):
+            path = info.get('path', [])
+            src_info = info.get('src_info', (None, None))
+            dst_info = info.get('dst_info', (None, None))
+            routes_list.append({
+                'src_mac': src_mac,
+                'dst_mac': dst_mac,
+                'src_ip': mac_to_ip.get(src_mac.lower()),
+                'dst_ip': mac_to_ip.get(dst_mac.lower()),
+                'path_dpids': path,
+                'path_switches': [f"s{d}" for d in path],
+                'src_dpid': src_info[0],
+                'src_port': src_info[1],
+                'dst_dpid': dst_info[0],
+                'dst_port': dst_info[1]
+            })
+        return routes_list
 
     if app_manager:
         @set_ev_cls(ofp_event.EventOFPSwitchFeatures, CONFIG_DISPATCHER)

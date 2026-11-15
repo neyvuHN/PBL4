@@ -92,6 +92,16 @@ Rationale: Guarantees clean test isolation and objective evaluation of orchestra
    introducing a hardcoded shortcut, silent fallback, or mock data (or spots a risk of one in existing
    code), it MUST explicitly report this self-restraint decision and potential risk in the final chat
    response after code modification.
+6. **Rejection of "Safe Fallbacks" & Mandatory Explicit Error Surfacing**:
+   Components MUST NOT implement "safe" or "graceful" fallbacks (such as if-else backup guessing,
+   heuristic path synthesis, unverified offline topologies, or dummy routes) to mask offline controllers,
+   unlearned ARP hosts, unpopulated LLDP links, or missing endpoints.
+   - When a controller or live endpoint is unreachable or fails, the component MUST log an explicit `ERROR`
+     detailing the failed endpoint/reason and propagate a clear, descriptive warning message (e.g., via
+     `warnings.append(...)` or error response payloads) to the user/developer.
+   - When the network is idle and has no active flows, services MUST return an empty flow list (`[]`),
+     faithfully reflecting ground truth without synthesizing phantom baseline paths.
+   - Never fail silently or substitute fake defaults to "keep the UI pretty" or "avoid showing empty states".
 Rationale: Silent fallbacks and dummy mock metrics deceive both developers and AI models, concealing
 network failures and invalidating SDN routing, telemetry fidelity, and benchmark veracity.
 
