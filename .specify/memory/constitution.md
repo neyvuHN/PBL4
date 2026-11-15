@@ -1,12 +1,9 @@
 <!--
 Sync Impact Report
-- Version change: template (unversioned) -> 1.0.0
-- Modified principles: Initial ratification of Principles I through VII
+- Version change: 1.0.0 -> 1.1.0
+- Modified principles: None
 - Added sections:
-  - Core Principles (I. Separation of Scenario Definition and Routing, II. Topology Truthfulness & Device Capability Discipline, III. Orchestration-First Scope, IV. Controlled Randomness & Strict Reproducibility, V. Telemetry Timing, Protocol & Traffic-Generator Alignment, VI. Scoped Bottleneck Measurement & Live Execution Prerequisites, VII. Clean Lifecycle, Idempotency & Quantitative Benchmarking)
-  - Architectural & Scenario Suite Structure
-  - Simulation & Verification Workflow
-  - Governance
+  - Core Principles: VIII. Absolute Prohibition of Hardcoding, Silent Fallbacks & Mock Data (NON-NEGOTIABLE)
 - Removed sections: None
 - Follow-up TODOs: None
 -->
@@ -77,6 +74,27 @@ output quantitative benchmark metrics: reroute reaction time, total path switche
 check), congestion duration (`>= 85%` utilization), average and P95 latency, and packet-loss rate.
 Rationale: Guarantees clean test isolation and objective evaluation of orchestration improvements.
 
+### VIII. Absolute Prohibition of Hardcoding, Silent Fallbacks & Mock Data (NON-NEGOTIABLE)
+1. **No Hardcoding**: IP/MAC addresses, DPIDs, switch ports, link capacities, network topologies,
+   thresholds, and flow paths MUST NOT be hardcoded in application logic, services, or controllers.
+   All values must be dynamically discovered or read directly from the authoritative configuration files
+   (`network/topo_v1.py`, `backend_ai/config/topology_metadata.json`, `network/config.py`).
+2. **No Silent Fallback**: Under no circumstances should components swallow exceptions, catch-all errors
+   to return fake defaults, or silently substitute missing live data/endpoints with fallback static values.
+   Errors MUST be explicitly logged and surfaced to the caller/user.
+3. **No Mock Data**: Mocking, stubbing, or synthesizing fake metric data (whether in the backend, SDN
+   controller, or frontend) is strictly banned unless explicitly requested by the user prompt.
+4. **Mandatory Notification & Code Tagging**: If a hardcoded value, fallback, or mock data is ever
+   strictly required or explicitly requested by the user, the developer/agent MUST:
+   - Add a prominent code comment warning: `# WARNING: HARDCODED / MOCK / FALLBACK - [REASON]`
+   - Clearly notify the user in the prompt/chat report.
+5. **Self-Restraint & Risk Disclosure Reporting**: Whenever the developer or AI agent refrains from
+   introducing a hardcoded shortcut, silent fallback, or mock data (or spots a risk of one in existing
+   code), it MUST explicitly report this self-restraint decision and potential risk in the final chat
+   response after code modification.
+Rationale: Silent fallbacks and dummy mock metrics deceive both developers and AI models, concealing
+network failures and invalidating SDN routing, telemetry fidelity, and benchmark veracity.
+
 ## Architectural & Scenario Suite Structure
 
 All orchestration JSON scenarios in `scenarios/` MUST organize into five focused suites:
@@ -119,11 +137,11 @@ the single source of truth for device IDs, IPs, MACs, and nominal link profiles.
 This Constitution supersedes ad-hoc simulation scripts and informal testing practices across the
 repository. All specifications, implementation plans, and code reviews touching `scenarios/`,
 `network/`, `controller/`, or `backend_ai/decision/` MUST explicitly verify compliance with
-Principles I through VII; any temporary deviation MUST be justified in writing within the feature
+Principles I through VIII; any temporary deviation MUST be justified in writing within the feature
 plan.
 
 Amendments follow semantic versioning (`MAJOR` for incompatible principle removals or
 redefinitions, `MINOR` for new principles or material expansions, `PATCH` for clarifications) and
 MUST update `Version` and `Last Amended` using `YYYY-MM-DD` dates.
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-12
+**Version**: 1.1.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-15
