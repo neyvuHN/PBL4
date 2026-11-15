@@ -98,6 +98,18 @@ class TrafficGenerator:
         rate = max(0.5, base_rate_mbps + delta)
         return round(float(rate), 2)
 
+    @staticmethod
+    def format_bandwidth_flag(rate_mbps: float) -> str:
+        """
+        Định dạng tham số băng thông cho iPerf3 mà không làm mất độ chính xác số thực (Principle V & VIII.1).
+        Ví dụ: 12.0 -> '-b 12M', 12.5 -> '-b 12.5M', 0.5 -> '-b 500K'.
+        """
+        if rate_mbps >= 1.0:
+            bw_str = f"{rate_mbps:.2f}".rstrip('0').rstrip('.') + "M"
+        else:
+            bw_str = f"{int(round(rate_mbps * 1000))}K"
+        return f"-b {bw_str}"
+
     def build_server_cmd(self, port: int = 5201) -> str:
         """Sinh câu lệnh khởi chạy iPerf3 Server tại máy chủ đích."""
         return f"iperf3 -s -p {port} -D" if not self.dry_run else f"iperf3 -s -p {port} &"
@@ -117,8 +129,7 @@ class TrafficGenerator:
         - UDP: iperf3 -c <ip> -p <port> -u -b <rate>M -t <duration>
         """
         proto_flag = "-u " if protocol.lower() == "udp" else ""
-        # Định dạng băng thông: nếu >= 1M lấy chuẩn M, nếu nhỏ hơn chuyển sang K
-        bw_flag = f"-b {int(rate_mbps)}M" if rate_mbps >= 1.0 else f"-b {int(rate_mbps * 1000)}K"
+        bw_flag = self.format_bandwidth_flag(rate_mbps)
         extra = f" {extra_args}".rstrip() if extra_args else ""
         return f"iperf3 -c {dst_ip} -p {port} {proto_flag}{bw_flag} -t {int(duration_sec)}{extra}"
 
@@ -133,9 +144,10 @@ class TrafficGenerator:
 
         if not self.dry_run and net is not None:
             host = net.get(host_name) if isinstance(host_name_or_obj, str) else host_name_or_obj
-            if host:
-                # Chạy ngầm trong namespace của host
-                proc = host.popen(f"iperf3 -s -p {port}")
+            if host is None:
+                raise ValueError(f"[LỖI] Không tìm thấy host '{host_name}' trong Mininet topology!")
+            # Chạy ngầm trong namespace của host
+            proc = host.popen(f"iperf3 -s -p {port}")
 
         record = FlowRecord(
             name=f"server_{host_name}_{port}",
@@ -178,8 +190,9 @@ class TrafficGenerator:
 
         if not self.dry_run and net is not None:
             host = net.get(src_name) if isinstance(src_name_or_obj, str) else src_name_or_obj
-            if host:
-                proc = host.popen(cmd, shell=True)
+            if host is None:
+                raise ValueError(f"[LỖI] Không tìm thấy host '{src_name}' trong Mininet topology!")
+            proc = host.popen(cmd, shell=True)
 
         record = FlowRecord(
             name=flow_name or f"flow_{src_name}_{dst_ip}:{port}_{protocol}",
@@ -201,27 +214,30 @@ class TrafficGenerator:
         Dọn dẹp sạch sẽ toàn bộ các tiến trình iPerf3 (Client & Server)
         theo Nguyên tắc VII (Clean Lifecycle) trong Hiến chương dự án.
         """
-        # 1. Terminate các process handle đã lưu
+        # 1. Terminate các process handle đã lưu với cơ chế fallback SIGKILL (Principle VII & VIII.2)
         for flow in self.active_flows + self.active_servers:
             if flow.process_handle is not None:
                 try:
                     flow.process_handle.terminate()
-                except Exception:
-                    pass
+                    try:
+                        flow.process_handle.wait(timeout=0.2)
+                    except Exception:
+                        flow.process_handle.kill()
+                except Exception as e:
+                    print(f"  [CẢNH BÁO CLEANUP] Không thể dừng tiến trình {flow.name}: {e}")
 
         # 2. Nếu đang chạy Mininet, gọi pkill trên tất cả các host
         if not self.dry_run and net is not None:
-            try:
-                for host in getattr(net, 'hosts', []):
-                    try:
-                        host.cmd("killall -9 iperf3 2>/dev/null")
-                    except Exception:
-                        pass
-            except Exception:
-                pass
+            hosts = getattr(net, 'hosts', [])
+            for host in hosts:
+                try:
+                    host.cmd("killall -9 iperf3 2>/dev/null")
+                except Exception as e:
+                    print(f"  [CẢNH BÁO CLEANUP] Lỗi khi dọn dẹp iperf3 trên host {host}: {e}")
 
         self.active_flows.clear()
         self.active_servers.clear()
+
 
 
 # ==============================================================================
@@ -240,7 +256,8 @@ def generate_normal_traffic(
     port: int = 5201
 ) -> str:
     """Sinh lệnh tạo tải bình thường (ví dụ: 15 Mbps từ h_a1 tới h_web1)."""
-    return f"iperf3 -c {target_ip} -p {port} -b {int(rate_mbps)}M -t {duration_sec}"
+    bw_flag = TrafficGenerator.format_bandwidth_flag(rate_mbps)
+    return f"iperf3 -c {target_ip} -p {port} {bw_flag} -t {duration_sec}"
 
 
 def generate_surge_traffic(
@@ -250,7 +267,8 @@ def generate_surge_traffic(
     port: int = 5201
 ) -> str:
     """Kích hoạt tải đột biến gây nghẽn mạng để thử nghiệm phản ứng của AI & Controller."""
-    return f"iperf3 -c {target_ip} -p {port} -u -b {int(rate_mbps)}M -t {duration_sec}"
+    bw_flag = TrafficGenerator.format_bandwidth_flag(rate_mbps)
+    return f"iperf3 -c {target_ip} -p {port} -u {bw_flag} -t {duration_sec}"
 
 
 def generate_cloud_traffic(
@@ -260,7 +278,8 @@ def generate_cloud_traffic(
     port: int = 5201
 ) -> str:
     """Sinh lệnh tạo tải truy cập Cloud Service từ nhân viên nội bộ."""
-    return f"iperf3 -c {target_ip} -p {port} -b {int(rate_mbps)}M -t {duration_sec}"
+    bw_flag = TrafficGenerator.format_bandwidth_flag(rate_mbps)
+    return f"iperf3 -c {target_ip} -p {port} {bw_flag} -t {duration_sec}"
 
 
 if __name__ == "__main__":
@@ -272,10 +291,11 @@ if __name__ == "__main__":
     rates = [gen.compute_rate(15.0, jitter_mbps=2.0) for _ in range(5)]
     print(f"5 mẫu tốc độ có Jitter từ seed 42 (base 15.0M, jitter 2.0M): {rates}")
     
-    # Kiểm thử sinh lệnh
+    # Kiểm thử sinh lệnh (tra cứu IP từ config.py, không hardcode)
     server_cmd = gen.build_server_cmd(5201)
-    client_tcp = gen.build_client_cmd("10.0.4.11", 5201, "tcp", rate_mbps=12.5, duration_sec=30)
-    client_udp = gen.build_client_cmd("10.0.4.11", 5203, "udp", rate_mbps=65.0, duration_sec=45)
+    client_tcp = gen.build_client_cmd(HOST_WEB1_IP, 5201, "tcp", rate_mbps=12.5, duration_sec=30)
+    client_udp = gen.build_client_cmd(HOST_WEB1_IP, 5203, "udp", rate_mbps=65.0, duration_sec=45)
+
     
     print(f"Lệnh Server: {server_cmd}")
     print(f"Lệnh TCP Client: {client_tcp}")

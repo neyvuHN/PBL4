@@ -792,6 +792,32 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     if (v, u) in self.original_link_costs:
                         self.link_costs[(v, u)] = self.original_link_costs[(v, u)]
 
+                # TỰ ĐỘNG KHÔI PHỤC TUYẾN CHÍNH (REVERTIVE FAILOVER)
+                # Tái đánh giá các luồng đang chạy: nếu tìm thấy đường mới tốt hơn, xóa flow cũ và chuyển về tuyến tối ưu
+                for (src_mac, dst_mac), info in list(self.installed_routes.items()):
+                    src_dpid, src_port = info['src_info']
+                    dst_dpid, dst_port = info['dst_info']
+                    optimal_path = self.find_path(src_dpid, dst_dpid)
+                    current_path = info.get('path', [])
+                    if optimal_path != current_path:
+                        print(f"[SDN Revertive Failover] Tuyến tối ưu đã phục hồi! Đang chuyển luồng {src_mac} <-> {dst_mac} từ {current_path} -> {optimal_path}...")
+                        for dpid in current_path:
+                            if dpid in self.datapaths:
+                                dp = self.datapaths[dpid]
+                                parser = dp.ofproto_parser
+                                ofproto = dp.ofproto
+                                mod_fwd = parser.OFPFlowMod(
+                                    datapath=dp, match=parser.OFPMatch(eth_dst=dst_mac),
+                                    command=ofproto.OFPFC_DELETE, out_port=ofproto.OFPP_ANY, out_group=ofproto.OFPG_ANY
+                                )
+                                dp.send_msg(mod_fwd)
+                                mod_rev = parser.OFPFlowMod(
+                                    datapath=dp, match=parser.OFPMatch(eth_dst=src_mac),
+                                    command=ofproto.OFPFC_DELETE, out_port=ofproto.OFPP_ANY, out_group=ofproto.OFPG_ANY
+                                )
+                                dp.send_msg(mod_rev)
+                        self.install_path_flows(src_mac, dst_mac, src_dpid, src_port, dst_dpid, dst_port)
+
 
 if __name__ == "__main__":
     print("[Ryu Controller Main] Script này được khởi chạy qua lệnh: ryu-manager controller/ryu_app.py ryu.app.ofctl_rest ryu.app.rest_topology")

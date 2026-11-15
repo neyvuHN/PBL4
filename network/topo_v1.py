@@ -234,10 +234,12 @@ def create_topology(scenario_path: str = None, seed: int = None, headless: bool 
         return
 
     setLogLevel('info')
-    info('*** Dọn dẹp các cổng mạng rác dư thừa từ phiên làm việc trước...\n')
+    info('*** Dọn dẹp các cổng mạng rác dư thừa (bảo vệ tiến trình Ryu Controller)...\n')
     try:
-        from mininet.clean import Cleanup
-        Cleanup.cleanup()
+        import subprocess
+        # Dọn dẹp an toàn các OVS bridge và node Mininet cũ, TUYỆT ĐỐI không kill ryu-manager
+        subprocess.run("ovs-vsctl --timeout=2 list-br 2>/dev/null | xargs -r -n 1 ovs-vsctl del-br 2>/dev/null", shell=True)
+        subprocess.run("pkill -9 -f 'mininet:' 2>/dev/null", shell=True)
     except Exception:
         pass
 

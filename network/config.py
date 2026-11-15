@@ -129,3 +129,77 @@ EDGE_A_WAN3_PORT = 4       # Nối WAN3 s17 (Backup: 10M - Backup)
 # Alias cổng điều phối tuyến
 PRIMARY_PATH_PORT = EDGE_A_WAN2_PORT  # Cổng 3 (WAN2 s16)
 BACKUP_PATH_PORT = EDGE_A_WAN3_PORT   # Cổng 4 (WAN3 s17)
+
+# ==============================================================================
+# 6. ĐỊNH DANH THIẾT BỊ VÀ PHÂN VÙNG MẠNG (TOPOLOGY TRUTHFULNESS & ZONE MAPPING)
+# ==============================================================================
+# Tên thiết bị Switch theo topo_v1.py và topology_metadata.json
+PRIMARY_WAN_SWITCH = "s16"    # WAN2 (50 Mbps)
+BACKUP_WAN_SWITCH = "s17"     # WAN3 (10 Mbps)
+PATH_A_WAN_SWITCH = "s15"     # WAN1 (20 Mbps)
+EDGE_SWITCH_A = "s12"         # Edge Switch A (Remote Site A Gateway)
+EDGE_SWITCH_B = "s13"         # Edge Switch B (Remote Site B Gateway)
+
+# URL kết nối Backend AI Service (cho phép ghi đè qua biến môi trường)
+BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000")
+
+# Bảng ánh xạ phân vùng mạng (Zone Mapping) đồng bộ 100% với topology_metadata.json
+HOST_ZONE_MAP = {
+    # Vùng DMZ / External Edge (10.0.1.x)
+    "ext_usr": "DMZ",
+    "ext_traf": "DMZ",
+    "h_cloud": "DMZ",
+    EXT_USER_IP: "DMZ",
+    EXT_TRAFFIC_IP: "DMZ",
+    HOST_CLOUD_IP: "DMZ",
+
+    # Trụ sở chính - Main Office LAN (10.0.3.x)
+    "h_hr": "MAIN_OFFICE",
+    "h_sales": "MAIN_OFFICE",
+    "h_it": "MAIN_OFFICE",
+    HOST_HR_IP: "MAIN_OFFICE",
+    HOST_SALES_IP: "MAIN_OFFICE",
+    HOST_IT_IP: "MAIN_OFFICE",
+
+    # Trung tâm Dữ liệu - Enterprise Data Center (10.0.4.x)
+    "h_web1": "DATA_CENTER",
+    "h_web2": "DATA_CENTER",
+    "h_app": "DATA_CENTER",
+    "h_db": "DATA_CENTER",
+    "h_erp": "DATA_CENTER",
+    "h_fileser": "DATA_CENTER",
+    "h_fileserver": "DATA_CENTER",
+    HOST_WEB1_IP: "DATA_CENTER",
+    HOST_WEB2_IP: "DATA_CENTER",
+    HOST_APP_IP: "DATA_CENTER",
+    HOST_DB_IP: "DATA_CENTER",
+    HOST_ERP_IP: "DATA_CENTER",
+    HOST_FILESERVER_IP: "DATA_CENTER",
+
+    # Chi nhánh A - Remote Site A (10.0.5.x)
+    "h_a1": "REMOTE_A",
+    "h_a2": "REMOTE_A",
+    "h_traf_a": "REMOTE_A",
+    HOST_A1_IP: "REMOTE_A",
+    HOST_A2_IP: "REMOTE_A",
+    HOST_TRAF_A_IP: "REMOTE_A",
+
+    # Chi nhánh B - Remote Site B (10.0.6.x)
+    "h_b1": "REMOTE_B",
+    "h_b2": "REMOTE_B",
+    "h_traf_b": "REMOTE_B",
+    HOST_B1_IP: "REMOTE_B",
+    HOST_B2_IP: "REMOTE_B",
+    HOST_TRAF_B_IP: "REMOTE_B",
+}
+
+# Bảng ánh xạ tiền tố dải mạng (Subnet Prefix Mapping) theo kiến trúc phân vùng topo_v1.py
+SUBNET_ZONE_MAP = {
+    "10.0.1.": "DMZ",
+    "10.0.3.": "MAIN_OFFICE",
+    "10.0.4.": "DATA_CENTER",
+    "10.0.5.": "REMOTE_A",
+    "10.0.6.": "REMOTE_B",
+}
+
+

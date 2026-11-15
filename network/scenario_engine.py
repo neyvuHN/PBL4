@@ -38,12 +38,20 @@ if hasattr(sys.stdout, 'reconfigure'):
         pass
 
 import yaml
+from urllib.parse import urlparse
 from network.traffic_generator import TrafficGenerator, FlowRecord
 from network.config import (
     WAN2_PATH_B_BW_MBPS,
     WAN3_BACKUP_BW_MBPS,
     SURGE_THRESHOLD_UTILIZATION,
+    PRIMARY_WAN_SWITCH,
+    BACKUP_WAN_SWITCH,
+    EDGE_SWITCH_A,
+    BACKEND_URL,
+    HOST_ZONE_MAP,
+    SUBNET_ZONE_MAP,
 )
+
 
 
 class ScenarioEngine:
@@ -84,6 +92,19 @@ class ScenarioEngine:
         # 4. Trạng thái kết nối Backend AI để đồng bộ Web UI
         self.backend_available: bool = False
         self.last_backend_check: float = 0.0
+
+        # 5. Bộ thu thập chỉ số kiểm chuẩn định lượng (Quantitative Benchmarking - Principle VII)
+        self.benchmark_stats: Dict[str, Any] = {
+            "path_history": [],            # Danh sách (second, active_path)
+            "bw_history": [],              # Danh sách lưu lượng theo từng giây (Mbps)
+            "latency_history": [],         # Danh sách độ trễ RTT theo từng giây (ms)
+            "loss_history": [],            # Danh sách tỷ lệ mất gói theo từng giây (%)
+            "congested_seconds": 0,        # Tổng thời lượng nghẽn (>= 85% tải)
+            "path_switches": 0,            # Tổng số lần chuyển đổi tuyến đường
+            "reroute_reaction_sec": None,  # Thời gian phản ứng bẻ tuyến từ lúc bắt đầu nghẽn
+            "first_congestion_sec": None,  # Mốc giây đầu tiên phát hiện nghẽn
+        }
+
 
     @staticmethod
     def load_scenario(path: str) -> Dict[str, Any]:
@@ -127,9 +148,10 @@ class ScenarioEngine:
             for i, f in enumerate(flows):
                 flow_name = f.get("name", f"normal_flow_{i}")
                 interval = max(5, int(f.get("interval_sec", 30)))
+                effective_interval = max(0.1, interval * self.time_scale)
                 
-                # Nếu đã đến chu kỳ phát luồng mới
-                if now - last_triggered[flow_name] >= interval:
+                # Nếu đã đến chu kỳ phát luồng mới (đồng bộ theo time_scale - Principle V)
+                if now - last_triggered[flow_name] >= effective_interval:
                     last_triggered[flow_name] = now
                     base_rate = float(f.get("base_rate_mbps", 10.0))
                     jitter = float(f.get("jitter_mbps", 0.0))
@@ -192,43 +214,45 @@ class ScenarioEngine:
                         print(f"  {mode_str} [FAULT INJECTOR] Liên kết {node1} <-> {node2}: {status_str}")
                         
                         if action == "down":
-                            self.modified_links.append((node1, node2))
+                            if (node1, node2) not in self.modified_links:
+                                self.modified_links.append((node1, node2))
+                        elif action == "up":
+                            self.modified_links = [
+                                (u, v) for u, v in self.modified_links
+                                if not ({u, v} == {node1, node2})
+                            ]
                         
                         if not self.dry_run and net is not None:
                             try:
                                 net.configLinkStatus(node1, node2, action)
                             except Exception as e:
-                                print(f"  [CẢNH BÁO] Không thể đặt link status: {e}")
+                                print(f"  [LỖI CẤU HÌNH] Không thể đổi trạng thái liên kết {node1} <-> {node2} sang {action}: {e}")
 
     @classmethod
     def _resolve_zone(cls, node_or_ip: Any) -> str:
         """
         Xác định phân vùng mạng (Zone) của một thiết bị hoặc địa chỉ IP.
-        Hỗ trợ đồng nhất cả tên định danh (h_a1, h_web1, h_cloud...) lẫn địa chỉ IP (10.0.5.10, 10.0.4.11...).
+        Tra cứu động 100% từ cấu hình có thẩm quyền HOST_ZONE_MAP và SUBNET_ZONE_MAP (network/config.py),
+        tuyệt đối không hardcode chuỗi IP tĩnh hay tiền tố thiết bị (Principle VIII.1).
         """
-        s = str(node_or_ip or "").strip().lower()
+        s = str(node_or_ip or "").strip()
         if not s:
             return "UNKNOWN"
 
-        # 1. Chi nhánh A (Remote Site A)
-        if s.startswith("h_a") or s.startswith("h_traf_a") or "10.0.5." in s:
-            return "REMOTE_A"
+        # 1. Tra cứu trực tiếp chính xác
+        if s in HOST_ZONE_MAP:
+            return HOST_ZONE_MAP[s]
 
-        # 2. Chi nhánh B (Remote Site B)
-        if s.startswith("h_b") or s.startswith("h_traf_b") or "10.0.6." in s:
-            return "REMOTE_B"
+        # 2. Tra cứu không phân biệt hoa/thường
+        s_lower = s.lower()
+        for key, zone in HOST_ZONE_MAP.items():
+            if key.lower() == s_lower:
+                return zone
 
-        # 3. Trung tâm Dữ liệu (Data Center)
-        if any(s.startswith(p) for p in ("h_web", "h_app", "h_db", "h_erp", "h_file")) or "10.0.4." in s:
-            return "DATA_CENTER"
-
-        # 4. Trụ sở chính (Main Office HQ)
-        if any(s.startswith(p) for p in ("h_hr", "h_sales", "h_it")) or "10.0.3." in s:
-            return "MAIN_OFFICE"
-
-        # 5. Vùng biên DMZ / Internet / Public Cloud
-        if "cloud" in s or "ext" in s or "10.0.1." in s:
-            return "DMZ_CLOUD"
+        # 3. Tra cứu theo dải Subnet chuẩn hóa từ network/config.py
+        for subnet_prefix, zone in SUBNET_ZONE_MAP.items():
+            if subnet_prefix in s:
+                return zone
 
         return "UNKNOWN"
 
@@ -237,7 +261,7 @@ class ScenarioEngine:
         """
         Kiểm tra luồng có đi qua nút thắt đường truyền WAN hay không:
         Luồng đi qua WAN khi và chỉ khi có một đầu là Chi nhánh (Site A hoặc Site B)
-        và đầu còn lại nằm ở phân vùng khác (Data Center, HQ, Cloud/Internet, hoặc Chi nhánh đối diện).
+        và đầu còn lại nằm ở phân vùng khác (Data Center, HQ, DMZ, hoặc Chi nhánh đối diện).
         Các luồng nội bộ cùng phân vùng (LAN nội bộ Site A, Site B hoặc East-West DC) không đi qua WAN.
         """
         src_zone = cls._resolve_zone(src)
@@ -245,7 +269,7 @@ class ScenarioEngine:
 
         branch_zones = {"REMOTE_A", "REMOTE_B"}
 
-        # 1. Xuất phát từ Chi nhánh và đi ra ngoài (đến DC, HQ, Cloud/Internet, hoặc Chi nhánh đối diện)
+        # 1. Xuất phát từ Chi nhánh và đi ra ngoài (đến DC, HQ, DMZ, hoặc Chi nhánh đối diện)
         if src_zone in branch_zones and dst_zone != src_zone:
             return True
 
@@ -305,13 +329,13 @@ class ScenarioEngine:
         """
         Xác định tuyến đường hoạt động động (PRIMARY hoặc BACKUP):
         - Chuyển sang BACKUP nếu:
-          1. Tuyến chính WAN2 (s16) bị ngắt cáp vật lý (fault injection).
+          1. Tuyến chính WAN2 (s16) hoặc switch biên Edge A (s12) bị ngắt cáp vật lý (fault injection).
           2. Lưu lượng vượt ngưỡng nghẽn bẻ tuyến tự động của tuyến chính.
         - Ngược lại duy trì tuyến PRIMARY.
         """
-        # 1. Kiểm tra sự cố đứt cáp vật lý trên tuyến chính
+        # 1. Kiểm tra sự cố đứt cáp vật lý trên tuyến chính (đọc switch ID từ network/config.py)
         primary_link_cut = any(
-            ("s16" in link or "s12" in link) for link in self.modified_links
+            (PRIMARY_WAN_SWITCH in link or EDGE_SWITCH_A in link) for link in self.modified_links
         ) if self.modified_links else False
 
         # 2. Kiểm tra quá tải kích hoạt bẻ tuyến tự động
@@ -322,14 +346,21 @@ class ScenarioEngine:
         return "PRIMARY"
 
     def _sync_telemetry_to_backend(self, current_sec: int, active_path: Optional[str] = None):
-        """Gửi telemetry sang Backend AI (nếu đang chạy trên port 8000) để đồng bộ hiển thị lên Web UI Dashboard."""
+        """
+        Gửi telemetry sang Backend AI (nếu đang chạy) để đồng bộ hiển thị lên Web UI Dashboard.
+        LƯU Ý: Hàm này CHỈ được gọi khi self.dry_run=True (Mô phỏng/Kiểm thử).
+        Khi chạy LIVE Mininet, telemetry phải do Ryu SDN Controller thật đo lường (Principle I & VIII.3).
+        """
         now = time.time()
-        # Định kỳ 3 giây kiểm tra nhanh cổng 8000 có mở không trước khi gửi
+        # Định kỳ 3 giây kiểm tra nhanh cổng backend có mở không trước khi gửi
         if now - self.last_backend_check > 3.0:
             self.last_backend_check = now
             try:
                 import socket
-                with socket.create_connection(("127.0.0.1", 8000), timeout=0.03):
+                parsed_url = urlparse(BACKEND_URL)
+                backend_host = parsed_url.hostname or "127.0.0.1"
+                backend_port = parsed_url.port or 8000
+                with socket.create_connection((backend_host, backend_port), timeout=0.03):
                     self.backend_available = True
             except Exception:
                 self.backend_available = False
@@ -381,14 +412,96 @@ class ScenarioEngine:
                 "down_links": down_links
             }).encode('utf-8')
             req = urllib.request.Request(
-                "http://127.0.0.1:8000/api/network/telemetry",
+                f"{BACKEND_URL}/api/network/telemetry",
                 data=payload,
                 headers={"Content-Type": "application/json"}
             )
             with urllib.request.urlopen(req, timeout=0.15):
                 pass
-        except Exception:
-            pass
+        except Exception as e:
+            if self.backend_available:
+                print(f"  [CẢNH BÁO TELEMETRY] Không thể gửi dữ liệu đo lường đến Backend AI ({BACKEND_URL}): {e}")
+
+    def _record_benchmark_tick(self, current_sec: int):
+        """Ghi nhận chỉ số định lượng tại mỗi giây phục vụ xuất báo cáo Benchmark (Principle VII)."""
+        bw = self._calculate_active_bandwidth_at_second(current_sec)
+        active_path = self._determine_active_path(bw)
+
+        # 1. Phát hiện chuyển tuyến (Route Flapping check)
+        if self.benchmark_stats["path_history"]:
+            prev_path = self.benchmark_stats["path_history"][-1][1]
+            if active_path != prev_path:
+                self.benchmark_stats["path_switches"] += 1
+                if (self.benchmark_stats["first_congestion_sec"] is not None and
+                        self.benchmark_stats["reroute_reaction_sec"] is None):
+                    self.benchmark_stats["reroute_reaction_sec"] = current_sec - self.benchmark_stats["first_congestion_sec"]
+
+        self.benchmark_stats["path_history"].append((current_sec, active_path))
+        self.benchmark_stats["bw_history"].append(bw)
+
+        # 2. Kiểm tra nghẽn mạng (>= 85% dung lượng tuyến chính)
+        primary_threshold = WAN2_PATH_B_BW_MBPS * SURGE_THRESHOLD_UTILIZATION
+        if bw >= primary_threshold:
+            self.benchmark_stats["congested_seconds"] += 1
+            if self.benchmark_stats["first_congestion_sec"] is None:
+                self.benchmark_stats["first_congestion_sec"] = current_sec
+
+        # 3. Tính độ trễ và mất gói để theo dõi phân phối
+        if active_path == "BACKUP":
+            path_capacity = WAN3_BACKUP_BW_MBPS
+            base_latency = 30.0
+        else:
+            path_capacity = WAN2_PATH_B_BW_MBPS
+            base_latency = 10.0
+
+        if bw <= 0:
+            lat = base_latency
+        else:
+            utilization = min(0.98, bw / max(0.1, path_capacity))
+            lat = round(base_latency + (utilization / max(0.02, 1.0 - utilization)) * 2.0, 1)
+
+        loss = round(((bw - path_capacity) / bw) * 100.0, 2) if bw > path_capacity else 0.0
+
+        self.benchmark_stats["latency_history"].append(lat)
+        self.benchmark_stats["loss_history"].append(loss)
+
+    def print_benchmark_report(self):
+        """
+        Xuất báo cáo định lượng hiệu năng điều phối mạng (Quantitative Benchmarking)
+        tuân thủ nghiêm ngặt Nguyên tắc VII trong Hiến pháp PBL4.
+        """
+        latencies = self.benchmark_stats["latency_history"]
+        losses = self.benchmark_stats["loss_history"]
+
+        avg_latency = round(sum(latencies) / len(latencies), 2) if latencies else 0.0
+        sorted_lat = sorted(latencies)
+        p95_idx = int(len(sorted_lat) * 0.95)
+        p95_latency = sorted_lat[min(p95_idx, len(sorted_lat) - 1)] if sorted_lat else 0.0
+
+        avg_loss = round(sum(losses) / len(losses), 2) if losses else 0.0
+        max_loss = max(losses) if losses else 0.0
+
+        reaction_str = (
+            f"{self.benchmark_stats['reroute_reaction_sec']}s"
+            if self.benchmark_stats['reroute_reaction_sec'] is not None
+            else "N/A (Chưa bẻ tuyến)"
+        )
+
+        print("\n" + "=" * 80)
+        print(" P B L 4   B E N C H M A R K   Q U A N T I T A T I V E   R E P O R T")
+        print(" (Tuân thủ Nguyên tắc VII - Quantitative Benchmarking & Clean Lifecycle)")
+        print("=" * 80)
+        print(f" 1. Thời gian phản ứng bẻ tuyến (Reroute Reaction Time) : {reaction_str}")
+        print(f" 2. Tổng số lần chuyển tuyến (Path Switches / Flapping)   : {self.benchmark_stats['path_switches']} lần")
+        print(f" 3. Thời lượng nghẽn mạng (Congestion Duration >= 85%)   : {self.benchmark_stats['congested_seconds']}s / {self.total_duration}s")
+        print(f" 4. Độ trễ gói tin (Latency):")
+        print(f"    - Độ trễ trung bình (Average Latency)                 : {avg_latency:.2f} ms")
+        print(f"    - Độ trễ phân vị 95 (P95 Latency)                     : {p95_latency:.2f} ms")
+        print(f" 5. Tỷ lệ mất gói tin (Packet Loss Rate):")
+        print(f"    - Tỷ lệ mất gói trung bình                            : {avg_loss:.2f}%")
+        print(f"    - Tỷ lệ mất gói đỉnh điểm (Peak Loss)                 : {max_loss:.2f}%")
+        print("=" * 80)
+
 
     def run(self, net: Any = None):
         """
@@ -418,8 +531,8 @@ class ScenarioEngine:
         try:
             signal.signal(signal.SIGINT, handle_signal)
             signal.signal(signal.SIGTERM, handle_signal)
-        except Exception:
-            pass  # Tránh lỗi trên thread phụ hoặc môi trường không hỗ trợ
+        except Exception as e:
+            print(f"  [CẢNH BÁO] Không thể gán bộ xử lý tín hiệu OS: {e}")
 
         try:
             # 1. Bật máy chủ Server iPerf3
@@ -445,8 +558,13 @@ class ScenarioEngine:
                 # Kích hoạt sự kiện tại giây t
                 self._dispatch_events_at_time(t, net=net)
 
-                # Đồng bộ telemetry sang Backend AI nếu đang chạy để hiển thị trực tiếp lên Web UI
-                self._sync_telemetry_to_backend(t)
+                # Thu thập chỉ số benchmark định lượng tại giây t (Principle VII)
+                self._record_benchmark_tick(t)
+
+                # Principle I & VIII.3: CHỈ đồng bộ telemetry giả lập khi ở chế độ DRY-RUN.
+                # Khi chạy LIVE Mininet, telemetry do Ryu Controller đo đạc thực tế, không can thiệp.
+                if self.dry_run:
+                    self._sync_telemetry_to_backend(t)
 
                 # In log tiến độ định kỳ mỗi 10 giây
                 if t % 10 == 0 and t > 0:
@@ -456,6 +574,8 @@ class ScenarioEngine:
                 time.sleep(1.0 * self.time_scale)
 
             print(f"\n[SCENARIO ENGINE] >>> Kịch bản đã hoàn thành trọn vẹn {self.total_duration} giây.")
+            # Xuất báo cáo benchmark định lượng (Principle VII)
+            self.print_benchmark_report()
 
         finally:
             self.cleanup(net=net)
@@ -481,34 +601,36 @@ class ScenarioEngine:
                 if not self.dry_run and net is not None:
                     try:
                         net.configLinkStatus(node1, node2, "up")
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        print(f"  [LỖI NGHIÊM TRỌNG] Không thể khôi phục liên kết {node1} <-> {node2}: {e}")
             self.modified_links.clear()
 
         # 2. Dừng toàn bộ tiến trình iPerf3
         self.traffic_gen.stop_all(net=net)
 
-        # 3. Gửi thông báo reset về Backend AI để lập tức tắt toàn bộ luồng hiển thị trên Web UI
-        try:
-            import urllib.request
-            import json
-            payload = json.dumps({
-                "bandwidth_mbps": 0.0,
-                "latency_ms": 10.0,
-                "packet_loss": 0.0,
-                "active_path": "PRIMARY",
-                "active_flows": [],
-                "down_links": []
-            }).encode('utf-8')
-            req = urllib.request.Request(
-                "http://127.0.0.1:8000/api/network/telemetry",
-                data=payload,
-                headers={"Content-Type": "application/json"}
-            )
-            with urllib.request.urlopen(req, timeout=0.2):
-                pass
-        except Exception:
-            pass
+        # 3. Gửi thông báo reset về Backend AI để lập tức tắt toàn bộ luồng hiển thị trên Web UI (chỉ khi dry_run)
+        if self.dry_run:
+            try:
+                import urllib.request
+                import json
+                payload = json.dumps({
+                    "bandwidth_mbps": 0.0,
+                    "latency_ms": 10.0,
+                    "packet_loss": 0.0,
+                    "active_path": "PRIMARY",
+                    "active_flows": [],
+                    "down_links": []
+                }).encode('utf-8')
+                req = urllib.request.Request(
+                    f"{BACKEND_URL}/api/network/telemetry",
+                    data=payload,
+                    headers={"Content-Type": "application/json"}
+                )
+                with urllib.request.urlopen(req, timeout=0.2):
+                    pass
+            except Exception as e:
+                if self.backend_available:
+                    print(f"  [CẢNH BÁO] Không thể gửi telemetry reset về Backend AI ({BACKEND_URL}): {e}")
 
         print("  Đã dọn dẹp sạch sẽ toàn bộ tiến trình lưu lượng. Hệ sinh thái sẵn sàng cho bài test mới.\n")
 
