@@ -4,74 +4,94 @@ PBL4 - Baseline 0: Static Dijkstra (OSPF-like) SDN Controller
 ================================================================================
 Bộ điều khiển đối chứng mạng truyền thống (Baseline 0):
 1. Kế thừa trực tiếp từ AutonomousSdnController (ryu_app.py):
-   - Tái sử dụng 100% bảng self.ip_to_mac, self.host_locations, self.links.
-   - Tái sử dụng toàn bộ ARP Proxy, Strict Packet Filtering và OpenFlow Event Handlers.
-2. Ghi đè (Override) hàm find_path():
-   - Áp dụng giải thuật Dijkstra theo chi phí OSPF Cost tĩnh (WAN2 Cost=2, WAN1 Cost=5, WAN3 Cost=10, LAN Cost=1).
-   - Tuyệt đối không can thiệp bẻ luồng khi mạng xảy ra quá tải hay nghẽn.
+   - Tái sử dụng bảng ARP Proxy động, vị trí host, ma trận liên kết giữa các Switch.
+   - Kế thừa bảng trọng số OSPF Cost tính động từ topology_metadata.json:
+     Cost = Reference_BW (1000M) / Link_BW (Mbps).
+     * WAN2 Primary (50M) -> Cost = 20 (Tuyến ngắn nhất được ưu tiên mặc định)
+     * WAN1 (20M)        -> Cost = 50
+     * WAN3 Backup (10M) -> Cost = 100
+     * LAN / Core (1000M) -> Cost = 1
+     * Access/DMZ (100M) -> Cost = 10
+2. Định tuyến tĩnh Dijkstra (Single Shortest Path):
+   - Luôn luôn định tuyến theo đường có tổng chi phí OSPF tĩnh nhỏ nhất.
+   - Tuyệt đối KHÔNG can thiệp bẻ luồng khi mạng xảy ra quá tải hay nghẽn (No Adaptive TE).
+3. Tuân thủ nghiêm ngặt Hiến pháp dự án (.specify/memory/constitution.md):
+   - Triệt tiêu 100% hardcode DPID/port/link_costs (Principle VIII.1 & II).
+   - Triệt tiêu 100% silent fallback / nuốt ngoại lệ (Principle VIII.2).
 """
 
 import heapq
+from typing import List, Optional
 from controller.ryu_app import AutonomousSdnController
 
 
 class Baseline0DijkstraController(AutonomousSdnController):
     """
     Controller đối chứng Baseline 0:
-    Kế thừa toàn bộ hạ tầng mạng từ ryu_app.py,
-    chỉ thay thế hàm tìm đường find_path() bằng giải thuật Dijkstra OSPF Cost tĩnh.
+    Định tuyến tĩnh Dijkstra theo trọng số OSPF Cost tiêu chuẩn.
+    Trọng số đường truyền được nạp tự động từ topology_metadata.json (Zero Hardcoding).
     """
 
     def __init__(self, *args, **kwargs):
         super(Baseline0DijkstraController, self).__init__(*args, **kwargs)
-        print("[Baseline 0 Controller] Đã kế thừa thành công Topology & ARP Proxy từ ryu_app.py!")
+        print(
+            f"[Baseline 0 Controller] Khởi tạo thành công! "
+            f"Kế thừa {len(self.link_costs)} liên kết OSPF Cost tĩnh từ topology_metadata.json "
+            f"(Reference BW: {self.reference_bandwidth_mbps} Mbps). "
+            f"Chế độ tĩnh: Tuyệt đối không can thiệp bẻ tuyến khi xảy ra nghẽn."
+        )
 
-        # Khởi tạo bảng chi phí tĩnh OSPF Cost (Cost = 100 / Capacity_Mbps):
-        # - WAN2 Primary (50M) -> Cost = 2 (Tuyến ngắn nhất được ưu tiên mặc định)
-        # - WAN1 (20M) -> Cost = 5
-        # - WAN3 Backup (10M) -> Cost = 10 (Chi phí cao nhất, không được chọn khi mạng bình thường)
-        # - LAN / Core nội bộ (100M) -> Cost = 1
-        self.link_costs = {}
-        for (u, v) in self.links:
-            if (u in (12, 14) and v == 16) or (u == 16 and v in (12, 14, 7, 8)):
-                self.link_costs[(u, v)] = 2
-            elif (u in (12, 14) and v == 15) or (u == 15 and v in (12, 14, 7, 8)):
-                self.link_costs[(u, v)] = 5
-            elif (u in (12, 14) and v == 17) or (u == 17 and v in (12, 14, 7, 8)):
-                self.link_costs[(u, v)] = 10
-            else:
-                self.link_costs[(u, v)] = 1
-
-    def find_path(self, src_dpid, dst_dpid):
+    def find_path(self, src_dpid: int, dst_dpid: int) -> Optional[List[int]]:
         """
-        GHI ĐÈ (OVERRIDE) hàm tìm đường find_path():
-        Áp dụng thuật toán Dijkstra theo OSPF Cost tĩnh thay vì BFS thông thường.
-        Đường đi cố định luôn ưu tiên WAN2 (s16), không bao giờ bẻ tuyến khi xảy ra nghẽn.
+        GHI ĐÈ (OVERRIDE) hàm find_path():
+        Áp dụng thuật toán Dijkstra theo OSPF Cost tĩnh nạp từ metadata.
+        Đường đi cố định luôn ưu tiên tuyến có chi phí nhỏ nhất (WAN2 - s16),
+        không bao giờ chuyển tuyến hay bẻ luồng khi lưu lượng nghẽn.
         """
         if src_dpid == dst_dpid:
             return [src_dpid]
 
-        distances = {src_dpid: 0}
-        pq = [(0, src_dpid, [src_dpid])]
-        visited = set()
+        # Priority Queue: (cumulative_cost, hop_count, current_node, path)
+        pq = [(0, 0, src_dpid, [src_dpid])]
+        best_cost = {src_dpid: 0}
+
+        # Danh sách kề từ các link vật lý đang UP
+        adj = {}
+        for (u, v) in self.links:
+            if u not in adj:
+                adj[u] = []
+            adj[u].append(v)
 
         while pq:
-            cost, u, path = heapq.heappop(pq)
-            if u in visited:
-                continue
-            visited.add(u)
+            cost, hops, curr, path = heapq.heappop(pq)
 
-            if u == dst_dpid:
+            if curr == dst_dpid:
+                print(f"[Baseline 0 Static Dijkstra] Tuyến tĩnh s{src_dpid} -> s{dst_dpid}: {path} (Tổng Cost: {cost})")
                 return path
 
-            for (curr, nxt), out_p in self.links.items():
-                if curr == u and nxt not in visited:
-                    edge_cost = self.link_costs.get((u, nxt), 1)
-                    new_dist = cost + edge_cost
-                    if new_dist < distances.get(nxt, float('inf')):
-                        distances[nxt] = new_dist
-                        heapq.heappush(pq, (new_dist, nxt, path + [nxt]))
+            if cost > best_cost.get(curr, float('inf')):
+                continue
 
+            for neighbor in adj.get(curr, []):
+                if (curr, neighbor) not in self.links:
+                    continue
+
+                if (curr, neighbor) not in self.link_costs:
+                    err_msg = (
+                        f"[Baseline 0 CRITICAL ERROR] Thiếu thông số OSPF Cost cho liên kết s{curr} <-> s{neighbor}! "
+                        "Hệ thống từ chối fallback giá trị mặc định để tuân thủ Nguyên tắc VIII."
+                    )
+                    print(err_msg)
+                    raise KeyError(err_msg)
+
+                edge_cost = self.link_costs[(curr, neighbor)]
+                new_cost = cost + edge_cost
+
+                if new_cost < best_cost.get(neighbor, float('inf')):
+                    best_cost[neighbor] = new_cost
+                    heapq.heappush(pq, (new_cost, hops + 1, neighbor, path + [neighbor]))
+
+        print(f"[Baseline 0 ERROR] Không tìm thấy tuyến đường giữa s{src_dpid} và s{dst_dpid}")
         return None
 
 

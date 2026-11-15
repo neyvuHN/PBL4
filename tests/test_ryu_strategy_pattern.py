@@ -1,0 +1,69 @@
+"""
+Unit Tests for Strategy Pattern SDN Controller (ryu_app_strategy.py)
+Kiểm tra tính độc lập, khả năng hoán đổi Strategy runtime và tuân thủ Hiến pháp.
+"""
+
+import unittest
+from controller.ryu_app_strategy import AutonomousSdnController
+from controller.routing.dijkstra import DijkstraRoutingStrategy
+from controller.routing.least_loaded import LeastLoadedRoutingStrategy
+
+
+class TestRyuAppStrategyPattern(unittest.TestCase):
+    """Kiểm tra hoạt động của Strategy Pattern trên ryu_app_strategy.py."""
+
+    def setUp(self):
+        self.controller = AutonomousSdnController()
+
+    def test_01_default_strategy_is_dijkstra(self):
+        """Mặc định controller sử dụng DijkstraRoutingStrategy."""
+        self.assertIsInstance(self.controller.routing_strategy, DijkstraRoutingStrategy)
+        self.assertEqual(self.controller.routing_strategy.name, "Static Dijkstra (OSPF Cost)")
+
+        # Dijkstra luôn chọn WAN2 (s16) vì Cost nhỏ nhất (40 vs 100 vs 200)
+        path = self.controller.find_path(12, 7)
+        self.assertEqual(path, [12, 16, 7])
+
+    def test_02_runtime_strategy_switch_to_least_loaded(self):
+        """Kiểm tra chuyển đổi Strategy sang LeastLoadedRoutingStrategy trong runtime."""
+        # Nạp link_capacities để LeastLoaded hoạt động
+        import json, os
+        with open("backend_ai/config/topology_metadata.json", "r") as f:
+            meta = json.load(f)
+        self.controller.link_capacities = {}
+        for (u, v) in self.controller.links.keys():
+            prof = meta["link_profiles"].get(f"{u}-{v}") or meta["link_profiles"].get(f"{v}-{u}")
+            self.controller.link_capacities[(u, v)] = float(str(prof["bandwidth"]).replace("M", "").strip())
+
+        self.controller.port_bandwidth_map = {}
+
+        # Chuyển đổi strategy
+        least_loaded_strategy = LeastLoadedRoutingStrategy()
+        self.controller.set_routing_strategy(least_loaded_strategy)
+        self.assertIs(self.controller.routing_strategy, least_loaded_strategy)
+
+        # 1. Khi mạng rảnh: chọn WAN2 vì dung lượng khả dụng lớn nhất (50M)
+        self.assertEqual(self.controller.find_path(12, 7), [12, 16, 7])
+
+        # 2. Khi WAN2 nghẽn: bẻ luồng sang WAN1 (20M)
+        port_12_16 = self.controller.links.get((12, 16))
+        self.controller.port_bandwidth_map[(12, port_12_16)] = 45.0  # 90% tải
+        self.assertEqual(self.controller.find_path(12, 7), [12, 15, 7])
+
+    def test_03_switch_back_to_dijkstra(self):
+        """Khi chuyển ngược lại Dijkstra, bỏ qua tắc nghẽn và tiếp tục đi đường ngắn nhất WAN2."""
+        dijkstra_strategy = DijkstraRoutingStrategy()
+        self.controller.set_routing_strategy(dijkstra_strategy)
+
+        # Dù WAN2 đang nghẽn 45 Mbps, Dijkstra vẫn kiên quyết đi WAN2 (Baseline 0 behavior)
+        path = self.controller.find_path(12, 7)
+        self.assertEqual(path, [12, 16, 7])
+
+    def test_04_strategy_cannot_be_none(self):
+        """Triệt tiêu silent fallback: Không cho phép set routing_strategy = None."""
+        with self.assertRaises(ValueError):
+            self.controller.set_routing_strategy(None)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -45,11 +45,17 @@ flowchart TD
 ---
 
 ### Phase 1: Xây dựng Ryu Controller cho Baseline 0 (`controller/baseline_controller.py`)
-**Mục tiêu:** Tạo một bộ điều khiển SDN hoạt động thuần túy theo cơ chế truyền thống.
-1. Khởi tạo `BaselineDijkstraController` độc lập kế thừa `app_manager.RyuApp`.
-2. Cài đặt thuật toán **Dijkstra** tìm đường ngắn nhất giữa các switch dựa trên ma trận đồ thị với chi phí cố định (Cost tĩnh).
-3. Cài đặt luồng tĩnh: Khi phát hiện luồng IP, tính đường Dijkstra và đẩy `OFPFlowMod` cố định.
-4. **Không cài đặt bất kỳ logic bẻ luồng nào khi quá tải**: Dù lưu lượng vượt ngưỡng băng thông, switch vẫn chuyển tiếp trên cùng một cổng ra.
+**Mục tiêu:** Tạo một bộ điều khiển SDN hoạt động thuần túy theo cơ chế truyền thống, tuân thủ nghiêm ngặt Nguyên tắc VIII (Không hardcode, không silent fallback).
+1. Khởi tạo `Baseline0DijkstraController` kế thừa `AutonomousSdnController` (`controller/ryu_app.py`).
+2. Tự động nạp bảng trọng số OSPF Cost động từ `topology_metadata.json` theo chuẩn viễn thông:
+   $$\text{Cost} = \max\left(1, \, \text{int}\left(\frac{\text{Reference\_BW}}{\text{Link\_BW}}\right)\right)$$
+   * WAN2 Primary (50 Mbps) $\to$ Cost = 20 (Đường ngắn nhất được ưu tiên mặc định).
+   * WAN1 Path A (20 Mbps) $\to$ Cost = 50.
+   * WAN3 Backup (10 Mbps) $\to$ Cost = 100.
+   * Core LAN (1000 Mbps) $\to$ Cost = 1.
+   * **Tuyệt đối không hardcode DPID hay giá trị Cost** trong mã nguồn controller.
+3. Cài đặt thuật toán **Dijkstra** tìm đường ngắn nhất giữa các switch dựa trên đồ thị OSPF Cost tĩnh.
+4. **Không can thiệp điều phối hay bẻ luồng khi quá tải**: Dù lưu lượng vượt ngưỡng băng thông, gói tin vẫn bị ép đi qua cùng một cổng ra duy nhất.
 5. Vẫn duy trì thu thập telemetry thụ động để ghi nhận dữ liệu phục vụ so sánh.
 
 ---
