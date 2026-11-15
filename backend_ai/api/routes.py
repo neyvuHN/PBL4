@@ -6,7 +6,7 @@ Cung cấp RESTful APIs phục vụ SDN Controller và Web Dashboard Frontend Ne
 import asyncio
 from fastapi import APIRouter
 from backend_ai.schemas import (
-    TelemetryData, ControlRequest, NetworkStatusResponse, PredictionResponse, TopologyResponse, PortStatusEvent, ActiveProbeReport
+    TelemetryData, ControlRequest, NetworkStatusResponse, PredictionResponse, TopologyResponse, TopFlowInfo, PortStatusEvent, ActiveProbeReport
 )
 from backend_ai.ai.predictor import predictor_instance
 from backend_ai.decision.policy import policy_engine
@@ -50,6 +50,9 @@ system_state = {
     "mode": "AUTO_AI",
     "surge_active": False,
     "surge_threshold_ratio": policy_engine.surge_threshold_ratio,
+    "top_flows": [],
+    "active_flows": [],
+    "down_links": [],
     "history": [0.0] * 5
 }
 
@@ -101,6 +104,9 @@ async def ryu_polling_loop():
                 congestion_loss = round(((bw - path_capacity) / bw) * 100.0, 2) if bw > path_capacity else 0.0
                 system_state["packet_loss"] = max(avg_probe_loss, of_loss, congestion_loss)
 
+                # 3. Cập nhật danh sách Top Heavy Flows
+                system_state["top_flows"] = telemetry.get("top_heavy_flows", [])
+
                 # Đánh giá Policy tự động nếu ở chế độ AUTO_AI
                 if system_state["mode"] == "AUTO_AI":
                     action, meta = policy_engine.evaluate(
@@ -135,15 +141,24 @@ async def ryu_polling_loop():
                     sw_cnt = telemetry.get("active_switches", 0)
                     print(f"[Backend Telemetry] BW: {bw:.2f} Mbps | Pred: {predicted:.2f} Mbps | Path: {system_state['active_path']} | Switches: {sw_cnt}", flush=True)
             else:
-                system_state["status"] = "controller_disconnected"
-                system_state["is_controller_connected"] = False
-                system_state["active_switches"] = 0
-                system_state["current_bandwidth"] = 0.0
-                system_state["predicted_bandwidth"] = 0.0
-                system_state["packet_loss"] = 0.0
-                log_counter += 1
-                if log_counter % 4 == 0:  # In cảnh báo chưa kết nối Ryu mỗi 2 giây
-                    print("[Backend Telemetry] Warning: Ryu Controller (http://localhost:8080) not connected yet.", flush=True)
+                import time as _time_mod
+                has_recent_simulation = (_time_mod.time() - system_state.get("last_telemetry_post_time", 0.0)) < 3.0
+                if has_recent_simulation:
+                    system_state["status"] = "online"
+                    system_state["is_controller_connected"] = True
+                    system_state["active_switches"] = 17
+                else:
+                    system_state["status"] = "controller_disconnected"
+                    system_state["is_controller_connected"] = False
+                    system_state["active_switches"] = 0
+                    system_state["current_bandwidth"] = 0.0
+                    system_state["predicted_bandwidth"] = 0.0
+                    system_state["packet_loss"] = 0.0
+                    system_state["active_flows"] = []
+                    system_state["down_links"] = []
+                    log_counter += 1
+                    if log_counter % 4 == 0:  # In cảnh báo chưa kết nối Ryu mỗi 2 giây
+                        print("[Backend Telemetry] Warning: Ryu Controller (http://localhost:8080) not connected yet.", flush=True)
         except Exception as e:
             print(f"[Backend Telemetry Error] {e}", flush=True)
         await asyncio.sleep(0.5)
@@ -167,8 +182,15 @@ def get_network_status():
         surge_threshold_ratio=policy_engine.surge_threshold_ratio,
         surge_threshold_mbps=policy_engine.surge_threshold_mbps,
         primary_capacity_mbps=WAN2_PATH_B_BW_MBPS,
-        backup_capacity_mbps=WAN3_BACKUP_BW_MBPS
+        backup_capacity_mbps=WAN3_BACKUP_BW_MBPS,
+        top_flows=system_state.get("top_flows", [])
     )
+
+
+@router.get("/top-flows", response_model=list[TopFlowInfo])
+def get_top_heavy_flows(top_n: int = 5):
+    """Lấy danh sách các luồng chiếm nhiều băng thông nhất từ OpenFlow Flow Stats."""
+    return system_state.get("top_flows", [])[:top_n]
 
 
 @router.get("/topology", response_model=TopologyResponse)
@@ -180,7 +202,9 @@ def get_network_topology(force_refresh: bool = False):
     topo = topology_service.get_unified_topology(
         active_path=system_state["active_path"],
         current_bandwidth=system_state["current_bandwidth"],
-        force_refresh=force_refresh
+        force_refresh=force_refresh,
+        active_flows=system_state.get("active_flows"),
+        down_links=system_state.get("down_links")
     )
     return topo
 
@@ -188,10 +212,20 @@ def get_network_topology(force_refresh: bool = False):
 @router.post("/telemetry")
 def receive_telemetry(telemetry: TelemetryData):
     """Tiếp nhận dữ liệu đo đạc telemetry từ Controller hoặc Client."""
+    import time as _time_mod
+    system_state["last_telemetry_post_time"] = _time_mod.time()
+    system_state["status"] = "online"
+    system_state["is_controller_connected"] = True
+    system_state["active_switches"] = 17
+
     system_state["current_bandwidth"] = telemetry.bandwidth_mbps
     system_state["latency_ms"] = telemetry.latency_ms
     system_state["packet_loss"] = telemetry.packet_loss
     system_state["active_path"] = telemetry.active_path
+    if telemetry.active_flows is not None:
+        system_state["active_flows"] = telemetry.active_flows
+    if telemetry.down_links is not None:
+        system_state["down_links"] = telemetry.down_links
 
     # Cập nhật chuỗi lịch sử để đưa vào AI Predictor
     system_state["history"].append(telemetry.bandwidth_mbps)

@@ -193,7 +193,9 @@ class TopologyService:
         self,
         active_path: str = "PRIMARY",
         current_bandwidth: float = 0.0,
-        force_refresh: bool = False
+        force_refresh: bool = False,
+        active_flows: Optional[List[Dict[str, Any]]] = None,
+        down_links: Optional[List[List[str]]] = None
     ) -> Dict[str, Any]:
         """
         Hợp nhất đồ thị mạng thô từ Controller với Metadata để tạo payload chuẩn cho API:
@@ -476,6 +478,15 @@ class TopologyService:
             probe_rtt = link_probe.get("avg_rtt_ms") or link_probe.get("last_rtt_ms")
             probe_loss = link_probe.get("loss_pct")
 
+            # Tính % Utilization thực tế và cờ nghẽn mạng theo ngưỡng động
+            port_util_src = self.monitor.get_port_utilization(src_dpid, src_port) if self.monitor else 0.0
+            port_util_dst = self.monitor.get_port_utilization(dst_dpid, dst_port) if self.monitor else 0.0
+            try:
+                measured_util = float(max(float(port_util_src), float(port_util_dst)))
+            except (ValueError, TypeError):
+                measured_util = 0.0
+            is_congested_link = measured_util >= (self.congestion_threshold * 100.0)
+
             links.append({
                 "id": lk.get("id", f"link_{src_name}_{dst_name}"),
                 "source": src_name,
@@ -487,7 +498,7 @@ class TopologyService:
                 "current_traffic_mbps": round(measured_bw, 1),
                 "rtt_ms": probe_rtt,
                 "loss_pct": probe_loss,
-                "is_congested": False,
+                "is_congested": is_congested_link,
                 "is_bidirectional": lk.get("is_bidirectional", True),
                 "discovery_status": discovery_status,
                 "is_unconfigured": is_unconfigured_link,
@@ -502,6 +513,7 @@ class TopologyService:
         # Ưu tiên đọc trực tiếp danh sách các tuyến đường do Ryu Controller cài đặt xuống switch (/v1.0/topology/active_routes).
         # Đây là Single Source of Truth của toàn mạng, triệt tiêu hoàn toàn nhu cầu dò ngược hop-by-hop.
         active_flow_paths: List[Dict[str, Any]] = []
+        flow_rate_map: Dict[str, float] = {}
         node_map = {n["id"]: n for n in nodes}
 
         # Truy vấn các tuyến đường đã cài đặt trực tiếp từ Ryu Controller
@@ -569,15 +581,62 @@ class TopologyService:
                 warnings.append(err_msg)
                 print(f"[TopologyService ERROR] {err_msg}")
 
+        # Ánh xạ lưu lượng luồng hoạt động lên các liên kết tương ứng trên đường đi
+        active_pair_keys = set()
+        for af in active_flow_paths:
+            for step in af.get("links", []):
+                u_node = step.get("from", "")
+                v_node = step.get("to", "")
+                active_pair_keys.add(f"{u_node}-{v_node}")
+                active_pair_keys.add(f"{v_node}-{u_node}")
+
+        # Ánh xạ lưu lượng từ active_flows vào flow_rate_map nếu có
+        if active_flows:
+            for f_info in active_flows:
+                src_node = f_info.get("source") or f_info.get("src")
+                rate = float(f_info.get("rate_mbps", 0.0) or f_info.get("bandwidth", 0.0) or 0.0)
+                for af in active_flow_paths:
+                    if af.get("source") == src_node:
+                        for step in af.get("links", []):
+                            u_n = step.get("from", "")
+                            v_n = step.get("to", "")
+                            flow_rate_map[f"{u_n}-{v_n}"] = flow_rate_map.get(f"{u_n}-{v_n}", 0.0) + rate
+                            flow_rate_map[f"{v_n}-{u_n}"] = flow_rate_map.get(f"{v_n}-{u_n}", 0.0) + rate
+
+        down_pairs = set()
+        if down_links:
+            for d_pair in down_links:
+                if len(d_pair) >= 2:
+                    down_pairs.add(f"{d_pair[0]}-{d_pair[1]}")
+                    down_pairs.add(f"{d_pair[1]}-{d_pair[0]}")
+
         # Tính toán trạng thái nghẽn liên kết (is_congested) TUYỆT ĐỐI dựa trên dữ liệu đo đạc thực tế per-port
         # Triệt tiêu 100% việc gán đè băng thông ảo (Silent Fallback Overwrite) vào các link
         for lk_entry in links:
+            s_name = lk_entry.get("source", "")
+            t_name = lk_entry.get("target", "")
+            pair = f"{s_name}-{t_name}"
+            is_in_path = pair in active_pair_keys or f"{t_name}-{s_name}" in active_pair_keys
+
+            # Xử lý sự cố đứt cáp vật lý (Link Down)
+            if pair in down_pairs or f"{t_name}-{s_name}" in down_pairs:
+                lk_entry["status"] = "down"
+                lk_entry["is_down"] = True
+                lk_entry["current_traffic_mbps"] = 0.0
+                lk_entry["is_congested"] = False
+                continue
+
+            if pair in flow_rate_map:
+                lk_entry["current_traffic_mbps"] = round(flow_rate_map[pair], 1)
+            elif is_in_path and current_bandwidth > 0 and lk_entry["current_traffic_mbps"] == 0.0:
+                lk_entry["current_traffic_mbps"] = round(current_bandwidth, 1)
             cap_numeric = self.parse_capacity_mbps(lk_entry.get("capacity"))
             try:
-                cur_traffic = float(lk_entry.get("current_traffic_mbps", 0.0) or 0.0)
+                cur_traffic = float(lk_entry.get("current_traffic_mbps") or 0.0)
             except (ValueError, TypeError):
                 cur_traffic = 0.0
-            lk_entry["is_congested"] = (cur_traffic >= cap_numeric * self.congestion_threshold) if cap_numeric > 0 else False
+            is_bw_congested = (cur_traffic >= cap_numeric * self.congestion_threshold) if cap_numeric > 0 else False
+            lk_entry["is_congested"] = is_bw_congested or lk_entry.get("is_congested", False)
 
         # 6. Tính toán tải thực tế (load_percent) động cho tất cả các Switch và Host
         # Tải của node phản ánh lưu lượng đỉnh (Peak Throughput) chia cho dung lượng tối đa của các liên kết kết nối vào node
@@ -587,7 +646,10 @@ class TopologyService:
         for lk_entry in links:
             s_name = lk_entry.get("source")
             t_name = lk_entry.get("target")
-            bw_val = float(lk_entry.get("current_traffic_mbps", 0.0))
+            try:
+                bw_val = float(lk_entry.get("current_traffic_mbps") or 0.0)
+            except (ValueError, TypeError):
+                bw_val = 0.0
             cap_val = self.parse_capacity_mbps(lk_entry.get("capacity"))
 
             if s_name:

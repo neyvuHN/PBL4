@@ -214,6 +214,15 @@
       "attached_switch": "s1",
       "attached_port": 2
     },
+    "h_cloud": {
+      "label": "Cloud Service",
+      "sublabel": "Public SaaS / AWS",
+      "type": "cloud",
+      "zone": "DMZ",
+      "ip": "10.0.1.30",
+      "mac": "00:00:00:00:01:30",
+      "attached_switch": "s1"
+    },
     "h_hr": {
       "label": "HR Workstation",
       "sublabel": "Employee LAN",
@@ -475,6 +484,16 @@
       "bandwidth": "100M",
       "delay": "1ms",
       "role": "DMZ_LB"
+    },
+    "4-7": {
+      "bandwidth": "1000M",
+      "delay": "1ms",
+      "role": "CORE_EGRESS_BYPASS"
+    },
+    "4-8": {
+      "bandwidth": "1000M",
+      "delay": "1ms",
+      "role": "CORE_EGRESS_BYPASS"
     },
     "5-9": {
       "bandwidth": "1000M",

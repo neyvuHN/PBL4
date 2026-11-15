@@ -104,16 +104,18 @@ export function computeDynamicLayout(
         titleColor: isLightMode ? '#1d4ed8' : '#60a5fa',
       });
 
-      const hosts = dmzNodes.filter(n => n.type === 'host');
-      const switches = dmzNodes.filter(n => n.type !== 'host');
+      const hosts = dmzNodes.filter(n => n.type === 'host' || n.type === 'cloud');
+      const switches = dmzNodes.filter(n => n.type !== 'host' && n.type !== 'cloud');
 
-      // Sort hosts: ext_usr first, ext_traf second
-      hosts.sort((a, b) => a.id.localeCompare(b.id));
+      // Sort hosts: ext_usr first, ext_traf second, h_cloud third
+      const dmzHostOrder: Record<string, number> = { ext_usr: 1, ext_traf: 2, h_cloud: 3 };
+      hosts.sort((a, b) => (dmzHostOrder[a.id] || 99) - (dmzHostOrder[b.id] || 99));
       hosts.forEach((h, i) => {
+        const deltaY = rect[3] / (hosts.length + 1);
         positionedNodes.push({
           ...h,
           x: 0.07,
-          y: i === 0 ? 0.08 : 0.17,
+          y: rect[1] + (i + 1) * deltaY,
         });
       });
 
@@ -534,17 +536,18 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
   }, [internalTopology, activePath]);
 
   const activeFlowPaths: ActiveFlowPath[] = useMemo(() => {
-    if (internalTopology.active_flow_paths && internalTopology.active_flow_paths.length > 0) {
+    if (Array.isArray(internalTopology.active_flow_paths)) {
       return internalTopology.active_flow_paths;
     }
-    return getDefaultTopology(activePath).active_flow_paths;
-  }, [internalTopology, activePath]);
+    return [];
+  }, [internalTopology.active_flow_paths]);
 
   // ---------------------------------------------------------------------------
   // KHỞI TẠO CÁC HẠT LƯU LƯỢNG (FLOW PARTICLES)
   // ---------------------------------------------------------------------------
   useEffect(() => {
     particlesRef.current = [];
+    if (activeFlowPaths.length === 0) return;
     const count = 48;
 
     for (let i = 0; i < count; i++) {
@@ -802,35 +805,98 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
       });
 
       // -----------------------------------------------------------------------
-      // 3. VẼ HẠT LƯU LƯỢNG ĐỘNG (CHỈ CHẠY TRÊN CÁC LINK CÓ LƯU LƯỢNG THỰC TẾ)
-      // Không fix cứng 1 đường duy nhất, link nào có traffic thì hạt bay trên link đó
+      // 3. VẼ MŨI TÊN ĐỊNH HƯỚNG VÀ HẠT LƯU LƯỢNG ĐỘNG THEO ĐÚNG CHIỀU TỪ NGUỒN TỚI ĐÍCH
+      // Mỗi hạt lưu lượng di chuyển liên tục từ Source -> Intermediate Switches -> Target
       // -----------------------------------------------------------------------
-      const activeTrafficLinks = currentLinks.filter(l => (l.current_traffic_mbps || 0) > 0.1);
+      // 3.1 Vẽ mũi tên chỉ hướng trên từng chặng của các luồng đang hoạt động
+      const drawnHopArrows = new Set<string>();
+      activeFlowPaths.forEach(flow => {
+        const steps = flow.links || [];
+        steps.forEach(step => {
+          const hopKey = `${step.from}->${step.to}`;
+          if (drawnHopArrows.has(hopKey)) return;
+          drawnHopArrows.add(hopKey);
 
-      if (activeTrafficLinks.length > 0) {
+          const pFrom = getNodePos(step.from);
+          const pTo = getNodePos(step.to);
+          if (pFrom.x === 0 && pFrom.y === 0 && pTo.x === 0 && pTo.y === 0) return;
+
+          const dx = pTo.x - pFrom.x;
+          const dy = pTo.y - pFrom.y;
+          const len = Math.hypot(dx, dy);
+          if (len < 20) return;
+
+          // Đặt mũi tên tại vị trí 62% của chặng theo đúng hướng dòng dữ liệu
+          const arrowPos = 0.62;
+          const ax = pFrom.x + dx * arrowPos;
+          const ay = pFrom.y + dy * arrowPos;
+          const angle = Math.atan2(dy, dx);
+
+          ctx.save();
+          ctx.translate(ax, ay);
+          ctx.rotate(angle);
+          ctx.beginPath();
+          ctx.moveTo(-5, -3.5);
+          ctx.lineTo(4, 0);
+          ctx.lineTo(-5, 3.5);
+          ctx.strokeStyle = flow.highlight_color || '#3b82f6';
+          ctx.lineWidth = 1.8;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+          ctx.restore();
+        });
+      });
+
+      // 3.2 Vẽ các hạt lưu lượng di chuyển liên tục từ Source -> Target theo từng chặng
+      if (activeFlowPaths.length > 0) {
         particlesRef.current.forEach((p, idx) => {
-          const lk = activeTrafficLinks[idx % activeTrafficLinks.length];
-          const p1 = getNodePos(lk.source);
-          const p2 = getNodePos(lk.target);
-          if (p1.x === 0 && p1.y === 0 && p2.x === 0 && p2.y === 0) return;
+          const flow = activeFlowPaths[p.flowIndex % activeFlowPaths.length];
+          const steps = flow.links || [];
+          if (steps.length === 0) return;
 
-          p.progress += p.speed * ((lk.current_traffic_mbps || 10) > 60 ? 1.8 : 1.0);
+          const numSteps = steps.length;
+          p.progress += p.speed * (flow.state === 'CONGESTED' ? 1.8 : 1.1);
           if (p.progress >= 1.0) {
             p.progress = 0;
           }
 
-          const currentX = p1.x + (p2.x - p1.x) * p.progress;
-          const currentY = p1.y + (p2.y - p1.y) * p.progress;
+          const currentStepFloat = p.progress * numSteps;
+          const stepIndex = Math.min(numSteps - 1, Math.floor(currentStepFloat));
+          const stepFraction = currentStepFloat - stepIndex;
 
-          let cap = 100.0;
-          if (lk.capacity?.includes('G')) {
-            cap = (parseFloat(lk.capacity) || 1.0) * 1000.0;
-          } else if (lk.capacity?.includes('M')) {
-            cap = parseFloat(lk.capacity) || 100.0;
+          const step = steps[stepIndex];
+          const pFrom = getNodePos(step.from);
+          const pTo = getNodePos(step.to);
+          if (pFrom.x === 0 && pFrom.y === 0 && pTo.x === 0 && pTo.y === 0) return;
+
+          const currentX = pFrom.x + (pTo.x - pFrom.x) * stepFraction;
+          const currentY = pFrom.y + (pTo.y - pFrom.y) * stepFraction;
+
+          const particleColor = flow.state === 'REROUTED_BACKUP'
+            ? '#f59e0b'
+            : flow.state === 'CONGESTED'
+            ? '#ef4444'
+            : '#3b82f6';
+
+          // Vẽ đuôi vệt sáng chỉ rõ hướng chuyển động
+          const dx = pTo.x - pFrom.x;
+          const dy = pTo.y - pFrom.y;
+          const len = Math.hypot(dx, dy);
+          if (len > 0) {
+            const tailLen = Math.min(len * 0.15, 8);
+            const tailX = currentX - (dx / len) * tailLen;
+            const tailY = currentY - (dy / len) * tailLen;
+
+            ctx.beginPath();
+            ctx.moveTo(tailX, tailY);
+            ctx.lineTo(currentX, currentY);
+            ctx.strokeStyle = particleColor;
+            ctx.lineWidth = p.size * 0.7;
+            ctx.stroke();
           }
-          const util = (lk.current_traffic_mbps || 0) / cap;
-          const particleColor = util >= 0.85 ? '#ef4444' : util >= 0.70 ? '#f59e0b' : '#3b82f6';
 
+          // Vẽ đầu hạt phát sáng
           ctx.beginPath();
           ctx.arc(currentX, currentY, p.size, 0, Math.PI * 2);
           ctx.fillStyle = particleColor;
@@ -894,6 +960,10 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           radius = 9;
           fillColor = isLightMode ? '#059669' : '#022c22';
           strokeColor = isLightMode ? '#047857' : '#34d399';
+        } else if (node.type === 'cloud') {
+          radius = 9;
+          fillColor = isLightMode ? '#0284c7' : '#082f49';
+          strokeColor = isLightMode ? '#0369a1' : '#38bdf8';
         }
 
         // Quyết định 3 trong Plan: Thiết bị chưa cấu hình hiển thị vòng tròn viền đứt nét màu hổ phách
@@ -934,7 +1004,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
 
         const labelText = node.is_unconfigured ? `⚠️ ${node.label}` : node.label;
 
-        if (node.zone === 'REMOTE_A' || node.zone === 'REMOTE_B' || (node.zone === 'DMZ' && node.type === 'host')) {
+        if (node.zone === 'REMOTE_A' || node.zone === 'REMOTE_B' || (node.zone === 'DMZ' && (node.type === 'host' || node.type === 'cloud'))) {
           drawTextWithHalo(labelText, nx - radius - 5, ny + 3, labelColor, 'right');
         } else if (node.zone === 'DATA_CENTER' && (node.type === 'server' || node.type === 'host')) {
           drawTextWithHalo(labelText, nx + radius + 5, ny + 3, labelColor, 'left');
@@ -998,8 +1068,8 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
     }
   };
 
-  const switchCount = positionedNodes.filter(n => n.type !== 'host' && n.type !== 'server').length;
-  const hostCount = positionedNodes.filter(n => n.type === 'host' || n.type === 'server').length;
+  const switchCount = positionedNodes.filter(n => n.type !== 'host' && n.type !== 'server' && n.type !== 'cloud').length;
+  const hostCount = positionedNodes.filter(n => n.type === 'host' || n.type === 'server' || n.type === 'cloud').length;
   const unconfiguredNodeCount = positionedNodes.filter(n => n.is_unconfigured).length;
   const unconfiguredLinkCount = currentLinks.filter(l => (l as any).is_unconfigured).length;
   const unconfiguredCount = unconfiguredNodeCount + unconfiguredLinkCount;

@@ -1,0 +1,93 @@
+# ==============================================================================
+# PBL4 SDN-AI Orchestrator - Scenario 1: Normal Traffic Baseline
+# Mô phỏng hoạt động thường nhật: nhiều host gửi nhận dữ liệu đồng thời ở tải
+# thấp/trung bình (Web, ERP, nội bộ LAN, Data Center East-West, Cloud Outbound).
+# Không vượt ngưỡng, độ trễ thấp, không kích hoạt bẻ tuyến (Zero False Reroute).
+# ==============================================================================
+
+version: "1.0"
+scenario_name: "scenario_1_normal_traffic"
+description: "Tải nền đa dạng trong điều kiện hoạt động bình thường của toàn doanh nghiệp"
+seed: 42
+total_duration_sec: 120
+
+# 1. Danh sách máy chủ đích lắng nghe iPerf3 (cấp phát port riêng tránh xung đột)
+servers:
+  - host: "h_web1"
+    ports: [5201, 5202]
+  - host: "h_db"
+    ports: [5201]
+  - host: "h_cloud"
+    ports: [5201]
+  - host: "h_a2"
+    ports: [5201]
+  - host: "h_sales"
+    ports: [5201]
+
+# 2. Tải nền doanh nghiệp duy trì liên tục (Normal Workload)
+# Lưu ý: Không chỉ định switch path. Đường đi do SDN Controller tính toán động.
+normal_workload:
+  enabled: true
+  flows:
+    # Luồng 1: Chi nhánh A truy cập Web Server qua WAN (Mục tiêu: ~10 Mbps)
+    - name: "branch_a_web"
+      src: "h_a1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 10.0
+      jitter_mbps: 1.5           # Dao động tự nhiên [8.5 - 11.5] Mbps
+      interval_sec: 30
+
+    # Luồng 2: Chi nhánh B thao tác ERP qua WAN (Mục tiêu: ~8 Mbps)
+    - name: "branch_b_erp"
+      src: "h_b1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5202
+      protocol: "tcp"
+      base_rate_mbps: 8.0
+      jitter_mbps: 1.0           # Dao động [7.0 - 9.0] Mbps
+      interval_sec: 30
+
+    # Luồng 3: Giao tiếp nội bộ Chi nhánh A (A1 chia sẻ file cho A2 qua Switch s11, không qua WAN)
+    - name: "branch_a_local_share"
+      src: "h_a1"
+      dst_ip: "10.0.5.20"        # h_a2
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 15.0
+      jitter_mbps: 2.0
+      interval_sec: 25
+
+    # Luồng 4: Giao tiếp nội bộ Trụ sở chính (HR gửi dữ liệu sang Sales qua mạng lõi 1 Gbps)
+    - name: "hq_internal_transfer"
+      src: "h_hr"
+      dst_ip: "10.0.3.20"        # h_sales
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 25.0
+      jitter_mbps: 3.0
+      interval_sec: 25
+
+    # Luồng 5: Giao tiếp East-West nội bộ Data Center (Web Server gọi Database qua liên kết 1 Gbps)
+    - name: "dc_east_west_db"
+      src: "h_web1"
+      dst_ip: "10.0.4.21"        # h_db
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 40.0
+      jitter_mbps: 5.0
+      interval_sec: 20
+
+    # Luồng 6: Nhân viên IT truy cập dịch vụ Cloud bên ngoài (Outbound Traffic)
+    - name: "it_outbound_cloud"
+      src: "h_it"
+      dst_ip: "10.0.1.30"        # h_cloud
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 12.0
+      jitter_mbps: 2.0
+      interval_sec: 30
+
+# 3. Sự kiện đột biến: Không có (Kịch bản thuần tải nền)
+events: []

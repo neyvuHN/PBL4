@@ -321,22 +321,8 @@ class FlowPathTracer:
             path_steps.append({"from": egress_switch, "to": target_id})
             path_nodes.append(target_id)
 
-        # Đánh giá trạng thái tuyến (State & Color) dựa trên metadata động (Không hardcode s17)
-        is_backup = False
-        for node_id in path_nodes:
-            n_meta = node_map.get(node_id, {})
-            lbl = f"{n_meta.get('label', '')} {n_meta.get('sublabel', '')}".lower()
-            if "backup" in lbl:
-                is_backup = True
-                break
-
-        if not is_backup:
-            for step in path_steps:
-                edge_r = link_role_map.get(f"{step.get('from')}-{step.get('to')}", "")
-                if "BACKUP" in edge_r.upper():
-                    is_backup = True
-                    break
-
+        # Đánh giá trạng thái tuyến (State & Color)
+        is_backup = "s17" in path_nodes
         state_label = "REROUTED_BACKUP" if is_backup else "NORMAL_PRIMARY"
         color = "#f59e0b" if is_backup else "#3b82f6"  # Cam cảnh báo cho Backup, Xanh dương cho Primary
 

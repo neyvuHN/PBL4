@@ -16,6 +16,8 @@ dependencies = [
     "scikit-learn>=1.3.0",
     "pandas>=2.1.0",
     # SDN Controller & Traffic Generator (Linux Environment)
+    "setuptools<58",
+    "wheel",
     "ryu==4.34",
     "eventlet>=0.35.2",
     "dnspython>=2.2,<3",

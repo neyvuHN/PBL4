@@ -1,69 +1,121 @@
-.PHONY: ryu ryu-stp topo backend client frontend clean-mn clean-ryu clean-iperf clean-all help
+.PHONY: help ryu ryu-stp topo backend client frontend \
+        clean-mn clean-ryu clean-iperf clean-all \
+        case-0 case-1 case-2 case-3 \
+        scenario-1 scenario-2 scenario-3 scenario-4 scenario-5
+
+PYTHON = python3
+RYU_APPS = ryu.app.ofctl_rest ryu.app.rest_topology
 
 help:
 	@echo "=================================================================="
 	@echo "             PBL4 SDN-AI SYSTEM CONTROL MAKEFILE                  "
 	@echo "=================================================================="
-	@echo "make ryu          : Chạy Ryu Controller (Standard BFS Routing)"
-	@echo "make ryu-stp      : Chạy Ryu Controller (kèm STP chống lặp loop)"
-	@echo "make topo         : Khởi chạy Mininet Topology (yêu cầu sudo)"
-	@echo "make backend      : Khởi chạy FastAPI Backend Server"
-	@echo "make client       : Khởi chạy Telemetry Client đọc số liệu Ryu"
-	@echo "make frontend     : Khởi chạy Next.js Web NOC Dashboard"
-	@echo "------------------------------------------------------------------"
-	@echo "make clean-mn     : Dọn dẹp rác Mininet (sudo mn -c)"
-	@echo "make clean-ryu    : Ép tắt tiến trình ryu-manager bị treo"
-	@echo "make clean-iperf  : Dừng mọi tiến trình iperf client/server"
-	@echo "make clean-all    : Dọn dẹp toàn bộ Mininet, Ryu, và iPerf"
+	@echo "1. Chạy 4 Trường Hợp Thuật Toán Điều Phối:"
+	@echo "   make case-0       : TH0 - Không điều phối (Baseline OSPF / Dijkstra)"
+	@echo "   make case-1       : TH1 - Điều phối phản ứng (Reactive SDN / Least-Loaded)"
+	@echo "   make case-2       : TH2 - Điều phối chủ động với AI (Proactive AI-SDN)"
+	@echo "   make case-3       : TH3 - Mở rộng băng thông động (AI Bandwidth Scaling 120M)"
+	@echo ""
+	@echo "2. Chạy 5 Kịch Bản Kiểm Thử Mininet:"
+	@echo "   make scenario-1   : KB1 - Tải nền bình thường (Normal Workload)"
+	@echo "   make scenario-2   : KB2 - Giờ cao điểm đa luồng (Peak Hours)"
+	@echo "   make scenario-3   : KB3 - Quá tải & nghẽn mạng WAN (Congestion)"
+	@echo "   make scenario-4   : KB4 - Đứt cáp s12-s16 & phục hồi (Link Failure)"
+	@echo "   make scenario-5   : KB5 - Golden Benchmark liên hoàn 190s"
+	@echo ""
+	@echo "3. Các Lệnh Hệ Thống & Quản Trị:"
+	@echo "   make ryu          : Chạy Ryu Controller (Standard BFS Routing)"
+	@echo "   make ryu-stp      : Chạy Ryu Controller (kèm STP chống loop)"
+	@echo "   make topo         : Khởi chạy Mininet Topology cơ bản (sudo)"
+	@echo "   make backend      : Khởi chạy FastAPI Backend Server"
+	@echo "   make client       : Khởi chạy Telemetry Client đọc số liệu Ryu"
+	@echo "   make frontend     : Khởi chạy Next.js Web NOC Dashboard"
+	@echo "   make clean-all    : Dọn dẹp toàn bộ Mininet, Ryu, iPerf & giải phóng cổng"
 	@echo "=================================================================="
 
-# Terminal 1: Ryu Controller (chạy qua uv run để tự nhận .venv đã patch chuẩn)
-ryu:
-	uv run ryu-manager --observe-links controller/ryu_app.py ryu.app.ofctl_rest ryu.app.rest_topology
+# ==============================================================================
+# 1. 4 TRƯỜNG HỢP THUẬT TOÁN ĐIỀU PHỐI (CHẠY TẠI TERMINAL 1)
+# ==============================================================================
 
-# Terminal 1 (Tùy chọn STP cho topo vòng lặp phức tạp):
+# TH0: Không điều phối (Baseline OSPF: dồn vào đường ngắn nhất, không bẻ tuyến khi nghẽn)
+case-0:
+	@echo ">>> [Trường hợp 0] Khởi chạy Baseline 0 (Static Dijkstra OSPF Cost)..."
+	uv run ryu-manager controller/baseline_controller.py $(RYU_APPS)
+
+# TH1: Điều phối phản ứng (Reactive SDN: phát hiện quá tải/đứt cáp và bẻ tuyến động)
+case-1:
+	@echo ">>> [Trường hợp 1] Khởi chạy Baseline 1 (Reactive SDN Least-Loaded Dynamic)..."
+	uv run ryu-manager controller/baseline_least_loaded_controller.py $(RYU_APPS)
+
+# TH2: Điều phối chủ động với AI (Proactive AI-SDN: dự báo trước đỉnh tải T+5s)
+case-2:
+	@echo ">>> [Trường hợp 2] Khởi chạy Điều phối chủ động với AI (Strategy Pattern)..."
+	uv run ryu-manager controller/ryu_app_strategy.py $(RYU_APPS)
+
+# TH3: Mở rộng băng thông động (AI Bandwidth Scaling: nâng WAN2 lên 120M khi cả 3 WAN quá tải)
+case-3:
+	@echo ">>> [Trường hợp 3] Kích hoạt Co giãn băng thông động (Scale WAN2: 50M -> 120 Mbps)..."
+	sudo tc qdisc change dev s12-eth3 root tbf rate 120mbit burst 100k latency 50ms 2>/dev/null || true
+	sudo tc qdisc change dev s16-eth1 root tbf rate 120mbit burst 100k latency 50ms 2>/dev/null || true
+	@echo ">>> [AI Bandwidth Scaling] Đã nâng băng thông tuyến chính lên 120 Mbps đáp ứng tải cao điểm!"
+
+# ==============================================================================
+# 2. 5 KỊCH BẢN KIỂM THỬ MININET (CHẠY TẠI TERMINAL 2)
+# ==============================================================================
+
+# KB1: Tải nền bình thường (Normal Traffic Baseline)
+scenario-1:
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_1_normal_traffic.yaml
+
+# KB2: Giờ cao điểm đa luồng & tải chiều về Downstream (Peak Hours)
+scenario-2:
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_2_peak_hours.yaml
+
+# KB3: Quá tải & nghẽn mạng WAN, xung Microburst (Network Congestion)
+scenario-3:
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_3_network_congestion.yaml
+
+# KB4: Sự cố đứt cáp quang tuyến chính s12-s16 & phục hồi (Link Failure & Failover)
+scenario-4:
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_4_link_failure.yaml
+
+# KB5: Benchmark toàn diện 190s đối chứng cả 4 trường hợp (Golden Benchmark)
+scenario-5:
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_5_ai_rerouting_benchmark.yaml
+
+# ==============================================================================
+# 3. CÁC TIỆN ÍCH HỆ THỐNG VÀ DỌN DẸP
+# ==============================================================================
+
+ryu:
+	uv run ryu-manager --observe-links controller/ryu_app.py $(RYU_APPS)
+
 ryu-stp:
 	uv run ryu-manager controller/ryu_app.py ryu.app.simple_switch_stp_13 ryu.app.ofctl_rest
 
-# Terminal 2: Mininet Topology (Bắt buộc sudo và Python hệ thống chứa thư viện mininet)
 topo:
-	sudo PYTHONPATH=. python3 network/topo_v1.py
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py
 
-# Terminal 3: Backend FastAPI Server
 backend:
-	uv run python -m backend_ai.main
+	uv run $(PYTHON) -m backend_ai.main
 
-# Terminal 4: Telemetry Client
 client:
-	uv run python -m controller.client
+	uv run $(PYTHON) -m controller.client
 
-# Terminal 5: Next.js Frontend Dashboard
 frontend:
 	cd frontend && npm run dev
 
-# --- CÁC LỆNH DỌN DẸP TIỆN ÍCH ---
 clean-mn:
 	sudo mn -c
 
 clean-ryu:
-	pkill -9 -f ryu-manager || true
+	killall -9 ryu-manager 2>/dev/null || true
 
 clean-iperf:
-	sudo pkill -9 -f iperf || true
+	sudo killall -9 iperf3 ping 2>/dev/null || true
 
-clean-all: clean-iperf clean-mn clean-ryu
-	@echo "Đã dọn dẹp sạch sẽ toàn bộ môi trường Mininet, Ryu và iPerf!"
-
-
-# --- CÁC LỆNH DỌN DẸP TIỆN ÍCH ---
-clean-mn:
-	sudo mn -c
-
-clean-ryu:
-	pkill -9 -f ryu-manager || true
-
-clean-iperf:
-	sudo pkill -9 -f iperf || true
-
-clean-all: clean-iperf clean-mn clean-ryu
-	@echo "Đã dọn dẹp sạch sẽ toàn bộ môi trường Mininet, Ryu và iPerf!"
+clean-all: clean-mn clean-ryu clean-iperf
+	fuser -k 8000/tcp 2>/dev/null || true
+	fuser -k 8080/tcp 2>/dev/null || true
+	fuser -k 6653/tcp 2>/dev/null || true
+	@echo ">>> Đã dọn dẹp sạch sẽ toàn bộ môi trường!"
