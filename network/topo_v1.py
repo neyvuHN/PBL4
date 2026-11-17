@@ -32,7 +32,6 @@ from mininet.cli import CLI
 from mininet.log import setLogLevel, info
 
 from network.config import CONTROLLER_IP, CONTROLLER_PORT
-from mininet.clean import Cleanup
 
 
 
@@ -222,10 +221,11 @@ def create_topology(scenario_path: str = None, seed: int = None, headless: bool 
         return
 
     setLogLevel('info')
-    info('*** Dọn dẹp các cổng mạng rác dư thừa từ phiên làm việc trước...\n')
-    
-    Cleanup.cleanup()
-
+    # Lưu ý: Không gọi Cleanup.cleanup() ở đây vì Mininet Cleanup mặc định chứa lệnh killall ryu-manager,
+    # gây tắt đột ngột Ryu Controller đang chạy ở Terminal độc lập.
+    # Dọn dẹp tiến trình phát tải dư thừa nếu có:
+    import subprocess
+    subprocess.run("killall -9 iperf3 ping 2>/dev/null || true", shell=True)
 
     info('*** Đang tạo cấu trúc mạng PBL4 Topology Version 1...\n')
     topo = PBL4ComplexTopoV1()
