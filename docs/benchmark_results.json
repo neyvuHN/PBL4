@@ -1,0 +1,114 @@
+[
+  {
+    "scenario": "Kịch bản 1: Mạng rảnh (Normal Workload 15 Mbps)",
+    "description": "Lưu lượng bình thường 15 Mbps từ Site A (s12) tới DC Core (s7). Tuyến WAN2 (50M) hoàn toàn thông thoáng.",
+    "baseline0": {
+      "path": [
+        12,
+        16,
+        7
+      ],
+      "bottleneck_util_pct": 30.0,
+      "residual_bw_mbps": 35.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 14.29,
+      "cost": 40
+    },
+    "baseline1": {
+      "path": [
+        12,
+        15,
+        7
+      ],
+      "bottleneck_util_pct": 0.0,
+      "residual_bw_mbps": 20.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 20.0,
+      "cost": 100
+    }
+  },
+  {
+    "scenario": "Kịch bản 2: Quá tải Tuyến chính WAN2 (Surge Traffic 55 Mbps)",
+    "description": "Lưu lượng đột biến vượt quá dung lượng 50 Mbps của WAN2. Baseline 0 kiên quyết không bẻ tuyến, Baseline 1 chuyển sang WAN1 (20M).",
+    "baseline0": {
+      "path": [
+        12,
+        16,
+        7
+      ],
+      "bottleneck_util_pct": 96.0,
+      "residual_bw_mbps": 2.0,
+      "loss_pct": 20.63,
+      "rtt_ms": 250.0,
+      "cost": 40
+    },
+    "baseline1": {
+      "path": [
+        12,
+        17,
+        7
+      ],
+      "bottleneck_util_pct": 0.0,
+      "residual_bw_mbps": 10.0,
+      "loss_pct": 33.33,
+      "rtt_ms": 30.0,
+      "cost": 200
+    }
+  },
+  {
+    "scenario": "Kịch bản 3: Quá tải đồng thời WAN2 (50M) và WAN1 (20M)",
+    "description": "Cả hai tuyến chính và phụ đều bị nghẽn (>90%). Baseline 1 tự động điều phối vào WAN3 Backup (10M).",
+    "baseline0": {
+      "path": [
+        12,
+        16,
+        7
+      ],
+      "bottleneck_util_pct": 95.0,
+      "residual_bw_mbps": 2.5,
+      "loss_pct": 9.91,
+      "rtt_ms": 200.0,
+      "cost": 40
+    },
+    "baseline1": {
+      "path": [
+        12,
+        17,
+        7
+      ],
+      "bottleneck_util_pct": 10.0,
+      "residual_bw_mbps": 9.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 33.33,
+      "cost": 200
+    }
+  },
+  {
+    "scenario": "Kịch bản 4: Hồi phục tải (Cooldown Phase)",
+    "description": "Lưu lượng trên WAN2 giảm xuống an toàn (10 Mbps). Baseline 1 tự động ưu tiên quay lại WAN2 do có dung lượng dư lớn nhất.",
+    "baseline0": {
+      "path": [
+        12,
+        16,
+        7
+      ],
+      "bottleneck_util_pct": 20.0,
+      "residual_bw_mbps": 40.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 12.5,
+      "cost": 40
+    },
+    "baseline1": {
+      "path": [
+        12,
+        17,
+        7
+      ],
+      "bottleneck_util_pct": 0.0,
+      "residual_bw_mbps": 10.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 30.0,
+      "cost": 200
+    }
+  }
+]

@@ -100,6 +100,57 @@ class SdnHostRestController(ControllerBase):
             body = json.dumps(metrics)
             return Response(content_type='application/json', body=body)
 
+        @route('sdn_routing_strategy', '/v1.0/routing/strategy', methods=['GET'])
+        def get_routing_strategy(self, req, **kwargs):
+            """API truy vấn thuật toán điều phối hiện tại của Controller."""
+            strat = getattr(self.controller_app, 'routing_strategy', None)
+            strat_name = getattr(strat, 'name', strat.__class__.__name__ if strat else "Unknown")
+            body = json.dumps({
+                "strategy": strat_name,
+                "strategy_class": strat.__class__.__name__ if strat else None,
+                "active_switches": len(getattr(self.controller_app, 'datapaths', {})),
+                "congestion_threshold": getattr(self.controller_app, 'CONGESTION_THRESHOLD', 0.8),
+                "monitor_interval_sec": getattr(self.controller_app, 'MONITOR_INTERVAL', 2.0)
+            })
+            return Response(content_type='application/json', body=body)
+
+        @route('sdn_routing_switch', '/v1.0/routing/strategy', methods=['POST'])
+        def switch_routing_strategy(self, req, **kwargs):
+            """API hoán đổi nóng (Dynamic Hot-Swap) thuật toán điều phối qua REST API."""
+            try:
+                data = json.loads(req.body) if req.body else {}
+                target = str(data.get("strategy", "")).strip().lower()
+                from controller.routing.dijkstra import DijkstraRoutingStrategy
+                from controller.routing.least_loaded import LeastLoadedRoutingStrategy
+                from controller.routing.cost_based import CostBasedRoutingStrategy
+
+                if target in ('dijkstra', 'ospf', 'baseline0'):
+                    new_strat = DijkstraRoutingStrategy()
+                elif target in ('least_loaded', 'leastload', 'baseline1'):
+                    new_strat = LeastLoadedRoutingStrategy(max_extra_hops=1)
+                elif target in ('cost_based', 'cost', 'baseline3', 'proposed'):
+                    new_strat = CostBasedRoutingStrategy()
+                else:
+                    return Response(status=400, content_type='application/json',
+                                    body=json.dumps({"error": f"Invalid strategy '{target}'. Allowed: ['dijkstra', 'least_loaded', 'cost_based']"}))
+
+                old_name = getattr(self.controller_app.routing_strategy, 'name', 'Unknown')
+                self.controller_app.routing_strategy = new_strat
+                print(f"[Ryu REST API] Đã chuyển đổi Routing Strategy: '{old_name}' -> '{new_strat.name}'")
+                return Response(content_type='application/json', body=json.dumps({
+                    "success": True,
+                    "previous_strategy": old_name,
+                    "active_strategy": new_strat.name
+                }))
+            except Exception as e:
+                return Response(status=500, content_type='application/json', body=json.dumps({"error": str(e)}))
+
+        @route('sdn_reroute_history', '/v1.0/orchestration/reroutes', methods=['GET'])
+        def get_reroute_history(self, req, **kwargs):
+            """API lấy lịch sử các lần bẻ luồng tự động (Elephant Flow Rerouting)."""
+            history = getattr(self.controller_app, 'reroute_history', [])
+            return Response(content_type='application/json', body=json.dumps(history[-50:]))
+
 
 class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
     """
@@ -126,12 +177,45 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         self.host_locations = {}
         self.links = {}
         self.link_costs = {}
+        self.link_capacities = {}
+        self.link_delays = {}
+        self.port_bandwidth_map = {}
+        self.port_loss_map = {}
+        self.port_stats_history = {}
+        self.wan_switches = set()
+        self.wan_edge_switches = set()
 
-        # Strategy Pattern: Giao diện chiến lược định tuyến (Mặc định: DijkstraRoutingStrategy)
-        
-        self.routing_strategy = kwargs.get('routing_strategy', DijkstraRoutingStrategy())
+        # Strategy Pattern: Giao diện chiến lược định tuyến (Hỗ trợ hoán đổi động qua kwargs hoặc biến môi trường ROUTING_STRATEGY)
+        from controller.routing.dijkstra import DijkstraRoutingStrategy
+        from controller.routing.least_loaded import LeastLoadedRoutingStrategy
+        from controller.routing.cost_based import CostBasedRoutingStrategy
+        strategy_arg = kwargs.get('routing_strategy')
+        env_strategy = os.environ.get('ROUTING_STRATEGY', '').strip().lower()
+        if strategy_arg is not None:
+            self.routing_strategy = strategy_arg
+        elif env_strategy in ('cost_based', 'cost', 'baseline3'):
+            self.routing_strategy = CostBasedRoutingStrategy()
+        elif env_strategy in ('least_loaded', 'leastload', 'baseline1'):
+            self.routing_strategy = LeastLoadedRoutingStrategy(max_extra_hops=1)
+        elif env_strategy in ('dijkstra', 'ospf', 'baseline0'):
+            self.routing_strategy = DijkstraRoutingStrategy()
+        else:
+            self.routing_strategy = DijkstraRoutingStrategy()
 
         self._load_topology_config()
+
+        # ==============================================================================
+        # TELEMETRY & TRAFFIC ORCHESTRATION ENGINE (Cost-Based & Elephant Rerouting)
+        # ==============================================================================
+        self.MONITOR_INTERVAL = 2.0  # Chu kỳ giám sát thống kê (2 giây)
+        self.CONGESTION_THRESHOLD = 0.80  # Ngưỡng nghẽn an toàn (80% capacity)
+        self.CONGESTION_LOSS_THRESHOLD = 0.05  # Ngưỡng mất gói (5%)
+        self.flow_stats_cache = {}  # Cache lưu byte_count của từng luồng để tính bitrate
+        self.flow_stats_requests = {}  # Tracking asynchronous Flow Stats requests
+        self.reroute_history = []  # Lịch sử các lần bẻ luồng voi thành công
+
+        # Khởi chạy luồng giám sát OpenFlow Port Stats & Bottleneck Detection
+        self.monitor_thread = hub.spawn(self._monitor_port_stats_loop)
 
         # Lưu bản sao danh sách liên kết gốc và trọng số gốc để khôi phục khi Link UP
         self.original_links = dict(self.links)
@@ -293,6 +377,36 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
             cost = max(1, int(self.reference_bandwidth_mbps / bw_val))
             self.link_costs[(u, v)] = cost
+            self.link_capacities[(u, v)] = bw_val
+
+            # Đọc trễ (delay) từ link profile (mặc định 1.0 ms nếu không ghi rõ đơn vị)
+            delay_raw = prof.get("delay", "1ms")
+            delay_val = 1.0
+            if isinstance(delay_raw, (int, float)):
+                delay_val = float(delay_raw)
+            elif isinstance(delay_raw, str):
+                d_clean = delay_raw.lower().replace("ms", "").strip()
+                try:
+                    delay_val = float(d_clean)
+                except ValueError:
+                    delay_val = 1.0
+            self.link_delays[(u, v)] = delay_val
+
+        # Tự động nhận diện Switch WAN và WAN Edge Switch
+        for dev_k, dev_v in devices.items():
+            zone = str(dev_v.get("zone", "")).upper()
+            dev_type = str(dev_v.get("type", "")).lower()
+            if zone == "WAN" or dev_type == "wan":
+                try:
+                    sw_id = int(dev_k)
+                    self.wan_switches.add(sw_id)
+                except ValueError:
+                    if dev_k.lower().startswith("s") and dev_k[1:].isdigit():
+                        self.wan_switches.add(int(dev_k[1:]))
+
+        for (u, v) in self.links.keys():
+            if v in self.wan_switches and u not in self.wan_switches:
+                self.wan_edge_switches.add(u)
 
         if not self.links or not self.ip_to_mac:
             err_msg = (
@@ -445,8 +559,257 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             self.install_path_flows(src_mac, dst_mac, src_dpid, src_port, dst_dpid, dst_port)
 
     # --------------------------------------------------------------------------
-    # ACTIVE PROBING ENGINE METHODS
+    # TRAFFIC ORCHESTRATION & SELECTIVE FLOW REROUTING ENGINE
     # --------------------------------------------------------------------------
+    def _monitor_port_stats_loop(self):
+        """Luồng giám sát định kỳ Port Stats và kích hoạt bẻ luồng thông minh khi nghẽn mạng."""
+        print(f"[Traffic Orchestrator] Luồng giám sát định kỳ khởi chạy (Chu kỳ: {self.MONITOR_INTERVAL}s, Ngưỡng nghẽn: {int(self.CONGESTION_THRESHOLD*100)}%)...")
+        while True:
+            hub.sleep(self.MONITOR_INTERVAL)
+            if not self.datapaths or not self.links:
+                continue
+
+            # Gửi OFPPortStatsRequest tới tất cả các switch
+            for dp in list(self.datapaths.values()):
+                parser = dp.ofproto_parser
+                ofproto = dp.ofproto
+                req = parser.OFPPortStatsRequest(dp, 0, ofproto.OFPP_ANY)
+                dp.send_msg(req)
+
+            # Quét kiểm tra nghẽn trên 27 liên kết mạng
+            self._inspect_bottlenecks_and_reroute()
+
+    def _inspect_bottlenecks_and_reroute(self):
+        """Quét toàn bộ liên kết để nhận diện nghẽn và bẻ riêng luồng voi (Elephant Flow)."""
+        congested_links = []
+        for (u, v), out_port in list(self.links.items()):
+            cap = self.link_capacities.get((u, v))
+            if not cap or cap <= 0:
+                continue
+            cur_bw = self.port_bandwidth_map.get((u, out_port), 0.0)
+            loss_rate = self.port_loss_map.get((u, out_port), 0.0)
+            util = cur_bw / float(cap)
+
+            if util >= self.CONGESTION_THRESHOLD or loss_rate >= self.CONGESTION_LOSS_THRESHOLD:
+                congested_links.append((u, v, out_port, util, cur_bw, cap, loss_rate))
+
+        if not congested_links:
+            return
+
+        for (u, v, out_port, util, cur_bw, cap, loss) in congested_links:
+            print(f"\n[Congestion Alert] ⚠️ Phát hiện nghẽn liên kết s{u} -> s{v} (Cổng {out_port})!")
+            print(f"                   Tải: {util*100:.1f}% ({cur_bw:.2f}/{cap} Mbps) | Mất gói: {loss*100:.2f}%")
+            # Gửi yêu cầu trích xuất danh sách luồng trên Switch u
+            if u in self.datapaths:
+                dp = self.datapaths[u]
+                parser = dp.ofproto_parser
+                ofproto = dp.ofproto
+                # Request flow stats từ switch u
+                req = parser.OFPFlowStatsRequest(dp, 0, ofproto.OFPTT_ALL, ofproto.OFPP_ANY, ofproto.OFPG_ANY)
+                self.flow_stats_requests[dp.id] = (u, v, out_port, cap, time.time())
+                dp.send_msg(req)
+
+    if app_manager:
+        @set_ev_cls(ofp_event.EventOFPPortStatsReply, MAIN_DISPATCHER)
+        def port_stats_reply_handler(self, ev):
+            """Xử lý thống kê OpenFlow Port Stats, tính throughput và packet loss thực tế."""
+            msg = ev.msg
+            dp = msg.datapath
+            dpid = _normalize_dpid(dp.id)
+            body = msg.body
+            ofproto = dp.ofproto
+            now = time.time()
+
+            for stat in body:
+                port_no = stat.port_no
+                if port_no > ofproto.OFPP_MAX:
+                    continue
+
+                key = (dpid, port_no)
+                tx_bytes = stat.tx_bytes
+                rx_bytes = stat.rx_bytes
+                tx_packets = stat.tx_packets
+                tx_errors = stat.tx_errors
+                tx_dropped = stat.tx_dropped
+
+                if key in self.port_stats_history:
+                    prev_tx, prev_rx, prev_tx_pkts, prev_dropped, prev_time = self.port_stats_history[key]
+                    delta_time = now - prev_time
+                    if delta_time >= 0.2:
+                        # 1. Tính thông lượng Mbps tức thời
+                        delta_bytes = max(0, tx_bytes - prev_tx)
+                        rate_mbps = (delta_bytes * 8.0) / (delta_time * 1000000.0)
+                        self.port_bandwidth_map[key] = round(rate_mbps, 3)
+
+                        # 2. Tính tỷ lệ mất gói tức thời
+                        delta_pkts = max(0, tx_packets - prev_tx_pkts)
+                        delta_drop = max(0, tx_dropped - prev_dropped)
+                        if delta_pkts > 0:
+                            loss_ratio = delta_drop / float(delta_pkts + delta_drop)
+                            self.port_loss_map[key] = round(loss_ratio, 4)
+                        else:
+                            self.port_loss_map[key] = 0.0
+
+                self.port_stats_history[key] = (tx_bytes, rx_bytes, tx_packets, tx_dropped, now)
+
+        @set_ev_cls(ofp_event.EventOFPFlowStatsReply, MAIN_DISPATCHER)
+        def flow_stats_reply_handler(self, ev):
+            """Nhận báo cáo Flow Stats, trích xuất Luồng voi (Elephant Flow) và bẻ hướng chọn lọc."""
+            msg = ev.msg
+            dp = msg.datapath
+            dpid = _normalize_dpid(dp.id)
+            req_info = self.flow_stats_requests.pop(dpid, None)
+            if not req_info:
+                return
+
+            u, v, out_port, cap, req_time = req_info
+            flows = []
+            now = time.time()
+
+            for stat in msg.body:
+                # Bỏ qua rule table-miss (priority 0) và rule probe ethertype
+                if stat.priority == 0:
+                    continue
+                match = stat.match
+                # Lọc các luồng có output hướng ra cổng nghẽn (out_port)
+                has_out_port = False
+                for instruction in stat.instructions:
+                    for action in getattr(instruction, 'actions', []):
+                        if getattr(action, 'port', None) == out_port:
+                            has_out_port = True
+                            break
+
+                if not has_out_port:
+                    continue
+
+                # Nhận diện match fields
+                eth_dst = match.get('eth_dst')
+                eth_src = match.get('eth_src')
+                ipv4_src = match.get('ipv4_src')
+                ipv4_dst = match.get('ipv4_dst')
+                byte_count = stat.byte_count
+                duration_sec = stat.duration_sec
+
+                flow_key = (dpid, eth_src, eth_dst, ipv4_src, ipv4_dst)
+                bitrate_mbps = 0.0
+                if flow_key in self.flow_stats_cache:
+                    prev_bytes, prev_time = self.flow_stats_cache[flow_key]
+                    dt = now - prev_time
+                    if dt >= 0.2:
+                        db = max(0, byte_count - prev_bytes)
+                        bitrate_mbps = (db * 8.0) / (dt * 1000000.0)
+
+                self.flow_stats_cache[flow_key] = (byte_count, now)
+                flows.append({
+                    'stat': stat,
+                    'key': flow_key,
+                    'eth_src': eth_src,
+                    'eth_dst': eth_dst,
+                    'ipv4_src': ipv4_src,
+                    'ipv4_dst': ipv4_dst,
+                    'bitrate_mbps': bitrate_mbps,
+                    'byte_count': byte_count,
+                    'priority': stat.priority
+                })
+
+            if not flows:
+                return
+
+            # Sắp xếp các flow theo bitrate giảm dần -> Luồng đầu bảng là Elephant Flow
+            flows.sort(key=lambda item: (item['bitrate_mbps'], item['byte_count']), reverse=True)
+            elephant = flows[0]
+
+            print(f"[Elephant Flow Detected] 🐘 Luồng Voi lớn nhất: {elephant['ipv4_src']} -> {elephant['ipv4_dst']}")
+            print(f"                         Bitrate: {elephant['bitrate_mbps']:.2f} Mbps | Bytes: {elephant['byte_count']} bytes")
+
+            # Bẻ riêng luồng voi sang tuyến dự phòng tối ưu Cost(p)
+            self._reroute_elephant_flow(u, v, out_port, elephant)
+
+    def _reroute_elephant_flow(self, u_dpid, v_dpid, congested_port, elephant_info):
+        """Tính toán tuyến dự phòng Cost(p) thấp nhất và cài đặt Flow Mod priority=20."""
+        eth_dst = elephant_info.get('eth_dst')
+        eth_src = elephant_info.get('eth_src')
+        ipv4_src = elephant_info.get('ipv4_src')
+        ipv4_dst = elephant_info.get('ipv4_dst')
+
+        if not eth_dst or eth_dst not in self.host_locations:
+            return
+
+        dst_dpid, dst_port = self.host_locations[eth_dst]
+        src_dpid = u_dpid
+
+        # Tạo bản đồ links loại trừ liên kết nghẽn (u -> v)
+        links_filtered = dict(self.links)
+        links_filtered.pop((u_dpid, v_dpid), None)
+
+        class FilteredContext:
+            def __init__(self, parent, filtered_l):
+                self.links = filtered_l
+                self.link_capacities = parent.link_capacities
+                self.port_bandwidth_map = parent.port_bandwidth_map
+                self.link_delays = parent.link_delays
+                self.port_loss_map = parent.port_loss_map
+
+        # Sử dụng CostBasedRoutingStrategy để tìm tuyến dự phòng tối ưu nhất
+        from controller.routing.cost_based import CostBasedRoutingStrategy
+        cost_router = CostBasedRoutingStrategy()
+        new_path = cost_router.calculate_path(src_dpid, dst_dpid, FilteredContext(self, links_filtered))
+
+        if not new_path or len(new_path) <= 1:
+            print(f"[Reroute Skipped] Không tìm thấy tuyến dự phòng khả thi tránh liên kết s{u_dpid} -> s{v_dpid}.")
+            return
+
+        print(f"[Selective Reroute] 🚀 CHUYỂN HƯỚNG RIÊNG LUỒNG VOI:")
+        print(f"                     Tuyến mới: {new_path}")
+        print(f"                     Giữ nguyên toàn bộ các luồng nhỏ (Mice Flows) trên tuyến cũ!")
+
+        # Cài đặt Flow Mod dọc theo toàn bộ tuyến mới với priority=20 (cao hơn priority=10 mặc định)
+        for i in range(len(new_path)):
+            curr_dpid = new_path[i]
+            if curr_dpid not in self.datapaths:
+                continue
+            dp = self.datapaths[curr_dpid]
+            parser = dp.ofproto_parser
+
+            if i == len(new_path) - 1:
+                out_p = dst_port
+            else:
+                next_dpid = new_path[i + 1]
+                out_p = self.links.get((curr_dpid, next_dpid))
+
+            if out_p is None:
+                continue
+
+            # Khớp đích danh 5-tuple hoặc IP/MAC của luồng voi
+            match_kwargs = {'eth_dst': eth_dst}
+            if eth_src:
+                match_kwargs['eth_src'] = eth_src
+            if ipv4_src:
+                match_kwargs['eth_type'] = 0x0800
+                match_kwargs['ipv4_src'] = ipv4_src
+            if ipv4_dst:
+                match_kwargs['eth_type'] = 0x0800
+                match_kwargs['ipv4_dst'] = ipv4_dst
+
+            match = parser.OFPMatch(**match_kwargs)
+            actions = [parser.OFPActionOutput(out_p)]
+            # Priority=20, idle_timeout=15s (tự động giải phóng khi luồng voi kết thúc)
+            self.add_flow(dp, priority=20, match=match, actions=actions, idle_timeout=15)
+
+        # Lưu lại sự kiện bẻ luồng vào nhật ký
+        record = {
+            "timestamp": time.time(),
+            "congested_link": f"s{u_dpid}-s{v_dpid}",
+            "elephant_flow": f"{ipv4_src} -> {ipv4_dst}",
+            "elephant_bitrate_mbps": elephant_info.get("bitrate_mbps", 0.0),
+            "new_path": new_path,
+            "status": "SUCCESS"
+        }
+        self.reroute_history.append(record)
+        if len(self.reroute_history) > 100:
+            self.reroute_history.pop(0)
+
+
     def _build_probe_packet(self, src_dpid, dst_dpid, seq):
         """Tạo gói tin Ethernet tùy biến đo RTT và Loss (Ethertype 0x07C3)."""
         src_mac = f"02:00:00:00:{src_dpid:02x}:01"
