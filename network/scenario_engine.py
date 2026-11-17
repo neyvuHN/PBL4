@@ -654,8 +654,8 @@ def main():
     parser.add_argument(
         "-c", "--scenario",
         type=str,
-        default="scenarios/scenario_5_ai_rerouting_benchmark.yaml",
-        help="Đường dẫn tới file kịch bản YAML (mặc định: scenario_5_ai_rerouting_benchmark.yaml)"
+        default="scenarios/scenario_7_golden_benchmark.yaml",
+        help="Đường dẫn tới file kịch bản YAML (mặc định: scenario_7_golden_benchmark.yaml)"
     )
     parser.add_argument(
         "--seed",

@@ -1,0 +1,81 @@
+# ==============================================================================
+# PBL4 SDN-AI Orchestrator - Scenario 5: Large Database Backup & TCP Congestion
+# Mô phỏng tác vụ sao lưu dữ liệu dung lượng lớn (Bulk TCP Backup) định kỳ qua WAN:
+# - Giao thức: TCP (Truyền tải tin cậy, xuất hiện sóng răng cưa TCP và trễ hàng đợi).
+# - Giai đoạn 1 (t=0s - 25s): Tải nền doanh nghiệp ổn định (~18 Mbps).
+# - Giai đoạn 2 (t=25s - 95s): Máy trạm Chi nhánh A kích hoạt tiến trình sao lưu tệp
+#   nặng 42 Mbps tới Database Server h_db -> Tổng tải 60 Mbps vượt quá 50 Mbps WAN2.
+# - Giai đoạn 3 (t=95s - 105s): Sao lưu hoàn tất, mạng hạ nhiệt an toàn.
+# - Giai đoạn 4 (t=105s - 120s): Chi nhánh B tiếp tục đồng bộ kho tài liệu 35 Mbps.
+# - Giai đoạn 5 (t=120s - 130s): Cooldown hạ tải về mức bình thường.
+# ==============================================================================
+
+version: "1.0"
+scenario_name: "scenario_5_large_backup_congestion"
+description: "Sao lưu cơ sở dữ liệu lớn (Bulk TCP Backup) qua WAN gây nghẽn kéo dài có kiểm soát"
+seed: 42
+total_duration_sec: 130
+
+# 1. Danh sách máy chủ đích lắng nghe iPerf3
+servers:
+  - host: "h_web1"
+    ports: [5201, 5202, 5203]
+  - host: "h_db"
+    ports: [5201]
+
+# 2. Tải nền duy trì liên tục (Normal Workload)
+normal_workload:
+  enabled: true
+  flows:
+    # Luồng 1: Chi nhánh A truy cập Web thường nhật (10 Mbps)
+    - name: "branch_a_normal_traffic"
+      src: "h_a1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 10.0
+      jitter_mbps: 1.0
+      interval_sec: 25
+
+    # Luồng 2: Chi nhánh B thao tác nghiệp vụ ERP thường nhật (8 Mbps)
+    - name: "branch_b_normal_traffic"
+      src: "h_b1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5202
+      protocol: "tcp"
+      base_rate_mbps: 8.0
+      jitter_mbps: 1.0
+      interval_sec: 25
+
+# 3. Dòng thời gian sự kiện sao lưu gây nghẽn (Timeline Events)
+events:
+  # ----------------------------------------------------------------------------
+  # ĐỢT 1: SAO LƯU DATABASE DUNG LƯỢNG LỚN TỪ CHI NHÁNH A VỀ DATA CENTER (TCP)
+  # Kéo dài 70 giây từ t=25s đến t=95s
+  # ----------------------------------------------------------------------------
+  - time_sec: 25
+    type: "traffic_burst"
+    description: "Chi nhánh A kích hoạt sao lưu cơ sở dữ liệu lớn (42 Mbps TCP) về máy chủ h_db"
+    src: "h_traf_a"
+    dst_ip: "10.0.4.21"        # h_db
+    port: 5201
+    protocol: "tcp"
+    rate_mbps: 42.0
+    duration_sec: 70            # Kéo dài từ t=25s đến t=95s
+    # Tổng tải WAN: 10M + 8M + 42M = 60 Mbps > 50 Mbps (Quá tải tuyến chính WAN2)
+    # Đặc tính: Luồng voi TCP gây tràn hàng đợi switch, RTT tăng dốc và kích hoạt bẻ tuyến.
+
+  # ----------------------------------------------------------------------------
+  # ĐỢT 2: ĐỒNG BỘ TỆP NÉN DUNG LƯỢNG LỚN TỪ CHI NHÁNH B (TCP)
+  # Kéo dài 15 giây từ t=105s đến t=120s
+  # ----------------------------------------------------------------------------
+  - time_sec: 105
+    type: "traffic_burst"
+    description: "Chi nhánh B kích hoạt đồng bộ tệp nén lớn (35 Mbps TCP) về máy chủ h_web1"
+    src: "h_traf_b"
+    dst_ip: "10.0.4.11"        # h_web1
+    port: 5203
+    protocol: "tcp"
+    rate_mbps: 35.0
+    duration_sec: 15            # Kéo dài từ t=105s đến t=120s
+    # Tổng tải WAN: 10M + 8M + 35M = 53 Mbps > 50 Mbps

@@ -93,16 +93,16 @@ class TestScenarioEngineSuite(unittest.TestCase):
         Kiểm thử chạy Engine trong chế độ Dry-Run với tốc độ tua nhanh time_scale=0.001.
         Đảm bảo Engine khởi động server, dispatch event và dọn dẹp sạch sẽ.
         """
-        scenario_path = os.path.join(self.scenarios_dir, "scenario_4_link_failure.yaml")
+        scenario_path = os.path.join(self.scenarios_dir, "scenario_6_link_failure.yaml")
         engine = ScenarioEngine(
             scenario_path=scenario_path,
-            seed=100,
+            seed=42,
             dry_run=True,
             time_scale=0.0005  # Chạy 120 giây trong khoảng 0.06 giây thực tế
         )
 
-        self.assertEqual(engine.seed, 100)
-        self.assertEqual(engine.name, "scenario_4_link_failure")
+        self.assertEqual(engine.seed, 42)
+        self.assertEqual(engine.name, "scenario_6_link_failure")
 
         # Chạy engine
         engine.run()
@@ -113,7 +113,7 @@ class TestScenarioEngineSuite(unittest.TestCase):
 
     def test_05_link_event_tracking_and_recovery(self):
         """Kiểm tra việc lưu vết và khôi phục các liên kết bị ngắt (Link Failure)."""
-        scenario_path = os.path.join(self.scenarios_dir, "scenario_4_link_failure.yaml")
+        scenario_path = os.path.join(self.scenarios_dir, "scenario_6_link_failure.yaml")
         engine = ScenarioEngine(
             scenario_path=scenario_path,
             dry_run=True,

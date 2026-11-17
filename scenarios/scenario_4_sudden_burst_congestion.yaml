@@ -1,6 +1,6 @@
 # ==============================================================================
-# PBL4 SDN-AI Orchestrator - Scenario 3: Network Congestion & Multipath Balancing
-# Mô phỏng tình trạng quá tải nghiêm trọng trên đường truyền WAN:
+# PBL4 SDN-AI Orchestrator - Scenario 4: Sudden Burst Congestion & Microburst
+# Mô phỏng tình trạng quá tải nghiêm trọng bùng nổ đột ngột trên đường truyền WAN:
 # - Đợt 1 (t=25s): Luồng tải nặng (Bandwidth-Hog) 45 Mbps chiếm dụng đường WAN2 (50M),
 #   kích hoạt chia tải thông minh sang WAN1 (20M) thay vì dồn vào Backup (10M).
 # - Đợt 2 (t=75s): Cả 2 chi nhánh xả tải cực lớn đạt 115 Mbps (vượt tổng cả 3 WAN = 80M),
@@ -9,8 +9,8 @@
 # ==============================================================================
 
 version: "1.0"
-scenario_name: "scenario_3_network_congestion"
-description: "Quá tải cạnh tranh WAN, điều phối đa tuyến (Multipath) và mở rộng băng thông động"
+scenario_name: "scenario_4_sudden_burst_congestion"
+description: "Nghẽn đột biến xung nhọn UDP, vi xung Microburst và mở rộng băng thông động"
 seed: 42
 total_duration_sec: 140
 

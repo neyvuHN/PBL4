@@ -1,5 +1,5 @@
 # ==============================================================================
-# PBL4 SDN-AI Orchestrator - Scenario 5: Master AI Rerouting & Benchmark Suite
+# PBL4 SDN-AI Orchestrator - Scenario 7: Master AI Rerouting & Benchmark Suite
 # Kịch bản "Vàng" (Golden Benchmark) liên hoàn 190 giây phục vụ chạy đối chứng
 # công bằng và tái lập 100% trên cả 4 trường hợp:
 #   - Trường hợp 0: Không điều phối (Baseline OSPF / Shortest Path)
@@ -16,7 +16,7 @@
 # ==============================================================================
 
 version: "1.0"
-scenario_name: "scenario_5_ai_rerouting_benchmark"
+scenario_name: "scenario_7_golden_benchmark"
 description: "Kịch bản tổng hợp liên hoàn 190s đối chứng 4 trường hợp thử nghiệm trên cùng Random Seed"
 seed: 42
 total_duration_sec: 190

@@ -8,9 +8,9 @@
 # ==============================================================================
 
 version: "1.0"
-scenario_name: "scenario_4_link_failure"
+scenario_name: "scenario_6_link_failure"
 description: "Chủ động ngắt kết nối tuyến chính s12-s16, kiểm tra thời gian failover và khôi phục của SDN"
-seed: 100
+seed: 42
 total_duration_sec: 120
 
 # 1. Danh sách máy chủ đích lắng nghe iPerf3

@@ -1,0 +1,106 @@
+# ==============================================================================
+# PBL4 SDN-AI Orchestrator - Scenario 3: Progressive Creeping Congestion
+# Mô phỏng nghẽn mạng tích tụ từ từ dạng dốc nghiêng / bậc thang (Creeping Congestion):
+# - Đặc tính: Không bùng nổ đột ngột 50 Mbps trong 1 giây, mà lưu lượng tăng dần qua
+#   nhiều bước khi các nhân viên liên tục mở thêm các phiên TCP nặng:
+#   t=0s  - 20s : Tải nền 15 Mbps (An toàn)
+#   t=20s - 35s : Bước 1: Nhân viên A2 mở phiên họp trực tuyến (+10 Mbps -> 25 Mbps)
+#   t=35s - 50s : Bước 2: Nhân viên B2 mở thêm phiên tải báo cáo (+12 Mbps -> 37 Mbps)
+#   t=50s - 65s : Bước 3: Nhân viên A1 bắt đầu đồng bộ tệp dự án (+15 Mbps -> 52 Mbps > 50M) -> BẮT ĐẦU NGHẼN
+#   t=65s - 110s: Bước 4: Chi nhánh B mở thêm luồng truyền tệp (+10 Mbps -> 62 Mbps) -> NGHẼN NẶNG (124%)
+#   t=110s- 140s: Các phiên làm việc lần lượt kết thúc, mạng hạ nhiệt về mức bình thường.
+#
+# Mục đích AI: Thử thách khả năng phát hiện "độ dốc tích tụ" của mô hình GRU
+# để bẻ tuyến từ lúc t=45s (37 Mbps) trước khi mạng chạm vạch nghẽn tại t=50s.
+# ==============================================================================
+
+version: "1.0"
+scenario_name: "scenario_3_progressive_congestion"
+description: "Nghẽn mạng tích tụ từ từ dạng dốc bậc thang (Progressive Creeping Congestion)"
+seed: 42
+total_duration_sec: 140
+
+# 1. Danh sách máy chủ đích lắng nghe iPerf3 (cấp phát port riêng tránh xung đột)
+servers:
+  - host: "h_web1"
+    ports: [5201, 5202, 5203, 5204, 5205, 5206]
+
+# 2. Tải nền doanh nghiệp duy trì liên tục (Normal Workload)
+normal_workload:
+  enabled: true
+  flows:
+    # Luồng nền 1: Chi nhánh A truy cập dịch vụ Web thường nhật (8 Mbps)
+    - name: "branch_a_steady"
+      src: "h_a1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 8.0
+      jitter_mbps: 1.0
+      interval_sec: 25
+
+    # Luồng nền 2: Chi nhánh B thao tác ERP thường nhật (7 Mbps)
+    - name: "branch_b_steady"
+      src: "h_b1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5202
+      protocol: "tcp"
+      base_rate_mbps: 7.0
+      jitter_mbps: 1.0
+      interval_sec: 25
+
+# 3. Dòng thời gian các đợt lưu lượng leo dốc bậc thang (Stepwise Progressive Ramp-up)
+events:
+  # ----------------------------------------------------------------------------
+  # BƯỚC 1: t=20s -> 110s: Nhân viên A2 mở kết nối video (10 Mbps) -> Tổng tải: 25 Mbps
+  # ----------------------------------------------------------------------------
+  - time_sec: 20
+    type: "traffic_burst"
+    description: "Bước 1: Nhân viên A2 bắt đầu phiên video call (10 Mbps TCP)"
+    src: "h_a2"
+    dst_ip: "10.0.4.11"
+    port: 5203
+    protocol: "tcp"
+    rate_mbps: 10.0
+    duration_sec: 90            # Kéo dài từ t=20s đến t=110s
+
+  # ----------------------------------------------------------------------------
+  # BƯỚC 2: t=35s -> 110s: Nhân viên B2 mở tải tài liệu lớn (12 Mbps) -> Tổng tải: 37 Mbps
+  # ----------------------------------------------------------------------------
+  - time_sec: 35
+    type: "traffic_burst"
+    description: "Bước 2: Nhân viên B2 mở phiên tải tài liệu (12 Mbps TCP)"
+    src: "h_b2"
+    dst_ip: "10.0.4.11"
+    port: 5204
+    protocol: "tcp"
+    rate_mbps: 12.0
+    duration_sec: 75            # Kéo dài từ t=35s đến t=110s
+
+  # ----------------------------------------------------------------------------
+  # BƯỚC 3: t=50s -> 110s: Chi nhánh A đẩy tệp dự án (15 Mbps) -> Tổng tải: 52 Mbps > 50M
+  # ĐIỂM NGHẼN BẮT ĐẦU: Vượt ngưỡng 85% (42.5M) và vượt quá dung lượng 50 Mbps WAN2!
+  # ----------------------------------------------------------------------------
+  - time_sec: 50
+    type: "traffic_burst"
+    description: "Bước 3: Chi nhánh A đẩy thêm luồng đồng bộ tệp dự án (15 Mbps TCP) -> BẮT ĐẦU NGHẼN"
+    src: "h_traf_a"
+    dst_ip: "10.0.4.11"
+    port: 5205
+    protocol: "tcp"
+    rate_mbps: 15.0
+    duration_sec: 60            # Kéo dài từ t=50s đến t=110s
+
+  # ----------------------------------------------------------------------------
+  # BƯỚC 4: t=65s -> 110s: Chi nhánh B mở thêm luồng dữ liệu (10 Mbps) -> Tổng tải: 62 Mbps
+  # NGHẼN ĐỈNH ĐIỂM: Quá tải 124% trên tuyến chính WAN2
+  # ----------------------------------------------------------------------------
+  - time_sec: 65
+    type: "traffic_burst"
+    description: "Bước 4: Chi nhánh B tiếp tục xả thêm luồng dữ liệu (10 Mbps TCP) -> NGHẼN ĐỈNH ĐIỂM"
+    src: "h_traf_b"
+    dst_ip: "10.0.4.11"
+    port: 5206
+    protocol: "tcp"
+    rate_mbps: 10.0
+    duration_sec: 45            # Kéo dài từ t=65s đến t=110s

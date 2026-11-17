@@ -1,7 +1,8 @@
 .PHONY: help ryu ryu-stp topo backend client frontend \
         clean-mn clean-ryu clean-iperf clean-all \
         case-0 case-1 case-2 case-3 \
-        scenario-1 scenario-2 scenario-3 scenario-4 scenario-5
+        scenario-1 scenario-2 scenario-3 scenario-4 scenario-5 scenario-6 scenario-7 \
+        collect-1 collect-2 collect-3 collect-4 collect-5 collect-6 collect-7
 
 PYTHON = python3
 RYU_APPS = ryu.app.ofctl_rest ryu.app.rest_topology
@@ -16,14 +17,25 @@ help:
 	@echo "   make case-2       : TH2 - Điều phối chủ động với AI (Proactive AI-SDN)"
 	@echo "   make case-3       : TH3 - Mở rộng băng thông động (AI Bandwidth Scaling 120M)"
 	@echo ""
-	@echo "2. Chạy 5 Kịch Bản Kiểm Thử Mininet:"
-	@echo "   make scenario-1   : KB1 - Tải nền bình thường (Normal Workload)"
-	@echo "   make scenario-2   : KB2 - Giờ cao điểm đa luồng (Peak Hours)"
-	@echo "   make scenario-3   : KB3 - Quá tải & nghẽn mạng WAN (Congestion)"
-	@echo "   make scenario-4   : KB4 - Đứt cáp s12-s16 & phục hồi (Link Failure)"
-	@echo "   make scenario-5   : KB5 - Golden Benchmark liên hoàn 190s"
+	@echo "2. Chạy 7 Kịch Bản Kiểm Thử Mininet:"
+	@echo "   make scenario-1   : KB1 - Tải nền bình thường (Normal Workload - 120s)"
+	@echo "   make scenario-2   : KB2 - Giờ cao điểm đa luồng (Peak Hours - 130s)"
+	@echo "   make scenario-3   : KB3 - Nghẽn leo dốc bậc thang (Progressive Creeping Congestion - 140s)"
+	@echo "   make scenario-4   : KB4 - Nghẽn xung nhọn UDP & Microburst (Sudden Surge Congestion - 140s)"
+	@echo "   make scenario-5   : KB5 - Sao lưu lớn TCP qua WAN gây nghẽn (Large TCP Backup Congestion - 130s)"
+	@echo "   make scenario-6   : KB6 - Sự cố đứt cáp quang s12-s16 & phục hồi (Link Failure & Failover - 120s)"
+	@echo "   make scenario-7   : KB7 - Golden Benchmark liên hoàn 190s đối chứng cả 4 trường hợp"
 	@echo ""
-	@echo "3. Các Lệnh Hệ Thống & Quản Trị:"
+	@echo "3. Thu Thập Dataset Chuỗi Thời Gian (Ghi CSV vào data/raw/):"
+	@echo "   make collect-1    : Thu thập dataset KB1 (120s) -> data/raw/dataset_scenario_1.csv"
+	@echo "   make collect-2    : Thu thập dataset KB2 (130s) -> data/raw/dataset_scenario_2.csv"
+	@echo "   make collect-3    : Thu thập dataset KB3 (140s) -> data/raw/dataset_scenario_3.csv"
+	@echo "   make collect-4    : Thu thập dataset KB4 (140s) -> data/raw/dataset_scenario_4.csv"
+	@echo "   make collect-5    : Thu thập dataset KB5 (130s) -> data/raw/dataset_scenario_5.csv"
+	@echo "   make collect-6    : Thu thập dataset KB6 (120s) -> data/raw/dataset_scenario_6.csv"
+	@echo "   make collect-7    : Thu thập dataset KB7 (190s) -> data/raw/dataset_scenario_7.csv"
+	@echo ""
+	@echo "4. Các Lệnh Hệ Thống & Quản Trị:"
 	@echo "   make ryu          : Chạy Ryu Controller (Standard BFS Routing)"
 	@echo "   make ryu-stp      : Chạy Ryu Controller (kèm STP chống loop)"
 	@echo "   make topo         : Khởi chạy Mininet Topology cơ bản (sudo)"
@@ -60,7 +72,7 @@ case-3:
 	@echo ">>> [AI Bandwidth Scaling] Đã nâng băng thông tuyến chính lên 120 Mbps đáp ứng tải cao điểm!"
 
 # ==============================================================================
-# 2. 5 KỊCH BẢN KIỂM THỬ MININET (CHẠY TẠI TERMINAL 2)
+# 2. 7 KỊCH BẢN KIỂM THỬ MININET (CHẠY TẠI TERMINAL 2)
 # ==============================================================================
 
 # KB1: Tải nền bình thường (Normal Traffic Baseline)
@@ -71,20 +83,52 @@ scenario-1:
 scenario-2:
 	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_2_peak_hours.yaml
 
-# KB3: Quá tải & nghẽn mạng WAN, xung Microburst (Network Congestion)
+# KB3: Nghẽn mạng tích tụ từ từ dạng dốc bậc thang (Progressive Creeping Congestion)
 scenario-3:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_3_network_congestion.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_3_progressive_congestion.yaml
 
-# KB4: Sự cố đứt cáp quang tuyến chính s12-s16 & phục hồi (Link Failure & Failover)
+# KB4: Quá tải xung nhọn UDP & vi xung Microburst (Sudden Surge Congestion)
 scenario-4:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_4_link_failure.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_4_sudden_burst_congestion.yaml
 
-# KB5: Benchmark toàn diện 190s đối chứng cả 4 trường hợp (Golden Benchmark)
+# KB5: Sao lưu dữ liệu lớn TCP qua WAN gây nghẽn (Large TCP Backup Congestion)
 scenario-5:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_5_ai_rerouting_benchmark.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_5_large_backup_congestion.yaml
+
+# KB6: Sự cố đứt cáp quang tuyến chính s12-s16 & phục hồi (Link Failure & Failover)
+scenario-6:
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_6_link_failure.yaml
+
+# KB7: Benchmark toàn diện 190s đối chứng cả 4 trường hợp (Golden Benchmark)
+scenario-7:
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_7_golden_benchmark.yaml
 
 # ==============================================================================
-# 3. CÁC TIỆN ÍCH HỆ THỐNG VÀ DỌN DẸP
+# 3. THU THẬP DATASET CHUỖI THỜI GIAN (GHI FILE CSV VÀO data/raw/)
+# ==============================================================================
+collect-1:
+	$(PYTHON) tools/collect_dataset.py -s 1 -o data/raw/dataset_scenario_1.csv
+
+collect-2:
+	$(PYTHON) tools/collect_dataset.py -s 2 -o data/raw/dataset_scenario_2.csv
+
+collect-3:
+	$(PYTHON) tools/collect_dataset.py -s 3 -o data/raw/dataset_scenario_3.csv
+
+collect-4:
+	$(PYTHON) tools/collect_dataset.py -s 4 -o data/raw/dataset_scenario_4.csv
+
+collect-5:
+	$(PYTHON) tools/collect_dataset.py -s 5 -o data/raw/dataset_scenario_5.csv
+
+collect-6:
+	$(PYTHON) tools/collect_dataset.py -s 6 -o data/raw/dataset_scenario_6.csv
+
+collect-7:
+	$(PYTHON) tools/collect_dataset.py -s 7 -o data/raw/dataset_scenario_7.csv
+
+# ==============================================================================
+# 4. CÁC TIỆN ÍCH HỆ THỐNG VÀ DỌN DẸP
 # ==============================================================================
 
 ryu:
