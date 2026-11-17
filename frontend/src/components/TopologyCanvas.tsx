@@ -1089,21 +1089,21 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
         <div className="flex items-center gap-2">
           <span
             className={`w-2.5 h-2.5 rounded-full ${
-              internalTopology.is_live_connected
+              internalTopology.is_live_connected && !internalTopology.is_fallback
                 ? 'bg-emerald-500 animate-pulse'
-                : 'bg-amber-500 animate-pulse'
+                : 'bg-rose-500 animate-pulse'
             }`}
           />
           <h2 className="text-sm font-bold text-slate-900 dark:text-gray-200">
             PBL4 SDN Orchestrator Topology Canvas
           </h2>
-          {internalTopology.is_live_connected ? (
+          {internalTopology.is_live_connected && !internalTopology.is_fallback ? (
             <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/50">
               {switchCount} Switches • {hostCount} Endpoints • OpenFlow 1.3
             </span>
           ) : (
-            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/80 dark:text-amber-300 dark:border-amber-700/50 animate-pulse">
-              {switchCount} Switches • {hostCount} Endpoints • CHẾ ĐỘ DỰ PHÒNG (RYU OFFLINE)
+            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-rose-100 text-rose-900 border border-rose-300 dark:bg-rose-950/80 dark:text-rose-300 dark:border-rose-700/50 animate-pulse">
+              {switchCount} Switches • {hostCount} Endpoints • CHẾ ĐỘ NGOẠI TUYẾN DỰ PHÒNG (RYU OFFLINE)
             </span>
           )}
 
@@ -1129,21 +1129,32 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
         </div>
       </div>
 
-      {/* Warnings Banner if active */}
-      {internalTopology.warnings && internalTopology.warnings.length > 0 && (
-        <div className="mb-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 rounded-lg text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span>{internalTopology.warnings[0]}</span>
+      {/* Warnings & Offline Fallback Banner */}
+      {(!internalTopology.is_live_connected || internalTopology.is_fallback || (internalTopology.warnings && internalTopology.warnings.length > 0)) && (
+        <div className="mb-2 px-3.5 py-2 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800/70 rounded-lg text-xs text-rose-900 dark:text-rose-200 flex items-center justify-between shadow-sm">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 animate-pulse" />
+            <span className="font-medium">
+              {internalTopology.warnings && internalTopology.warnings.length > 0
+                ? internalTopology.warnings[0]
+                : 'CẢNH BÁO NGOẠI TUYẾN: Đang hiển thị Topology tĩnh dự phòng (topo_v1). Chưa kết nối Ryu Controller / Mininet để quét LLDP/ARP.'}
+            </span>
           </div>
-          <span className="text-[10px] uppercase font-bold text-amber-700 dark:text-amber-400">
-            Tự động thích ứng
+          <span className="text-[10px] uppercase font-extrabold text-rose-800 dark:text-rose-200 px-2 py-0.5 rounded bg-rose-200 dark:bg-rose-900/60 border border-rose-300 dark:border-rose-700 shrink-0">
+            OFFLINE FALLBACK
           </span>
         </div>
       )}
 
       {/* Canvas Container */}
       <div className="relative flex-1 min-h-[380px] w-full rounded-xl overflow-hidden bg-white dark:bg-slate-950/80 border border-slate-300 dark:border-slate-800/80 transition-colors shadow-inner">
+        {/* Visual Watermark Overlay when in Offline Fallback */}
+        {(!internalTopology.is_live_connected || internalTopology.is_fallback) && (
+          <div className="absolute top-3 right-3 z-10 pointer-events-none px-2.5 py-1 rounded-md bg-rose-950/85 border border-rose-500/70 text-rose-200 text-[10px] font-bold flex items-center gap-1.5 shadow-md backdrop-blur-sm">
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 animate-pulse" />
+            <span>TOPOLOGY TĨNH NGOẠI TUYẾN • CHƯA XÁC THỰC QUA OPENFLOW</span>
+          </div>
+        )}
         <canvas
           ref={canvasRef}
           onMouseMove={handleMouseMove}
@@ -1217,6 +1228,11 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
               {hoveredNode.node.is_unconfigured && (
                 <div className="pt-1 mt-1 border-t border-amber-200 dark:border-amber-800 text-[10px] text-amber-600 dark:text-amber-400 font-bold">
                   ⚠️ {hoveredNode.node.warning_message || 'Chưa khai báo trong topology_metadata.json (Zero-Config)'}
+                </div>
+              )}
+              {(!internalTopology.is_live_connected || internalTopology.is_fallback) && (
+                <div className="pt-1.5 mt-1.5 border-t border-rose-200 dark:border-rose-900/60 text-[10px] text-rose-600 dark:text-rose-400 font-semibold">
+                  ⚠️ Dữ liệu ngoại tuyến (Chưa kiểm chứng qua Ryu LLDP/ARP)
                 </div>
               )}
             </div>

@@ -35,6 +35,9 @@ export async function GET() {
   }
 
   const state = simulator.getState();
+  if (!topologyData) {
+    console.warn('[API Network Route Warning] Không nhận được dynamic topology từ FastAPI. Sử dụng fallback topology tĩnh (topo_v1).');
+  }
   const finalTopology = topologyData || getDefaultTopology(state.activePath);
 
   return NextResponse.json({
@@ -56,14 +59,18 @@ export async function POST(request: Request) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'SET_THRESHOLD', surge_threshold_ratio: numRatio })
-      }).catch(() => {});
+      }).catch((err: unknown) => {
+        console.error('[API Network Control Error] Lỗi gửi SET_THRESHOLD tới backend:', err);
+      });
     } else if (action === 'toggle_spike') {
       simulator.setSpike(Boolean(value));
       fetch('http://localhost:8000/api/network/control', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'TOGGLE_SURGE', value: Boolean(value) })
-      }).catch(() => {});
+      }).catch((err: unknown) => {
+        console.error('[API Network Control Error] Lỗi gửi TOGGLE_SURGE tới backend:', err);
+      });
     } else if (action === 'set_mode') {
       if (mode === 'AUTO_AI' || mode === 'MANUAL') {
         simulator.setMode(mode);
@@ -71,7 +78,9 @@ export async function POST(request: Request) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode })
-        }).catch(() => {});
+        }).catch((err: unknown) => {
+          console.error('[API Network Control Error] Lỗi gửi set_mode tới backend:', err);
+        });
       }
     } else if (action === 'execute_policy') {
       if (policy === 'REROUTE' || policy === 'NORMAL') {
@@ -80,7 +89,9 @@ export async function POST(request: Request) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: policy === 'REROUTE' ? 'REROUTE' : 'RESTORE' })
-        }).catch(() => {});
+        }).catch((err: unknown) => {
+          console.error('[API Network Control Error] Lỗi gửi execute_policy tới backend:', err);
+        });
       }
     }
 

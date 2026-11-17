@@ -22,8 +22,12 @@ export async function GET() {
       return NextResponse.json(data);
     }
   } catch (err) {
-    // Backend FastAPI hoặc Ryu offline -> Trả về default fallback topology
+    console.error('[API Topology Proxy Error] Không thể kết nối tới Backend FastAPI (:8000/api/network/topology):', err);
   }
 
-  return NextResponse.json(getDefaultTopology('PRIMARY'));
+  console.warn('[API Topology Proxy Warning] Đang kích hoạt fallback về đồ thị tĩnh (topo_v1).');
+  const fallbackTopo = getDefaultTopology('PRIMARY');
+  return NextResponse.json(fallbackTopo, {
+    headers: { 'X-Data-Source': 'OFFLINE_FALLBACK' }
+  });
 }

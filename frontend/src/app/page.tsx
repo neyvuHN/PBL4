@@ -121,16 +121,27 @@ export default function Home() {
     fetchState();
   };
 
-  if (!state || state.history.length === 0) {
+  if (!state) {
     return (
       <div className={`flex flex-col items-center justify-center min-h-[60vh] ${theme === 'light' ? 'light' : ''}`}>
         <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-gray-400 text-sm">Đang khởi động NOC Console & Hệ thống mô phỏng SDN AI...</p>
+        <p className="text-gray-400 text-sm">Đang kết nối tới Backend AI & Ryu Controller...</p>
       </div>
     );
   }
 
-  const latestMetric = state.history[state.history.length - 1];
+  const emptyMetric: NetworkMetric = {
+    timestamp: new Date().toLocaleTimeString(),
+    actualBandwidth: 0.0,
+    predictedBandwidth: 0.0,
+    latency: 0,
+    packetLoss: 0.0,
+    primaryPathLoad: 0,
+    backupPathLoad: 0,
+    isReal: false,
+  };
+
+  const latestMetric = state.history.length > 0 ? state.history[state.history.length - 1] : emptyMetric;
 
   return (
     <main className={`min-h-screen p-4 md:p-6 transition-colors duration-300 font-sans ${
@@ -142,8 +153,8 @@ export default function Home() {
           <div className="flex items-center gap-2.5">
             <ServerOff className="w-4 h-4 text-rose-600 dark:text-rose-400 flex-shrink-0 animate-pulse" />
             <div>
-              <span className="font-bold uppercase tracking-wide">⚠️ Cảnh báo Tester / Developer (Fallback Simulator): </span>
-              <span>Chưa kết nối được Backend Python (:8000). Dữ liệu đang hiển thị là mô phỏng dự phòng để test UI layout, không phản ánh lưu lượng SDN thật. Vui lòng bật backend: <code className="px-1.5 py-0.5 rounded bg-rose-200 dark:bg-rose-900/60 font-mono">uvicorn backend_ai.main:app --port 8000</code>.</span>
+              <span className="font-bold uppercase tracking-wide">⚠️ Cảnh báo Backend Offline (Chế độ Ngoại tuyến): </span>
+              <span>Chưa kết nối được Backend Python (:8000). Toàn bộ số liệu lưu lượng đo đạc hiện là 0.0 Mbps và đồ thị mạng hiển thị Topology tĩnh dự phòng (topo_v1). Vui lòng bật backend: <code className="px-1.5 py-0.5 rounded bg-rose-200 dark:bg-rose-900/60 font-mono">uvicorn backend_ai.main:app --port 8000</code>.</span>
             </div>
           </div>
         </div>
