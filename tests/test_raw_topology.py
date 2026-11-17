@@ -51,8 +51,8 @@ class TestRawTopology(unittest.TestCase):
         finally:
             self.monitor.base_url = orig_url
         self.assertEqual(topo["raw_switches_count"], 17)
-        self.assertEqual(topo["raw_links_count"], 27)
-        self.assertGreaterEqual(topo["raw_hosts_count"], 14)
+        self.assertEqual(topo["raw_links_count"], 29)
+        self.assertGreaterEqual(topo["raw_hosts_count"], 15)
 
         # Kiểm tra cấu trúc Switch
         sw1 = next(s for s in topo["switches"] if s["name"] == "s1")

@@ -22,15 +22,10 @@ from typing import Dict, Tuple, Set, List, Optional
 from controller.ryu_app_strategy import AutonomousSdnController, _normalize_dpid
 from controller.routing.least_loaded import LeastLoadedRoutingStrategy
 
-try:
-    from ryu.controller import ofp_event
-    from ryu.controller.handler import MAIN_DISPATCHER, set_ev_cls
-    from ryu.lib import hub
-except ImportError:
-    hub = None
-    ofp_event = None
-    MAIN_DISPATCHER = None
-    set_ev_cls = lambda *args, **kwargs: (lambda f: f)
+from controller.ryu_app import AutonomousSdnController, _normalize_dpid
+from ryu.controller import ofp_event
+from ryu.controller.handler import MAIN_DISPATCHER, set_ev_cls
+from ryu.lib import hub
 
 
 class Baseline1LeastLoadedController(AutonomousSdnController):

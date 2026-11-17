@@ -4,7 +4,7 @@ Chuẩn hóa dữ liệu JSON đầu vào / đầu ra cho Telemetry, Prediction,
 """
 
 from pydantic import BaseModel, Field
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 
 
 class TelemetryData(BaseModel):
@@ -14,6 +14,8 @@ class TelemetryData(BaseModel):
     latency_ms: float = Field(default=12.0, description="Độ trễ phản hồi (ms)")
     packet_loss: float = Field(default=0.01, description="Tỷ lệ mất gói (0.0 - 1.0)")
     active_path: str = Field(default="PRIMARY", description="Tuyến đường đang dùng (PRIMARY/BACKUP)")
+    active_flows: Optional[List[Dict[str, Any]]] = Field(default=None, description="Danh sách các luồng đang hoạt động danh định")
+    down_links: Optional[List[List[str]]] = Field(default=None, description="Danh sách các liên kết bị ngắt kết nối vật lý (Link Down)")
     timestamp: Optional[float] = Field(default=None, description="Unix timestamp đo đạc")
 
 
@@ -35,6 +37,25 @@ class PredictionResponse(BaseModel):
     horizon_seconds: int = 5
 
 
+class TopFlowInfo(BaseModel):
+    """Schema thông tin luồng chiếm dụng băng thông (Top Heavy Flow)."""
+    flow_id: str
+    dpid: str
+    switch_name: str
+    src_ip: str
+    dst_ip: str
+    protocol: str = "TCP"
+    dst_port: Optional[Any] = 0
+    in_port: Optional[Any] = 0
+    bandwidth_mbps: float = 0.0
+    packet_rate_pps: float = 0.0
+    byte_count: int = 0
+    packet_count: int = 0
+    duration_sec: int = 0
+    priority: int = 100
+    actions: List[str] = []
+
+
 class NetworkStatusResponse(BaseModel):
     """Schema tổng hợp toàn bộ trạng thái hệ thống mạng và kết nối thực tế (Fail-Fast, Zero Silent Fallback)."""
     status: str = Field(..., description="Trạng thái tổng thể (online / controller_disconnected / waiting_controller)")
@@ -52,6 +73,7 @@ class NetworkStatusResponse(BaseModel):
     surge_threshold_mbps: float = Field(..., description="Ngưỡng băng thông kích hoạt hiện tại (Mbps)")
     primary_capacity_mbps: float = Field(..., description="Dung lượng tuyến chính WAN2 (Mbps)")
     backup_capacity_mbps: float = Field(..., description="Dung lượng tuyến dự phòng WAN3 (Mbps)")
+    top_flows: List[TopFlowInfo] = Field(default=[], description="Danh sách các luồng chiếm nhiều băng thông nhất")
 
 
 # ==============================================================================

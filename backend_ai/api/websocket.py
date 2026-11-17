@@ -4,10 +4,13 @@ API Feed: WebSocket Server Realtime Engine
 """
 
 import asyncio
+import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from typing import List
 from backend_ai.api.routes import system_state
 from backend_ai.ai.predictor import predictor_instance
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["WebSocket Realtime Feed"])
 
@@ -30,7 +33,13 @@ class ConnectionManager:
         for connection in list(self.active_connections):
             try:
                 await connection.send_json(message)
-            except Exception:
+            except WebSocketDisconnect:
+                client_info = getattr(connection, "client", "unknown")
+                logger.info(f"[WebSocket] Client {client_info} đã đóng kết nối.")
+                self.disconnect(connection)
+            except Exception as e:
+                client_info = getattr(connection, "client", "unknown")
+                logger.warning(f"[WebSocket Warning] Lỗi khi gửi broadcast tới client {client_info}: {e}")
                 self.disconnect(connection)
 
 
@@ -63,6 +72,10 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
             await websocket.send_json(telemetry_payload)
             await asyncio.sleep(1.0)
     except WebSocketDisconnect:
+        client_info = getattr(websocket, "client", "unknown")
+        logger.info(f"[WebSocket] Client {client_info} đã chủ động đóng kết nối telemetry.")
         manager.disconnect(websocket)
-    except Exception:
+    except Exception as e:
+        client_info = getattr(websocket, "client", "unknown")
+        logger.warning(f"[WebSocket Warning] Lỗi kết nối luồng telemetry với client {client_info}: {e}")
         manager.disconnect(websocket)

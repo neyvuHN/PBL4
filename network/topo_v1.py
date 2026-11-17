@@ -20,8 +20,8 @@ import sys
 if hasattr(sys.stdout, 'reconfigure'):
     try:
         sys.stdout.reconfigure(encoding='utf-8')
-    except Exception:
-        pass
+    except Exception as e:
+        sys.stderr.write(f"[Terminal Init Warning] Không thể cấu hình stdout UTF-8: {e}\n")
 
 
 from mininet.topo import Topo
@@ -45,14 +45,15 @@ class PBL4ComplexTopoV1(Topo):
 
     def build(self):
         # ----------------------------------------------------------------------
-        # 1. EXTERNAL NETWORK
+        # 1. EXTERNAL NETWORK & PUBLIC CLOUD
         # ----------------------------------------------------------------------
         ext_user = self.addHost('ext_usr', ip='10.0.1.10/8', mac='00:00:00:00:01:10')
         ext_traffic = self.addHost('ext_traf', ip='10.0.1.20/8', mac='00:00:00:00:01:20')
+        h_cloud = self.addHost('h_cloud', ip='10.0.1.30/8', mac='00:00:00:00:01:30')
         s_internet = self.addSwitch('s1', dpid='0000000000000001')  # Internet / ISP
 
-        self.addLink(ext_user, s_internet, bw=100, delay='1ms')
-        self.addLink(ext_traffic, s_internet, bw=100, delay='1ms')
+        self.addLink(ext_user, s_internet, bw=100, delay='1ms')       # s1: port 1
+        self.addLink(ext_traffic, s_internet, bw=100, delay='1ms')    # s1: port 2
 
         # ----------------------------------------------------------------------
         # 2. INTERNET EDGE / DMZ
@@ -62,10 +63,11 @@ class PBL4ComplexTopoV1(Topo):
         s_edge_sw     = self.addSwitch('s4', dpid='0000000000000004') # OVS Edge Switch
         s_lb          = self.addSwitch('s5', dpid='0000000000000005') # Reverse Proxy / Load Balancer
 
-        self.addLink(s_internet, s_edge_router, bw=100, delay='2ms')
-        self.addLink(s_edge_router, s_firewall, bw=100, delay='1ms')
-        self.addLink(s_firewall, s_edge_sw, bw=100, delay='1ms')
-        self.addLink(s_edge_sw, s_lb, bw=100, delay='1ms')
+        self.addLink(s_internet, s_edge_router, bw=100, delay='2ms')  # s1: port 3, s2: port 1
+        self.addLink(h_cloud, s_internet, bw=1000, delay='5ms')       # s1: port 4
+        self.addLink(s_edge_router, s_firewall, bw=100, delay='1ms')  # s2: port 2, s3: port 1
+        self.addLink(s_firewall, s_edge_sw, bw=100, delay='1ms')      # s3: port 2, s4: port 1
+        self.addLink(s_edge_sw, s_lb, bw=100, delay='1ms')            # s4: port 2, s5: port 1
 
         # ----------------------------------------------------------------------
         # 3. MAIN SITE
@@ -182,6 +184,13 @@ class PBL4ComplexTopoV1(Topo):
         self.addLink(s_wan3, s_core1, bw=10, delay='30ms', max_queue_size=100)
         self.addLink(s_wan3, s_core2, bw=10, delay='30ms', max_queue_size=100)
 
+        # ----------------------------------------------------------------------
+        # 8. OUTBOUND EGRESS DIRECT BYPASS (Core -> OVS Edge Switch)
+        # Bỏ qua Load Balancer s5 cho luồng nhân viên truy cập ra Internet / Cloud
+        # ----------------------------------------------------------------------
+        self.addLink(s_core1, s_edge_sw, bw=1000, delay='1ms') # s7: port 7, s4: port 3
+        self.addLink(s_core2, s_edge_sw, bw=1000, delay='1ms') # s8: port 7, s4: port 4
+
 
 # Dict hỗ trợ dùng trực tiếp qua lệnh mn: `mn --custom network/topo_v1.py --topo topo_v1`
 topos = {
@@ -190,14 +199,25 @@ topos = {
 }
 
 
-def create_topology():
+def create_topology(scenario_path: str = None, seed: int = None, headless: bool = False):
     """Khởi chạy mạng Mininet topo_v1 kết nối với Ryu Controller."""
+    import argparse
+    parser = argparse.ArgumentParser(description="PBL4 Mininet Topology Runner")
+    parser.add_argument("--scenario", "-c", type=str, default=scenario_path, help="Đường dẫn file kịch bản YAML")
+    parser.add_argument("--seed", type=int, default=seed, help="Cố định Random Seed")
+    parser.add_argument("--headless", action="store_true", default=headless, help="Chạy kịch bản tự động không mở CLI Mininet")
+    
+    # Parse chỉ các đối số đã biết để tránh xung đột khi gọi từ mn CLI
+    args, _ = parser.parse_known_args()
+
     if Mininet is None:
         print("\n" + "=" * 70)
         print("[CẢNH BÁO] Script này cần môi trường Linux/WSL2 cài đặt Mininet.")
         print("Không thể import thư viện mininet trên Windows.")
         print("Vui lòng khởi chạy trên Linux/WSL2 với lệnh:")
         print("  sudo PYTHONPATH=. python3 network/topo_v1.py")
+        if args.scenario:
+            print(f"  sudo PYTHONPATH=. python3 network/topo_v1.py --scenario {args.scenario}")
         print("=" * 70 + "\n")
         return
 
@@ -222,8 +242,36 @@ def create_topology():
     net.start()
 
     info(f'*** Đã kết nối thành công tới Ryu SDN Controller tại {CONTROLLER_IP}:{CONTROLLER_PORT}\n')
-    info('*** Bắt đầu CLI giao diện Mininet...\n')
-    CLI(net)
+
+    # Nếu có kịch bản YAML, khởi chạy ScenarioEngine
+    engine = None
+    if args.scenario:
+        try:
+            from network.scenario_engine import ScenarioEngine
+            info(f'*** Khởi chạy Scenario Engine với kịch bản: {args.scenario}...\n')
+            engine = ScenarioEngine(scenario_path=args.scenario, seed=args.seed, dry_run=False)
+            
+            if args.headless:
+                engine.run(net=net)
+            else:
+                import threading
+                scenario_thread = threading.Thread(target=engine.run, args=(net,), daemon=True)
+                scenario_thread.start()
+                info('*** Bắt đầu CLI giao diện Mininet song song với Scenario Engine...\n')
+                CLI(net)
+        except Exception as e:
+            info(f'*** [LỖI] Không thể chạy Scenario Engine: {e}\n')
+            CLI(net)
+        finally:
+            if engine:
+                info('*** Dọn dẹp Scenario Engine và reset telemetry...\n')
+                try:
+                    engine.cleanup(net=net)
+                except Exception as e:
+                    info(f'*** [CẢNH BÁO] Dọn dẹp Scenario Engine thất bại: {e}\n')
+    else:
+        info('*** Bắt đầu CLI giao diện Mininet...\n')
+        CLI(net)
 
     info('*** Đang dừng Mininet Network...\n')
     net.stop()

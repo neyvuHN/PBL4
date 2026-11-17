@@ -88,6 +88,7 @@ export const DEFAULT_NODES: TopologyNode[] = [
   // 1. DMZ & Edge (order 1)
   { id: 'ext_usr', label: 'External User', sublabel: 'Internet Client', type: 'host', zone: 'DMZ', ip: '10.0.1.10', mac: '00:00:00:00:01:10', status: 'online', load_percent: 15, is_unconfigured: false },
   { id: 'ext_traf', label: 'Ext Traffic Gen', sublabel: 'Surge Src', type: 'host', zone: 'DMZ', ip: '10.0.1.20', mac: '00:00:00:00:01:20', status: 'online', load_percent: 25, is_unconfigured: false },
+  { id: 'h_cloud', label: 'Cloud Service', sublabel: 'Public SaaS / AWS', type: 'cloud', zone: 'DMZ', ip: '10.0.1.30', mac: '00:00:00:00:01:30', status: 'online', load_percent: 20, is_unconfigured: false },
   { id: 's1', dpid: '0000000000000001', label: 'ISP / Internet GW', sublabel: 'Edge S1', type: 'switch', zone: 'DMZ', status: 'online', load_percent: 20, is_unconfigured: false },
   { id: 's2', dpid: '0000000000000002', label: 'Edge Router', sublabel: 'Gateway S2', type: 'switch', zone: 'DMZ', status: 'online', load_percent: 25, is_unconfigured: false },
   { id: 's3', dpid: '0000000000000003', label: 'Firewall Gateway', sublabel: 'Security S3', type: 'firewall', zone: 'DMZ', status: 'online', load_percent: 30, is_unconfigured: false },
@@ -136,10 +137,13 @@ export const DEFAULT_LINKS: TopologyLink[] = [
   // DMZ & External
   { id: 'link_ext_usr_s1', source: 'ext_usr', target: 's1', capacity: '100M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'ACCESS' },
   { id: 'link_ext_traf_s1', source: 'ext_traf', target: 's1', capacity: '100M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'ACCESS' },
+  { id: 'link_h_cloud_s1', source: 'h_cloud', target: 's1', capacity: '1000M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'ACCESS' },
   { id: 'link_s1_s2', source: 's1', target: 's2', capacity: '1000M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'CORE' },
   { id: 'link_s2_s3', source: 's2', target: 's3', capacity: '1000M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'CORE' },
   { id: 'link_s3_s4', source: 's3', target: 's4', capacity: '1000M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'CORE' },
   { id: 'link_s4_s5', source: 's4', target: 's5', capacity: '1000M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'CORE' },
+  { id: 'link_s4_s7', source: 's4', target: 's7', capacity: '1000M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'CORE' },
+  { id: 'link_s4_s8', source: 's4', target: 's8', capacity: '1000M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'CORE' },
 
   // Remote Site A
   { id: 'link_h_a1_s11', source: 'h_a1', target: 's11', capacity: '100M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'ACCESS' },
@@ -197,43 +201,8 @@ export const DEFAULT_LINKS: TopologyLink[] = [
 ];
 
 export function getDefaultActiveFlowPaths(activePath: 'PRIMARY' | 'BACKUP'): ActiveFlowPath[] {
-  if (activePath === 'BACKUP') {
-    return [
-      {
-        flow_id: 'main_traffic_stream',
-        source: 'h_traf_a',
-        target: 'h_web1',
-        links: [
-          { from: 'h_traf_a', to: 's11' },
-          { from: 's11', to: 's12' },
-          { from: 's12', to: 's17' },
-          { from: 's17', to: 's7' },
-          { from: 's7', to: 's9' },
-          { from: 's9', to: 'h_web1' },
-        ],
-        state: 'REROUTED_BACKUP',
-        highlight_color: '#f59e0b',
-      },
-    ];
-  }
-
-  return [
-    {
-      flow_id: 'main_traffic_stream',
-      source: 'h_traf_a',
-      target: 'h_web1',
-      links: [
-        { from: 'h_traf_a', to: 's11' },
-        { from: 's11', to: 's12' },
-        { from: 's12', to: 's16' },
-        { from: 's16', to: 's7' },
-        { from: 's7', to: 's9' },
-        { from: 's9', to: 'h_web1' },
-      ],
-      state: 'PRIMARY',
-      highlight_color: '#3b82f6',
-    },
-  ];
+  // Trạng thái tĩnh mặc định khi chưa có kịch bản/lưu lượng hoạt động là danh sách rỗng (Idle Network)
+  return [];
 }
 
 export function getDefaultTopology(activePath: 'PRIMARY' | 'BACKUP' = 'PRIMARY'): TopologyData {

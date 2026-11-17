@@ -1,0 +1,97 @@
+# ==============================================================================
+# PBL4 SDN-AI Orchestrator - Scenario 3: Network Congestion & Multipath Balancing
+# Mô phỏng tình trạng quá tải nghiêm trọng trên đường truyền WAN:
+# - Đợt 1 (t=25s): Luồng tải nặng (Bandwidth-Hog) 45 Mbps chiếm dụng đường WAN2 (50M),
+#   kích hoạt chia tải thông minh sang WAN1 (20M) thay vì dồn vào Backup (10M).
+# - Đợt 2 (t=75s): Cả 2 chi nhánh xả tải cực lớn đạt 115 Mbps (vượt tổng cả 3 WAN = 80M),
+#   thử thách tính năng Mở Rộng Băng Thông Động (AI Dynamic Bandwidth Scaling).
+# - Đợt 3 (t=125s): Thử nghiệm Micro-Burst 100 Mbps trong 0.4 giây.
+# ==============================================================================
+
+version: "1.0"
+scenario_name: "scenario_3_network_congestion"
+description: "Quá tải cạnh tranh WAN, điều phối đa tuyến (Multipath) và mở rộng băng thông động"
+seed: 42
+total_duration_sec: 140
+
+# 1. Danh sách máy chủ đích lắng nghe iPerf3
+servers:
+  - host: "h_web1"
+    ports: [5201, 5202, 5203, 5204]
+
+# 2. Tải nền duy trì liên tục (Normal Workload)
+normal_workload:
+  enabled: true
+  flows:
+    - name: "branch_a_normal_flow"
+      src: "h_a1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 10.0
+      jitter_mbps: 1.0
+      interval_sec: 25
+
+    - name: "branch_b_normal_flow"
+      src: "h_b1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5202
+      protocol: "tcp"
+      base_rate_mbps: 10.0
+      jitter_mbps: 1.0
+      interval_sec: 25
+
+# 3. Dòng thời gian sự kiện gây nghẽn (Timeline Events)
+events:
+  # ----------------------------------------------------------------------------
+  # ĐỢT 1: NGHẼN TUYẾN CHÍNH WAN2 & PHÂN LUỒNG SANG WAN1 (20 Mbps)
+  # ----------------------------------------------------------------------------
+  - time_sec: 25
+    type: "traffic_burst"
+    description: "Đợt 1: h_traf_a bơm luồng tải nặng 45 Mbps UDP -> Tuyến chính 50M chạm 65 Mbps (Quá tải)"
+    src: "h_traf_a"
+    dst_ip: "10.0.4.11"
+    port: 5203
+    protocol: "udp"
+    rate_mbps: 45.0
+    duration_sec: 40            # Diễn ra từ t=25s đến t=65s
+    # Kỳ vọng SDN: Tách luồng h_traf_a sang WAN1 (20M) hoặc áp QoS Meter, giữ h_a1 ở WAN2 (50M).
+
+  # ----------------------------------------------------------------------------
+  # ĐỢT 2: SIÊU CAO ĐIỂM CẢ 2 CHI NHÁNH - VƯỢT TỔNG 3 ĐƯỜNG WAN (115 Mbps > 80 Mbps)
+  # Phục vụ kiểm thử Trường Hợp Demo 3: AI Dynamic Bandwidth Scaling
+  # ----------------------------------------------------------------------------
+  - time_sec: 75
+    type: "traffic_burst"
+    description: "Đợt 2: Chi nhánh A đẩy mạnh 50 Mbps UDP"
+    src: "h_traf_a"
+    dst_ip: "10.0.4.11"
+    port: 5203
+    protocol: "udp"
+    rate_mbps: 50.0
+    duration_sec: 45            # Diễn ra từ t=75s đến t=120s
+
+  - time_sec: 80
+    type: "traffic_burst"
+    description: "Đợt 2: Chi nhánh B đồng thời xả thêm 45 Mbps UDP"
+    src: "h_traf_b"
+    dst_ip: "10.0.4.11"
+    port: 5204
+    protocol: "udp"
+    rate_mbps: 45.0
+    duration_sec: 40            # Diễn ra từ t=80s đến t=120s
+    # Tổng tải: 10M (A) + 10M (B) + 50M (Traf_A) + 45M (Traf_B) = 115 Mbps!
+    # Kỳ vọng Case 3: Kích hoạt co giãn băng thông (Scale Up) WAN2 từ 50 Mbps -> 120 Mbps!
+
+  # ----------------------------------------------------------------------------
+  # ĐỢT 3: MICRO-BURST (Tình huống 28 - Điểm mù giám sát)
+  # ----------------------------------------------------------------------------
+  - time_sec: 125
+    type: "traffic_burst"
+    description: "Đợt 3: Micro-burst 100 Mbps chỉ kéo dài 0.4s để kiểm tra độ nhạy của telemetry 0.5s"
+    src: "h_traf_a"
+    dst_ip: "10.0.4.11"
+    port: 5203
+    protocol: "udp"
+    rate_mbps: 100.0
+    duration_sec: 1             # iPerf3 tối thiểu 1s; Controller ghi nhận đột biến đỉnh nhọn

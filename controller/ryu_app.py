@@ -16,30 +16,21 @@ import json
 import struct
 import heapq
 
+from ryu.base import app_manager
+from ryu.controller import ofp_event
+from ryu.controller.handler import MAIN_DISPATCHER, CONFIG_DISPATCHER, set_ev_cls
+from ryu.ofproto import ofproto_v1_3
+from ryu.lib.packet import packet, ethernet, arp, ipv4, ether_types
+from ryu.lib import hub
+from ryu import cfg
+CONF = cfg.CONF
 try:
-    from ryu.base import app_manager
-    from ryu.controller import ofp_event
-    from ryu.controller.handler import MAIN_DISPATCHER, CONFIG_DISPATCHER, set_ev_cls
-    from ryu.ofproto import ofproto_v1_3
-    from ryu.lib.packet import packet, ethernet, arp, ipv4, ether_types
-    from ryu.lib import hub
-    from ryu import cfg
-    CONF = cfg.CONF
-    try:
-        CONF.set_default('observe_links', True)
-    except Exception:
-        pass
-except ImportError:
-    app_manager = None
-    ofproto_v1_3 = None
-    hub = None
+    CONF.set_default('observe_links', True)
+except Exception as e:
+    print(f"[Ryu Controller Warning] Không thể cấu hình default observe_links: {e}")
 
-try:
-    from ryu.app.wsgi import ControllerBase, WSGIApplication, route, Response
-    import json
-    WSGI_AVAILABLE = True
-except ImportError:
-    WSGI_AVAILABLE = False
+from ryu.app.wsgi import ControllerBase, WSGIApplication, route, Response
+WSGI_AVAILABLE = True
 
 
 def _normalize_dpid(dpid: int) -> int:
@@ -59,11 +50,12 @@ def _normalize_dpid(dpid: int) -> int:
             if len(s) == 16:
                 return int(s, 16)
             return int(s)
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[Ryu App Warning] Lỗi normalize chuỗi dpid '{dpid}': {e}")
     try:
         return int(dpid)
-    except Exception:
+    except Exception as e:
+        print(f"[Ryu App Warning] Không thể ép kiểu dpid '{dpid}' sang int: {e}")
         return dpid
 
 
@@ -105,6 +97,13 @@ if WSGI_AVAILABLE:
         def get_probe_metrics(self, req, **kwargs):
             metrics = getattr(self.controller_app, 'get_active_probe_report', lambda: {})()
             body = json.dumps(metrics)
+            return Response(content_type='application/json', body=body)
+
+        @route('sdn_active_routes', '/v1.0/topology/active_routes', methods=['GET'])
+        def get_active_routes(self, req, **kwargs):
+            """Xuất các tuyến đường SDN thực tế đang hoạt động trực tiếp từ Controller (Single Source of Truth)."""
+            routes = getattr(self.controller_app, 'get_installed_routes_report', lambda: [])()
+            body = json.dumps(routes)
             return Response(content_type='application/json', body=body)
 
 
@@ -245,8 +244,8 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 s = bw_s.upper().replace("MBPS", "").replace("M", "").strip()
                 try:
                     discovered_bws.append(float(s))
-                except ValueError:
-                    pass
+                except ValueError as e:
+                    print(f"[Ryu App Warning] Bỏ qua giá trị bandwidth không hợp lệ '{bw_s}': {e}")
             elif isinstance(bw_s, (int, float)):
                 discovered_bws.append(float(bw_s))
 
@@ -285,8 +284,8 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 s = bw_str.upper().replace("MBPS", "").replace("M", "").strip()
                 try:
                     bw_val = float(s)
-                except ValueError:
-                    pass
+                except ValueError as e:
+                    print(f"[Ryu App Warning] Lỗi parse bandwidth '{bw_str}' cho liên kết s{u}-s{v}: {e}")
             elif isinstance(bw_str, (int, float)):
                 bw_val = float(bw_str)
 
@@ -565,6 +564,31 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         }
         return report
 
+    def get_installed_routes_report(self):
+        """
+        Xuất danh sách các tuyến đường SDN thực tế đã được cài đặt xuống Switch (Single Source of Truth).
+        Đảm bảo Dashboard đọc trực tiếp từ Controller, triệt tiêu hoàn toàn nhu cầu dò ngược hop-by-hop.
+        """
+        mac_to_ip = {v: k for k, v in self.ip_to_mac.items()}
+        routes_list = []
+        for (src_mac, dst_mac), info in list(self.installed_routes.items()):
+            path = info.get('path', [])
+            src_info = info.get('src_info', (None, None))
+            dst_info = info.get('dst_info', (None, None))
+            routes_list.append({
+                'src_mac': src_mac,
+                'dst_mac': dst_mac,
+                'src_ip': mac_to_ip.get(src_mac.lower()),
+                'dst_ip': mac_to_ip.get(dst_mac.lower()),
+                'path_dpids': path,
+                'path_switches': [f"s{d}" for d in path],
+                'src_dpid': src_info[0],
+                'src_port': src_info[1],
+                'dst_dpid': dst_info[0],
+                'dst_port': dst_info[1]
+            })
+        return routes_list
+
     if app_manager:
         @set_ev_cls(ofp_event.EventOFPSwitchFeatures, CONFIG_DISPATCHER)
         def switch_features_handler(self, ev):
@@ -640,7 +664,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                             sent = stat.get("sent", 1)
                             stat["loss_pct"] = round(max(0.0, (sent - stat["recv"]) / float(sent) * 100.0), 2)
                 except Exception as ex:
-                    pass
+                    print(f"[Ryu Active Probe Error] Lỗi xử lý gói tin probe: {ex}")
                 return
 
             if eth.ethertype not in (ether_types.ETH_TYPE_ARP, ether_types.ETH_TYPE_IP):
@@ -791,6 +815,32 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                         self.link_costs[(u, v)] = self.original_link_costs[(u, v)]
                     if (v, u) in self.original_link_costs:
                         self.link_costs[(v, u)] = self.original_link_costs[(v, u)]
+
+                # TỰ ĐỘNG KHÔI PHỤC TUYẾN CHÍNH (REVERTIVE FAILOVER)
+                # Tái đánh giá các luồng đang chạy: nếu tìm thấy đường mới tốt hơn, xóa flow cũ và chuyển về tuyến tối ưu
+                for (src_mac, dst_mac), info in list(self.installed_routes.items()):
+                    src_dpid, src_port = info['src_info']
+                    dst_dpid, dst_port = info['dst_info']
+                    optimal_path = self.find_path(src_dpid, dst_dpid)
+                    current_path = info.get('path', [])
+                    if optimal_path != current_path:
+                        print(f"[SDN Revertive Failover] Tuyến tối ưu đã phục hồi! Đang chuyển luồng {src_mac} <-> {dst_mac} từ {current_path} -> {optimal_path}...")
+                        for dpid in current_path:
+                            if dpid in self.datapaths:
+                                dp = self.datapaths[dpid]
+                                parser = dp.ofproto_parser
+                                ofproto = dp.ofproto
+                                mod_fwd = parser.OFPFlowMod(
+                                    datapath=dp, match=parser.OFPMatch(eth_dst=dst_mac),
+                                    command=ofproto.OFPFC_DELETE, out_port=ofproto.OFPP_ANY, out_group=ofproto.OFPG_ANY
+                                )
+                                dp.send_msg(mod_fwd)
+                                mod_rev = parser.OFPFlowMod(
+                                    datapath=dp, match=parser.OFPMatch(eth_dst=src_mac),
+                                    command=ofproto.OFPFC_DELETE, out_port=ofproto.OFPP_ANY, out_group=ofproto.OFPG_ANY
+                                )
+                                dp.send_msg(mod_rev)
+                        self.install_path_flows(src_mac, dst_mac, src_dpid, src_port, dst_dpid, dst_port)
 
 
 if __name__ == "__main__":

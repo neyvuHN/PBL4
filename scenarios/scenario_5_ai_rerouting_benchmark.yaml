@@ -1,0 +1,117 @@
+# ==============================================================================
+# PBL4 SDN-AI Orchestrator - Scenario 5: Master AI Rerouting & Benchmark Suite
+# Kịch bản "Vàng" (Golden Benchmark) liên hoàn 190 giây phục vụ chạy đối chứng
+# công bằng và tái lập 100% trên cả 4 trường hợp:
+#   - Trường hợp 0: Không điều phối (Baseline OSPF / Shortest Path)
+#   - Trường hợp 1: Điều phối phản ứng (Reactive SDN - Threshold-based)
+#   - Trường hợp 2: Điều phối chủ động với AI (Proactive AI-SDN)
+#   - Trường hợp 3: Mở rộng băng thông động (AI Dynamic Bandwidth Scaling)
+#
+# Dòng thời gian liên hoàn:
+# [0s - 30s]:   Tải nền Warm-up & AI tích lũy 20 mẫu Telemetry
+# [30s - 75s]:  Đợt 1 - Cao điểm dốc (45 Mbps) -> So sánh Case 0 vs Case 1 vs Case 2
+# [75s - 105s]: Hạ tải & Kiểm chứng vùng đệm an toàn Hysteresis (30 - 42.5 Mbps)
+# [105s - 145s]: Đợt 2 - Siêu cao điểm 115 Mbps -> So sánh Case 1/2 vs Case 3 (Scaling)
+# [160s - 185s]: Đợt 3 - Đứt cáp quang tuyến chính s12-s16 -> Kiểm thử Failover
+# ==============================================================================
+
+version: "1.0"
+scenario_name: "scenario_5_ai_rerouting_benchmark"
+description: "Kịch bản tổng hợp liên hoàn 190s đối chứng 4 trường hợp thử nghiệm trên cùng Random Seed"
+seed: 42
+total_duration_sec: 190
+
+# 1. Khởi tạo toàn bộ cổng nhận trên máy chủ đích
+servers:
+  - host: "h_web1"
+    ports: [5201, 5202, 5203, 5204]
+  - host: "h_cloud"
+    ports: [5201]
+
+# 2. Tải nền doanh nghiệp duy trì liên tục suốt 190 giây (Normal Workload)
+normal_workload:
+  enabled: true
+  flows:
+    - name: "branch_a_web_workload"
+      src: "h_a1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 12.0
+      jitter_mbps: 1.5           # Dao động tự nhiên [10.5 - 13.5] Mbps
+      interval_sec: 25
+
+    - name: "branch_b_erp_workload"
+      src: "h_b1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5202
+      protocol: "tcp"
+      base_rate_mbps: 8.0
+      jitter_mbps: 1.0           # Dao động [7.0 - 9.0] Mbps
+      interval_sec: 25
+
+# 3. Dòng thời gian chuỗi sự kiện đối chứng (Timeline Events)
+events:
+  # ----------------------------------------------------------------------------
+  # GIAI ĐOẠN 2 (30s - 75s): CAO ĐIỂM DỐC (Thử thách Case 0 vs Case 1 vs Case 2)
+  # ----------------------------------------------------------------------------
+  - time_sec: 30
+    type: "traffic_burst"
+    description: "Đợt 1: Cao điểm Chi nhánh A (h_traf_a bơm 45M UDP -> Tổng tải 65 Mbps vượt 42.5M của WAN 50M)"
+    src: "h_traf_a"
+    dst_ip: "10.0.4.11"
+    port: 5203
+    protocol: "udp"
+    rate_mbps: 45.0
+    duration_sec: 45            # Kéo dài từ t=30s đến t=75s
+    # Kỳ vọng đối chứng:
+    # - Case 0: Nghẽn nặng liên tục suốt 45 giây, loss 20%.
+    # - Case 1: Chờ tải chạm 42.5 Mbps ở giây thứ 39 mới bẻ tuyến (nghẽn ngắn 2-4s).
+    # - Case 2 (AI): Dự đoán trước đỉnh tải lúc giây 35 và bẻ tuyến ở giây 37 (Zero congestion!).
+
+  # ----------------------------------------------------------------------------
+  # GIAI ĐOẠN 4 (105s - 145s): SIÊU CAO ĐIỂM (115 Mbps - Thử thách Case 3)
+  # ----------------------------------------------------------------------------
+  - time_sec: 105
+    type: "traffic_burst"
+    description: "Đợt 2: Siêu cao điểm Chi nhánh A xả tải 50 Mbps"
+    src: "h_traf_a"
+    dst_ip: "10.0.4.11"
+    port: 5203
+    protocol: "udp"
+    rate_mbps: 50.0
+    duration_sec: 40            # Kéo dài từ t=105s đến t=145s
+
+  - time_sec: 108
+    type: "traffic_burst"
+    description: "Đợt 2: Chi nhánh B đồng loạt xả tải 45 Mbps"
+    src: "h_traf_b"
+    dst_ip: "10.0.4.11"
+    port: 5204
+    protocol: "udp"
+    rate_mbps: 45.0
+    duration_sec: 37            # Kéo dài từ t=108s đến t=145s
+    # Tổng tải: 20M (nền) + 50M + 45M = 115 Mbps (Vượt tổng 3 đường WAN: 50+20+10 = 80 Mbps).
+    # Kỳ vọng đối chứng:
+    # - Case 1, 2: Bất lực vì cả 3 đường WAN đều đầy, mạng tắc nghẽn nặng.
+    # - Case 3: AI phát hiện tổng nhu cầu > 80M, tự động nâng băng thông WAN2 lên 120 Mbps!
+
+  # ----------------------------------------------------------------------------
+  # GIAI ĐOẠN 5 (160s - 185s): SỰ CỐ ĐỨT CÁP TUYẾN CHÍNH (Thử thách Failover)
+  # ----------------------------------------------------------------------------
+  - time_sec: 160
+    type: "link_event"
+    action: "down"
+    node1: "s12"
+    node2: "s16"
+    description: "Đợt 3: Đứt cáp quang tuyến chính s12-s16 (WAN2 50M)"
+    # Kỳ vọng đối chứng:
+    # - Case 0: Rớt gói toàn bộ, blackhole traffic.
+    # - Case 1, 2, 3: Chuyển sang tuyến WAN1 (20M) trong vòng < 1.0 giây.
+
+  - time_sec: 185
+    type: "link_event"
+    action: "up"
+    node1: "s12"
+    node2: "s16"
+    description: "Đợt 3: Khôi phục cáp s12-s16, lưu lượng trở lại tuyến chính an toàn"

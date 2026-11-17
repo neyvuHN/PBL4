@@ -12,6 +12,7 @@ This project integrates **GitHub Spec-Kit** for Spec-Driven Development (SDD) al
   - **Principle VIII (NON-NEGOTIABLE)**: **Absolute Prohibition of Hardcoding, Silent Fallbacks & Mock Data**.
     - **No Hardcoding**: Never hardcode IP/MAC, DPIDs, switch ports, thresholds, capacities, or paths. All must be discovered dynamically or loaded from authoritative configs (`network/topo_v1.py`, `backend_ai/config/topology_metadata.json`, `network/config.py`).
     - **No Silent Fallback**: Do not swallow exceptions or silently fallback to fake defaults. Failures must be surfaced and logged as `ERROR`.
+    - **No 'except: pass'**: Never use `pass` or bare empty blocks in exception handlers. All exceptions MUST be captured (`as e`) and logged with descriptive context (`{e}`, endpoint/function) at `ERROR` or `WARNING` level, or re-raised. Using `try...except...pass` as control flow to filter loop items is strictly forbidden.
     - **No Mock Data**: Generating mock/synthetic metric data is strictly banned unless explicitly requested by the user prompt.
     - **Notification & Tagging**: If a hardcode, fallback, or mock is strictly required or requested by the user, you MUST annotate with `# WARNING: HARDCODED / MOCK / FALLBACK - [REASON]` and notify the user.
     - **Self-Restraint & Risk Reporting**: In every response after editing code, you MUST explicitly report:
