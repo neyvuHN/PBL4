@@ -20,8 +20,8 @@ import sys
 if hasattr(sys.stdout, 'reconfigure'):
     try:
         sys.stdout.reconfigure(encoding='utf-8')
-    except Exception:
-        pass
+    except Exception as e:
+        sys.stderr.write(f"[Terminal Init Warning] Không thể cấu hình stdout UTF-8: {e}\n")
 
 
 from mininet.topo import Topo
@@ -267,8 +267,8 @@ def create_topology(scenario_path: str = None, seed: int = None, headless: bool 
                 info('*** Dọn dẹp Scenario Engine và reset telemetry...\n')
                 try:
                     engine.cleanup(net=net)
-                except Exception:
-                    pass
+                except Exception as e:
+                    info(f'*** [CẢNH BÁO] Dọn dẹp Scenario Engine thất bại: {e}\n')
     else:
         info('*** Bắt đầu CLI giao diện Mininet...\n')
         CLI(net)

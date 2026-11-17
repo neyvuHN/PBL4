@@ -6,9 +6,12 @@ Thu thập số liệu thống kê OpenFlow (Flow stats, Port stats, Byte count,
 import os
 import json
 import time
+import logging
 import requests
 from typing import Dict, Any, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
+
+logger = logging.getLogger(__name__)
 
 # Bảng tra cứu ánh xạ Switch DPID từ topology_metadata.json để đảm bảo tính nhất quán Single Source of Truth
 _DPID_BY_HEX: Dict[str, tuple] = {}
@@ -42,23 +45,27 @@ def _parse_bandwidth_str(val: Any) -> float:
         num = s.replace("GBPS", "").replace("G", "").strip()
         try:
             return float(num) * 1000.0
-        except ValueError:
+        except ValueError as e:
+            logger.warning(f"[Telemetry Warning] Lỗi parse bandwidth '{val}' (Gbps): {e}. Dùng mặc định 1000.0 Mbps.")
             return 1000.0
     if s.endswith("M") or s.endswith("MBPS"):
         num = s.replace("MBPS", "").replace("M", "").strip()
         try:
             return float(num)
-        except ValueError:
+        except ValueError as e:
+            logger.warning(f"[Telemetry Warning] Lỗi parse bandwidth '{val}' (Mbps): {e}. Dùng mặc định 100.0 Mbps.")
             return 100.0
     if s.endswith("K") or s.endswith("KBPS"):
         num = s.replace("KBPS", "").replace("K", "").strip()
         try:
             return float(num) / 1000.0
-        except ValueError:
+        except ValueError as e:
+            logger.warning(f"[Telemetry Warning] Lỗi parse bandwidth '{val}' (Kbps): {e}. Dùng mặc định 1.0 Mbps.")
             return 1.0
     try:
         return float(s)
-    except ValueError:
+    except ValueError as e:
+        logger.warning(f"[Telemetry Warning] Lỗi parse bandwidth chuỗi '{val}': {e}. Dùng mặc định 100.0 Mbps.")
         return 100.0
 
 
@@ -120,8 +127,8 @@ def _load_dpid_metadata() -> None:
                     for prefix in (str(v), f"s{v}", f"{v:016d}", f"{v:016x}"):
                         _PORT_CAPACITY_MAP[f"{prefix}_{v_port}"] = bw
                 break
-            except Exception:
-                pass
+            except Exception as e:
+                logger.error(f"[Metadata Error] Không thể tải topology_metadata.json từ {p}: {e}", exc_info=True)
 
 
 _load_dpid_metadata()
@@ -187,8 +194,8 @@ class ControllerMonitor:
                 if int_val in _DPID_BY_INT:
                     return _DPID_BY_INT[int_val]
                 return f"{int_val:016x}", int_val, f"s{int_val}"
-            except ValueError:
-                pass
+            except ValueError as e:
+                logger.warning(f"[DPID Parse Warning] Chuỗi tiền tố 0x không hợp lệ '{s_clean}': {e}")
 
         if len(s_clean) == 16:
             try:
@@ -196,8 +203,8 @@ class ControllerMonitor:
                 if int_val in _DPID_BY_INT:
                     return _DPID_BY_INT[int_val]
                 return s_clean, int_val, f"s{int_val}"
-            except ValueError:
-                pass
+            except ValueError as e:
+                logger.warning(f"[DPID Parse Warning] Chuỗi 16 ký tự hex không hợp lệ '{s_clean}': {e}")
 
         if s.isdigit():
             int_val = int(s)
@@ -228,7 +235,8 @@ class ControllerMonitor:
             if s.startswith("0x") or (len(s) == 8 and all(c in "0123456789abcdefABCDEF" for c in s)):
                 return int(s, 16)
             return int(s)
-        except Exception:
+        except Exception as e:
+            logger.warning(f"[Port Parse Warning] Không thể parse port '{val}': {e}. Trả về 0.")
             return 0
 
     def get_topology_switches(self) -> List[Dict[str, Any]]:
@@ -240,8 +248,8 @@ class ControllerMonitor:
                 data = res.json()
                 if isinstance(data, list) and len(data) > 0:
                     return data
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[Telemetry Warning] Lỗi truy vấn switches từ {url}: {e}. Đang thử endpoint dự phòng...")
 
         # Fallback sang /stats/switches từ ofctl_rest nếu rest_topology chưa sẵn sàng
         url_stats = f"{self.base_url}/stats/switches"
@@ -255,8 +263,8 @@ class ControllerMonitor:
                         hex_d, int_d, _ = self._parse_dpid(s)
                         sw_list.append({"dpid": hex_d, "ports": []})
                     return sw_list
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"[Telemetry Error] Lỗi truy vấn switches từ endpoint dự phòng {url_stats}: {e}")
 
         return []
 
@@ -269,8 +277,8 @@ class ControllerMonitor:
                 data = res.json()
                 if isinstance(data, list):
                     return data
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"[Telemetry Error] Không thể lấy topology links từ {url}: {e}")
         return []
 
     def get_topology_hosts(self) -> List[Dict[str, Any]]:
@@ -284,8 +292,8 @@ class ControllerMonitor:
                 data = res.json()
                 if isinstance(data, list) and len(data) > 0:
                     hosts.extend(data)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[Telemetry Warning] Lỗi truy vấn custom_hosts từ {url_custom}: {e}")
 
         # 2. Thử endpoint chuẩn của ryu.app.rest_topology
         url_std = f"{self.base_url}/v1.0/topology/hosts"
@@ -298,8 +306,8 @@ class ControllerMonitor:
                     for h in data:
                         if h.get("mac") not in existing_macs:
                             hosts.append(h)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[Telemetry Warning] Lỗi truy vấn standard hosts từ {url_std}: {e}")
 
         return hosts
 
@@ -521,8 +529,8 @@ class ControllerMonitor:
                 data = res.json()
                 if isinstance(data, list):
                     return data
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"[Telemetry Error] Không thể lấy port events từ {url}: {e}")
         return []
 
     def get_active_probe_metrics(self) -> Dict[str, Any]:
@@ -537,8 +545,8 @@ class ControllerMonitor:
                 data = res.json()
                 if isinstance(data, dict):
                     return data
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"[Telemetry Error] Không thể lấy probe link metrics từ {url}: {e}")
         return {"timestamp": time.time(), "total_probed_links": 0, "links": {}}
 
     def get_switches(self) -> List[str]:
@@ -561,8 +569,8 @@ class ControllerMonitor:
                     self.cached_switches = dpids
                     self.last_switches_fetch = now
                     return dpids
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[Telemetry Warning] Không thể lấy danh sách switch từ {url_topo}: {e}. Đang thử endpoint dự phòng...")
 
         url = f"{self.base_url}/stats/switches"
         try:
@@ -573,12 +581,24 @@ class ControllerMonitor:
                     self.cached_switches = [str(s) for s in switches]
                     self.last_switches_fetch = now
                     return self.cached_switches
-        except Exception:
-            pass
-        fallback = [str(i) for i in range(1, 18)]
-        self.cached_switches = fallback
-        self.last_switches_fetch = now
-        return fallback
+        except Exception as e:
+            logger.error(f"[Telemetry Error] Không thể lấy danh sách switch từ endpoint dự phòng {url}: {e}")
+
+        if self.cached_switches:
+            logger.warning("[Telemetry Warning] Sử dụng cached_switches trước đó do Controller không phản hồi.")
+            return self.cached_switches
+
+        # Tải danh sách switch từ topology_metadata.json (nguồn chân lý duy nhất) thay vì gán cứng range(1, 18)
+        _load_dpid_metadata()
+        if _DPID_BY_INT:
+            logger.warning("[Telemetry Warning] Không kết nối được tới Ryu, sử dụng danh sách switch từ topology_metadata.json.")
+            fallback = [str(i) for i in sorted(_DPID_BY_INT.keys())]
+            self.cached_switches = fallback
+            self.last_switches_fetch = now
+            return fallback
+
+        logger.error("[Telemetry Error] Không thể lấy danh sách switch từ Controller hoặc metadata.")
+        return []
 
     def get_active_routes(self) -> List[Dict[str, Any]]:
         """
@@ -592,8 +612,8 @@ class ControllerMonitor:
                 data = res.json()
                 if isinstance(data, list):
                     return data
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"[Telemetry Error] Không thể lấy active routes từ {url}: {e}")
         return []
 
     def get_flow_stats(self, dpid: str = "1") -> List[Dict[str, Any]]:
@@ -615,8 +635,8 @@ class ControllerMonitor:
                     for v in data.values():
                         if isinstance(v, list):
                             return v
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"[Telemetry Error] Không thể lấy flow stats cho switch {dpid} từ {url}: {e}")
         return []
 
     def get_port_stats(self, dpid: str = "1") -> List[Dict[str, Any]]:
@@ -635,8 +655,8 @@ class ControllerMonitor:
                         if isinstance(v, list):
                             self.is_connected = True
                             return v
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"[Telemetry Error] Không thể lấy port stats cho switch {dpid} từ {url}: {e}")
         return []
 
     def get_network_telemetry(self) -> Dict[str, Any]:
@@ -831,7 +851,8 @@ class ControllerMonitor:
             hex_dp, int_dp, sw_name = self._parse_dpid(dpid_raw)
             try:
                 flow_entries = self.get_flow_stats(str(int_dp))
-            except Exception:
+            except Exception as e:
+                logger.error(f"[Telemetry Error] Lỗi trích xuất flow entries cho switch {int_dp}: {e}")
                 flow_entries = []
             if not flow_entries:
                 continue

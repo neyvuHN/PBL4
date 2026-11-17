@@ -83,13 +83,14 @@ class TelemetryAccuracyValidator:
         """Trích xuất avg RTT (ms) từ output chuẩn của ping."""
         # Ví dụ dòng cuối: rtt min/avg/max/mdev = 9.812/10.045/10.211/0.120 ms
         for line in ping_str.splitlines():
-            if "min/avg/max" in line or "rtt" in line and "/" in line:
+            if "min/avg/max" in line or ("rtt" in line and "/" in line):
                 try:
                     parts = line.split("=")[-1].strip().split("/")
                     avg_rtt = float(parts[1])
                     return round(avg_rtt, 3)
-                except Exception:
-                    pass
+                except Exception as e:
+                    print(f"[Validator Error] Phân tích ping output thất bại tại dòng '{line.strip()}': {e}")
+                    return None
         return None
 
     def simulate_telemetry_flow(

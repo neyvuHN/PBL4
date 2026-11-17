@@ -3,14 +3,18 @@ PyTorch Deep Learning Models (LSTM / GRU / XGBoost)
 Định nghĩa kiến trúc mạng thần kinh dự báo chuỗi thời gian lưu lượng mạng.
 """
 
+import sys
+
 try:
     import torch
     import torch.nn as nn
     TORCH_AVAILABLE = True
-except ImportError:
+except ImportError as e:
+    # WARNING: SILENT_EXCEPTION_ALLOWED - Soft dependency for lightweight execution without PyTorch
     torch = None
     nn = object
     TORCH_AVAILABLE = False
+    sys.stderr.write(f"[AI Model Info] PyTorch không có sẵn trong môi trường ({e}). Model LSTM tắt, chuyển sang Heuristic.\n")
 
 
 if TORCH_AVAILABLE:

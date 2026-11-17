@@ -31,14 +31,16 @@ if parent_dir not in sys.path:
 if hasattr(sys.stdout, 'reconfigure'):
     try:
         sys.stdout.reconfigure(encoding='utf-8')
-    except Exception:
-        pass
+    except Exception as e:
+        sys.stderr.write(f"[Terminal Init Warning] Không thể cấu hình stdout UTF-8: {e}\n")
 
 try:
     import numpy as np
     HAS_NUMPY = True
-except ImportError:
+except ImportError as e:
+    # WARNING: SILENT_EXCEPTION_ALLOWED - Soft dependency for lightweight execution without NumPy
     HAS_NUMPY = False
+    sys.stderr.write(f"[Traffic Generator Info] NumPy không có sẵn trong môi trường ({e}). Sử dụng random chuẩn của Python.\n")
 
 from network.config import (
     DEFAULT_TARGET_SERVER_IP,
@@ -221,7 +223,11 @@ class TrafficGenerator:
                     flow.process_handle.terminate()
                     try:
                         flow.process_handle.wait(timeout=0.2)
-                    except Exception:
+                    except subprocess.TimeoutExpired:
+                        print(f"  [Cleanup Info] Tiến trình {flow.name} chưa dừng sau 0.2s, leo thang sang SIGKILL.")
+                        flow.process_handle.kill()
+                    except Exception as e_wait:
+                        print(f"  [Cleanup Cảnh báo] Lỗi khi chờ tiến trình {flow.name}: {e_wait}")
                         flow.process_handle.kill()
                 except Exception as e:
                     print(f"  [CẢNH BÁO CLEANUP] Không thể dừng tiến trình {flow.name}: {e}")

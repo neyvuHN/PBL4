@@ -34,8 +34,8 @@ if parent_dir not in sys.path:
 if hasattr(sys.stdout, 'reconfigure'):
     try:
         sys.stdout.reconfigure(encoding='utf-8')
-    except Exception:
-        pass
+    except Exception as e:
+        sys.stderr.write(f"[Terminal Init Warning] Không thể cấu hình stdout UTF-8: {e}\n")
 
 import yaml
 from urllib.parse import urlparse
@@ -354,16 +354,24 @@ class ScenarioEngine:
         now = time.time()
         # Định kỳ 3 giây kiểm tra nhanh cổng backend có mở không trước khi gửi
         if now - self.last_backend_check > 3.0:
+            is_first_check = (self.last_backend_check == 0.0)
             self.last_backend_check = now
+            was_available = self.backend_available
+            parsed_url = urlparse(BACKEND_URL)
+            backend_host = parsed_url.hostname or "127.0.0.1"
+            backend_port = parsed_url.port or 8000
             try:
                 import socket
-                parsed_url = urlparse(BACKEND_URL)
-                backend_host = parsed_url.hostname or "127.0.0.1"
-                backend_port = parsed_url.port or 8000
                 with socket.create_connection((backend_host, backend_port), timeout=0.03):
                     self.backend_available = True
-            except Exception:
+                    if not was_available:
+                        print(f"[Scenario Engine] Đã kết nối thành công tới Backend AI ({backend_host}:{backend_port}). Bắt đầu đồng bộ telemetry.")
+            except Exception as e:
                 self.backend_available = False
+                if was_available:
+                    print(f"[Scenario Engine Cảnh báo] Mất kết nối tới Backend AI ({backend_host}:{backend_port}): {e}. Tạm dừng gửi telemetry.")
+                elif is_first_check:
+                    print(f"[Scenario Engine Info] Backend AI ({backend_host}:{backend_port}) hiện chưa hoạt động ({e}). Bỏ qua đồng bộ telemetry.")
 
         if not self.backend_available:
             return

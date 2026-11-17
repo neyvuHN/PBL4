@@ -7,6 +7,7 @@ SDN Controller Flow Manager
 import logging
 import requests
 from typing import Dict, Any, Optional
+from controller.monitor import ControllerMonitor
 
 logger = logging.getLogger("FlowManager")
 if not logger.handlers:
@@ -28,18 +29,13 @@ class FlowManager:
     def _parse_dpid_int(dpid: Any) -> int:
         """Chuyển đổi DPID sang số nguyên chuẩn xác phục vụ Ryu OpenFlow Datapath ID."""
         try:
-            from controller.monitor import ControllerMonitor
-            return ControllerMonitor._parse_dpid(dpid)[1]
-        except Exception:
-            if isinstance(dpid, int):
-                return dpid
-            s = str(dpid).strip()
-            if s.lower().startswith("0x"):
-                return int(s, 16)
-            try:
-                return int(s, 16)
-            except ValueError:
-                return int(s)
+            _, dpid_int, _ = ControllerMonitor._parse_dpid(dpid)
+            if dpid_int == 0 and str(dpid).strip() not in ("0", "0x0", "s0"):
+                logger.warning(f"DPID '{dpid}' không khớp với cấu hình topology nào, kết quả phân giải là 0.")
+            return dpid_int
+        except Exception as e:
+            logger.error(f"Không thể chuẩn hóa DPID '{dpid}': {e}. Flow Mod có thể bị hủy.")
+            return 0
 
     def reroute_path(
         self,

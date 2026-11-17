@@ -82,8 +82,8 @@ class TopologyService:
                         int_hex = int(d_raw, 16)
                         self.devices_by_dpid[f"{int_hex:016x}"] = dev_entry
                         self.devices_by_dpid[str(int_hex)] = dev_entry
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        print(f"[Topology Service Warning] Không thể parse hex DPID '{d_raw}' cho thiết bị '{dev_key}': {e}")
                 elif dev_key.isdigit():
                     int_val = int(dev_key)
                     self.devices_by_dpid[f"{int_val:016x}"] = dev_entry
@@ -130,7 +130,8 @@ class TopologyService:
                 num = s.rstrip("KBPS").rstrip("K").strip()
                 return float(num) / 1000.0
             return float(s)
-        except ValueError:
+        except ValueError as e:
+            print(f"[Topology Service Warning] Lỗi parse capacity '{raw_val}': {e}. Trả về 0.0.")
             return 0.0
 
     @staticmethod
@@ -147,7 +148,8 @@ class TopologyService:
             if s.endswith("s"):
                 return float(s[:-1].strip()) * 1000.0
             return float(s)
-        except ValueError:
+        except ValueError as e:
+            print(f"[Topology Service Warning] Lỗi parse delay '{raw_val}': {e}. Trả về 0.0.")
             return 0.0
 
     def _resolve_device_metadata(
@@ -172,8 +174,8 @@ class TopologyService:
                     return self.devices_by_id[str(int_dp)]
                 if f"s{int_dp}" in self.devices_by_id:
                     return self.devices_by_id[f"s{int_dp}"]
-            except ValueError:
-                pass
+            except ValueError as e:
+                print(f"[Topology Service Warning] Lỗi parse hex DPID '{d_clean}': {e}")
 
         # 2. Tra cứu theo node_id chuẩn (vd: 's1', 's10', 's17', 'h_web1')
         nid = node_id.lower().strip() if node_id else ""
@@ -205,6 +207,11 @@ class TopologyService:
         raw_topo = self.monitor.get_raw_topology(force_refresh=force_refresh)
 
         warnings: List[str] = []
+        if not raw_topo.get("is_live_connected", False):
+            warnings.append(
+                "⚠️ Đang hiển thị Topology dự phòng (Fallback Mode): Chưa kết nối được Ryu SDN Controller (:8080). Số liệu OpenFlow đang tạm thời ở mức 0 Mbps."
+            )
+
         nodes: List[Dict[str, Any]] = []
         links: List[Dict[str, Any]] = []
 
@@ -361,10 +368,14 @@ class TopologyService:
                 # Đọc lưu lượng thực tế đo được trên cổng switch mà host kết nối vào (dùng target_dpid đảm bảo luôn có khóa tra cứu)
                 target_dpid = attached_dpid or sw_target or h_sw
                 raw_host_traffic = self.monitor.get_port_bandwidth(target_dpid, h_port) if self.monitor and target_dpid else 0.0
-                try:
-                    host_traffic = float(raw_host_traffic)
-                except (ValueError, TypeError):
+                if raw_host_traffic is None:
                     host_traffic = 0.0
+                else:
+                    try:
+                        host_traffic = float(raw_host_traffic)
+                    except (ValueError, TypeError) as e:
+                        print(f"[Topology Service Warning] Giá trị host_traffic không hợp lệ ({raw_host_traffic}) cho host '{host_id}': {e}. Gán tạm 0.0.")
+                        host_traffic = 0.0
 
                 is_host_unconf = node_entry.get("is_unconfigured", False)
                 host_link_status = "FALLBACK_DEFAULT" if is_host_unconf else "CONFIGURED"
@@ -469,10 +480,14 @@ class TopologyService:
             # Đọc lưu lượng đo đạc thực tế từ Switch Port Stats (nếu có)
             port_bw_src = self.monitor.get_port_bandwidth(src_dpid, src_port) if self.monitor else 0.0
             port_bw_dst = self.monitor.get_port_bandwidth(dst_dpid, dst_port) if self.monitor else 0.0
-            try:
-                measured_bw = float(max(float(port_bw_src), float(port_bw_dst)))
-            except (ValueError, TypeError):
+            if port_bw_src is None and port_bw_dst is None:
                 measured_bw = 0.0
+            else:
+                try:
+                    measured_bw = float(max(float(port_bw_src or 0.0), float(port_bw_dst or 0.0)))
+                except (ValueError, TypeError) as e:
+                    print(f"[Topology Service Warning] Giá trị băng thông đo được không hợp lệ (src={port_bw_src}, dst={port_bw_dst}) cho link '{pair_key}': {e}. Gán tạm 0.0.")
+                    measured_bw = 0.0
 
             # Đọc chỉ số đo đạc thực tế RTT và Loss từ Active Probing Engine
             probe_report = self.monitor.get_active_probe_metrics() if self.monitor else {}
@@ -483,10 +498,14 @@ class TopologyService:
             # Tính % Utilization thực tế và cờ nghẽn mạng theo ngưỡng động
             port_util_src = self.monitor.get_port_utilization(src_dpid, src_port) if self.monitor else 0.0
             port_util_dst = self.monitor.get_port_utilization(dst_dpid, dst_port) if self.monitor else 0.0
-            try:
-                measured_util = float(max(float(port_util_src), float(port_util_dst)))
-            except (ValueError, TypeError):
+            if port_util_src is None and port_util_dst is None:
                 measured_util = 0.0
+            else:
+                try:
+                    measured_util = float(max(float(port_util_src or 0.0), float(port_util_dst or 0.0)))
+                except (ValueError, TypeError) as e:
+                    print(f"[Topology Service Warning] Giá trị độ sử dụng không hợp lệ (src={port_util_src}, dst={port_util_dst}) cho link '{pair_key}': {e}. Gán tạm 0.0.")
+                    measured_util = 0.0
             is_congested_link = measured_util >= (self.congestion_threshold * 100.0)
 
             links.append({
@@ -633,10 +652,15 @@ class TopologyService:
             elif is_in_path and current_bandwidth > 0 and lk_entry["current_traffic_mbps"] == 0.0:
                 lk_entry["current_traffic_mbps"] = round(current_bandwidth, 1)
             cap_numeric = self.parse_capacity_mbps(lk_entry.get("capacity"))
-            try:
-                cur_traffic = float(lk_entry.get("current_traffic_mbps") or 0.0)
-            except (ValueError, TypeError):
+            raw_cur_traffic = lk_entry.get("current_traffic_mbps")
+            if raw_cur_traffic is None:
                 cur_traffic = 0.0
+            else:
+                try:
+                    cur_traffic = float(raw_cur_traffic)
+                except (ValueError, TypeError) as e:
+                    print(f"[Topology Service Warning] Giá trị current_traffic_mbps không hợp lệ ({raw_cur_traffic}) trên link '{pair}': {e}. Gán tạm 0.0.")
+                    cur_traffic = 0.0
             is_bw_congested = (cur_traffic >= cap_numeric * self.congestion_threshold) if cap_numeric > 0 else False
             lk_entry["is_congested"] = is_bw_congested or lk_entry.get("is_congested", False)
 
@@ -648,10 +672,15 @@ class TopologyService:
         for lk_entry in links:
             s_name = lk_entry.get("source")
             t_name = lk_entry.get("target")
-            try:
-                bw_val = float(lk_entry.get("current_traffic_mbps") or 0.0)
-            except (ValueError, TypeError):
+            raw_bw_val = lk_entry.get("current_traffic_mbps")
+            if raw_bw_val is None:
                 bw_val = 0.0
+            else:
+                try:
+                    bw_val = float(raw_bw_val)
+                except (ValueError, TypeError) as e:
+                    print(f"[Topology Service Warning] Giá trị bw_val không hợp lệ ({raw_bw_val}) cho node '{s_name}'->'{t_name}': {e}. Gán tạm 0.0.")
+                    bw_val = 0.0
             cap_val = self.parse_capacity_mbps(lk_entry.get("capacity"))
 
             if s_name:

@@ -34,16 +34,9 @@ if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 from controller.ryu_app import AutonomousSdnController, _normalize_dpid
-
-try:
-    from ryu.controller import ofp_event
-    from ryu.controller.handler import MAIN_DISPATCHER, set_ev_cls
-    from ryu.lib import hub
-except ImportError:
-    hub = None
-    ofp_event = None
-    MAIN_DISPATCHER = None
-    set_ev_cls = lambda *args, **kwargs: (lambda f: f)
+from ryu.controller import ofp_event
+from ryu.controller.handler import MAIN_DISPATCHER, set_ev_cls
+from ryu.lib import hub
 
 
 class Baseline1LeastLoadedController(AutonomousSdnController):

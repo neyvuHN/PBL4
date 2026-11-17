@@ -27,8 +27,8 @@ from ryu import cfg
 CONF = cfg.CONF
 try:
     CONF.set_default('observe_links', True)
-except Exception:
-    pass
+except Exception as e:
+    print(f"[Ryu Controller Warning] Không thể cấu hình default observe_links: {e}")
 
 from controller.routing.dijkstra import DijkstraRoutingStrategy
 
@@ -53,11 +53,12 @@ def _normalize_dpid(dpid: int) -> int:
             if len(s) == 16:
                 return int(s, 16)
             return int(s)
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[Ryu App Warning] Lỗi normalize chuỗi dpid '{dpid}': {e}")
     try:
         return int(dpid)
-    except Exception:
+    except Exception as e:
+        print(f"[Ryu App Warning] Không thể ép kiểu dpid '{dpid}' sang int: {e}")
         return dpid
 
 
@@ -238,8 +239,8 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 s = bw_s.upper().replace("MBPS", "").replace("M", "").strip()
                 try:
                     discovered_bws.append(float(s))
-                except ValueError:
-                    pass
+                except ValueError as e:
+                    print(f"[Ryu App Warning] Bỏ qua giá trị bandwidth không hợp lệ '{bw_s}': {e}")
             elif isinstance(bw_s, (int, float)):
                 discovered_bws.append(float(bw_s))
 
@@ -278,8 +279,8 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 s = bw_str.upper().replace("MBPS", "").replace("M", "").strip()
                 try:
                     bw_val = float(s)
-                except ValueError:
-                    pass
+                except ValueError as e:
+                    print(f"[Ryu App Warning] Lỗi parse bandwidth '{bw_str}' cho liên kết s{u}-s{v}: {e}")
             elif isinstance(bw_str, (int, float)):
                 bw_val = float(bw_str)
 
@@ -608,7 +609,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                             sent = stat.get("sent", 1)
                             stat["loss_pct"] = round(max(0.0, (sent - stat["recv"]) / float(sent) * 100.0), 2)
                 except Exception as ex:
-                    pass
+                    print(f"[Ryu Active Probe Error] Lỗi xử lý gói tin probe: {ex}")
                 return
 
             if eth.ethertype not in (ether_types.ETH_TYPE_ARP, ether_types.ETH_TYPE_IP):

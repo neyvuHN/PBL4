@@ -1091,15 +1091,21 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
             className={`w-2.5 h-2.5 rounded-full ${
               internalTopology.is_live_connected
                 ? 'bg-emerald-500 animate-pulse'
-                : 'bg-blue-600 dark:bg-blue-500 animate-pulse'
+                : 'bg-amber-500 animate-pulse'
             }`}
           />
           <h2 className="text-sm font-bold text-slate-900 dark:text-gray-200">
             PBL4 SDN Orchestrator Topology Canvas
           </h2>
-          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-blue-100 text-blue-900 border border-blue-300 dark:bg-blue-900/60 dark:text-blue-300 dark:border-blue-700/50">
-            {switchCount} Switches • {hostCount} Endpoints • OpenFlow 1.3
-          </span>
+          {internalTopology.is_live_connected ? (
+            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/50">
+              {switchCount} Switches • {hostCount} Endpoints • OpenFlow 1.3
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/80 dark:text-amber-300 dark:border-amber-700/50 animate-pulse">
+              {switchCount} Switches • {hostCount} Endpoints • CHẾ ĐỘ DỰ PHÒNG (RYU OFFLINE)
+            </span>
+          )}
 
           {unconfiguredCount > 0 && (
             <span className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/80 dark:text-amber-300 dark:border-amber-700/50 animate-bounce">

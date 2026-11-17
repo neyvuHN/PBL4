@@ -102,6 +102,16 @@ Rationale: Guarantees clean test isolation and objective evaluation of orchestra
    - When the network is idle and has no active flows, services MUST return an empty flow list (`[]`),
      faithfully reflecting ground truth without synthesizing phantom baseline paths.
    - Never fail silently or substitute fake defaults to "keep the UI pretty" or "avoid showing empty states".
+7. **Absolute Prohibition of Empty / Bare Exception Handlers (`No 'pass' in Catch Blocks`)**:
+   Under no circumstances may an `except` block contain only `pass`, ellipsis (`...`), or no-op statements without logging or re-raising.
+   - **Mandatory Error Context**: Every exception handler MUST capture the exception variable (`except <Type> as e:`) and log an informative message at level `ERROR` (or `WARNING` if handled by an intentional secondary path with documented rationale). The log message MUST include:
+     1. The component/module name and the specific operation/endpoint attempted.
+     2. The exception object and its string representation (`{e}`).
+     3. For unexpected internal crashes or system errors, full traceback information (`exc_info=True`).
+   - **No Exception-Driven Flow Control**: Using `try...except...pass` to skip unparseable text lines, ignore missing dictionary keys, or filter loop elements (the "swallow-and-continue" anti-pattern) is strictly prohibited. Developers MUST use explicit conditional checks (`if ...: continue`) or log warnings for malformed entries.
+   - **Environment Quirks Exception**: Non-critical platform initialization (such as terminal encoding `sys.stdout.reconfigure`) may only omit `ERROR` logs if explicitly annotated with `# WARNING: SILENT_EXCEPTION_ALLOWED - [REASON]` and logged at `DEBUG` level.
+8. **Prohibition of Silent Default Assignment on Error (`No Silent Fallback Returns`)**:
+   Catching an exception (`ValueError`, `TypeError`, `Exception`) and immediately returning a hardcoded default (e.g., `except ValueError: return 1000.0` or `return 0.0`) without logging is strictly classified as a Silent Fallback violation. If a fallback value is returned to prevent cascade failures, an explicit `WARNING` or `ERROR` log MUST precede the return statement, identifying why the nominal data could not be computed.
 Rationale: Silent fallbacks and dummy mock metrics deceive both developers and AI models, concealing
 network failures and invalidating SDN routing, telemetry fidelity, and benchmark veracity.
 
@@ -154,4 +164,4 @@ Amendments follow semantic versioning (`MAJOR` for incompatible principle remova
 redefinitions, `MINOR` for new principles or material expansions, `PATCH` for clarifications) and
 MUST update `Version` and `Last Amended` using `YYYY-MM-DD` dates.
 
-**Version**: 1.1.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-15
+**Version**: 1.2.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-16

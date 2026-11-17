@@ -1,18 +1,21 @@
 import os
 import sys
+
 try:
     import torch
     TORCH_AVAILABLE = True
-except ImportError:
+except ImportError as e:
+    # WARNING: SILENT_EXCEPTION_ALLOWED - Soft dependency for lightweight execution without PyTorch
     torch = None
     TORCH_AVAILABLE = False
+    sys.stderr.write(f"[AI Predictor Info] PyTorch không có sẵn trong môi trường ({e}). Hệ thống khởi động ở chế độ Heuristic.\n")
 from typing import List
 
 if hasattr(sys.stdout, 'reconfigure'):
     try:
         sys.stdout.reconfigure(encoding='utf-8')
-    except Exception:
-        pass
+    except Exception as e:
+        sys.stderr.write(f"[Terminal Init Warning] Không thể cấu hình stdout UTF-8: {e}\n")
 
 from backend_ai.ai.model import LSTMForecaster
 
@@ -52,8 +55,8 @@ class TrafficPredictor:
                 with torch.no_grad():
                     pred = self.model(seq_tensor).item()
                     return max(0.0, round(float(pred), 1))
-            except Exception:
-                pass
+            except Exception as e:
+                print(f"[AI Predictor ERROR] Suy luận PyTorch thất bại: {e} (sequence_len={len(recent_sequence)}). Chuyển sang fallback heuristic.")
 
         # Heuristic Predictor (Moving Average + Trend Growth)
         if len(recent_sequence) >= 2:
