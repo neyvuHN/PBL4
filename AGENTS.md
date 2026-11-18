@@ -27,6 +27,10 @@ This project integrates **GitHub Spec-Kit** for Spec-Driven Development (SDD) al
     - **No Shadow Mappings**: Network attributes must never be duplicated or hardcoded in Python code.
     - **Entity Attribute Mandate**: Switch bandwidth is defined per physical link in `links`/`link_profiles`; Endpoint bandwidth is explicitly declared via `"bandwidth"` on each device.
     - **Fail-Fast on Missing Attributes**: Never guess or infer missing metadata via type/switch heuristics; immediately raise `KeyError`.
+  - **Principle XI (NON-NEGOTIABLE)**: **Topology-Agnostic Zero-Code-Modification Architecture**.
+    - **No Hardcoded Nodes or Ports**: Never hardcode switch names/DPIDs (`"s12"`, `"s14"`, `"s16"`, `"s17"`) or port numbers (`port=3`, `port=4`) in Python/TypeScript code.
+    - **No Binary `PRIMARY` / `BACKUP` Assumptions**: Never hardcode or rely on binary `"PRIMARY"` / `"BACKUP"` path labels, role strings, or 2-state toggle conditions (`if active_path == "PRIMARY"`). Discover all candidate paths ($P_1, \dots, P_N$) dynamically from the topology graph, compute `default_path_id` via weighted Dijkstra, and select alternative paths algorithmically so the system works on ANY arbitrary topology without code modification.
+    - **Bidirectional Symmetric Steering**: Dynamically generate both Forward and Reverse OpenFlow rules for any steered path.
 
 ## Spec-Kit SDD Workflow
 When developing new features, bugfixes, or test suites, follow the Spec-Kit pipeline:
