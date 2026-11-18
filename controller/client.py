@@ -90,7 +90,8 @@ class ControllerClient:
                         )
                         if is_in_path:
                             path_name = "BACKUP" if prof["is_backup"] else "PRIMARY"
-                            return path_name, prof["delay"], prof["bw"]
+                            path_links = [f"{path[i]}-{path[i+1]}" for i in range(len(path)-1)]
+                            return path_name, prof["delay"], prof["bw"], path_links
         except Exception as e:
             print(f"[Controller Client ERROR] Lỗi truy vấn get_active_routes() từ Controller: {e}")
 
@@ -98,11 +99,11 @@ class ControllerClient:
         # Lấy profile WAN Primary từ topology_metadata.json làm mốc cấu hình ban đầu
         for dev_id, prof in self.wan_profiles.items():
             if not prof["is_backup"]:
-                return "PRIMARY", prof["delay"], prof["bw"]
+                return "PRIMARY", prof["delay"], prof["bw"], []
 
         # Nếu hoàn toàn không đọc được WAN profile nào từ metadata, báo lỗi rõ ràng
         print("[Controller Client ERROR] Không tìm thấy WAN profile hợp lệ trong metadata!")
-        return "UNKNOWN", 0.0, 0.0
+        return "UNKNOWN", 0.0, 0.0, []
 
     def send_telemetry(
         self,
@@ -147,7 +148,7 @@ class ControllerClient:
             packet_loss = float(telemetry.get("packet_loss", 0.0))
 
             # Xác định tuyến hoạt động và tra cứu tham số đường truyền động từ metadata
-            active_path, base_lat, path_cap = self.detect_active_path_profile()
+            active_path, base_lat, path_cap, path_links = self.detect_active_path_profile()
 
             # Xác định DPID của switch tải cao nhất (nếu có traffic thực tế)
             bottleneck_dpid = None
@@ -162,7 +163,7 @@ class ControllerClient:
             latency = self.monitor.calculate_latency_ms(
                 throughput_mbps=effective_bw,
                 base_latency_ms=base_lat,
-                link_capacity_mbps=path_cap
+                path_links=path_links
             )
 
             success = self.send_telemetry(

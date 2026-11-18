@@ -161,6 +161,9 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         # Chu kỳ probe là 3s/lần -> 20 mẫu tương đương cửa sổ quan sát 60s để tính avg_rtt_ms (Moving Average)
         self.RTT_WINDOW_SIZE = 20
 
+        # Cửa sổ quan sát tỷ lệ mất gói (Sliding Loss Window): 60 giây (tương ứng 20 chu kỳ probe 3s)
+        self.LOSS_WINDOW_SECONDS = 60.0
+
         # Cấu trúc lưu trữ probe stats: {(u, v): {'sent': int, 'recv': int, 'rtt_list': [...], 'last_rtt': float, 'loss_pct': float}}
         self.probe_stats = {}
         # Bắt đầu luồng kiểm tra chủ động định kỳ (Active Probe Loop)
@@ -498,29 +501,40 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     dp.send_msg(out)
 
                     link_key = f"{min(u, v)}-{max(u, v)}"
+                    now_probe = time.time()
                     if link_key not in self.probe_stats:
                         self.probe_stats[link_key] = {
                             "src_dpid": min(u, v),
                             "dst_dpid": max(u, v),
                             "sent": 0,
                             "recv": 0,
+                            "sent_times": [],
+                            "recv_times": [],
                             "rtt_list": [],
                             "last_rtt_ms": 0.0,
                             "avg_rtt_ms": 0.0,
                             "loss_pct": 0.0,
-                            "last_update": time.time()
+                            "last_update": now_probe
                         }
-                    self.probe_stats[link_key]["sent"] += 1
+                    self.probe_stats[link_key].setdefault("sent_times", []).append(now_probe)
 
-                # Cập nhật tỷ lệ Loss định kỳ theo cửa sổ quan sát
+                # Cập nhật tỷ lệ Loss định kỳ theo Sliding Window 60s
                 now = time.time()
+                cutoff = now - self.LOSS_WINDOW_SECONDS
                 for k, stat in self.probe_stats.items():
-                    sent = stat.get("sent", 0)
-                    recv = stat.get("recv", 0)
-                    if sent > 0:
-                        # Loss % dựa trên số gói probe nhận lại
-                        loss = max(0.0, (sent - recv) / float(sent) * 100.0)
+                    # Lọc sliding window cho cả sent_times và recv_times trong 60 giây gần nhất
+                    stat["sent_times"] = [t for t in stat.get("sent_times", []) if t >= cutoff]
+                    stat["recv_times"] = [t for t in stat.get("recv_times", []) if t >= cutoff]
+                    recent_sent = len(stat["sent_times"])
+                    recent_recv = len(stat["recv_times"])
+                    stat["sent"] = recent_sent
+                    stat["recv"] = recent_recv
+                    if recent_sent > 0:
+                        # Loss % trong sliding window: (sent - min(sent, recv)) / sent
+                        loss = max(0.0, (recent_sent - min(recent_sent, recent_recv)) / float(recent_sent) * 100.0)
                         stat["loss_pct"] = round(loss, 2)
+                    else:
+                        stat["loss_pct"] = 0.0
                     stat["last_update"] = now
             except Exception as e:
                 print(f"[Active Probe Loop Error] {e}")
@@ -593,7 +607,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                         link_key = f"{min(src_dp, dst_dp)}-{max(src_dp, dst_dp)}"
                         if link_key in self.probe_stats:
                             stat = self.probe_stats[link_key]
-                            stat["recv"] += 1
+                            stat.setdefault("recv_times", []).append(recv_time)
                             stat["last_rtt_ms"] = rtt_ms
                             stat["rtt_list"].append(rtt_ms)
 
@@ -606,8 +620,19 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                                 stat["rtt_list"].pop(0)
 
                             stat["avg_rtt_ms"] = round(sum(stat["rtt_list"]) / float(len(stat["rtt_list"])), 2)
-                            sent = stat.get("sent", 1)
-                            stat["loss_pct"] = round(max(0.0, (sent - stat["recv"]) / float(sent) * 100.0), 2)
+
+                            # Cập nhật ngay tỷ lệ loss_pct theo sliding window thời gian thực
+                            cutoff = recv_time - self.LOSS_WINDOW_SECONDS
+                            stat["sent_times"] = [t for t in stat.get("sent_times", []) if t >= cutoff]
+                            stat["recv_times"] = [t for t in stat.get("recv_times", []) if t >= cutoff]
+                            recent_sent = len(stat["sent_times"])
+                            recent_recv = len(stat["recv_times"])
+                            stat["sent"] = recent_sent
+                            stat["recv"] = recent_recv
+                            if recent_sent > 0:
+                                stat["loss_pct"] = round(max(0.0, (recent_sent - min(recent_sent, recent_recv)) / float(recent_sent) * 100.0), 2)
+                            else:
+                                stat["loss_pct"] = 0.0
                 except Exception as ex:
                     print(f"[Ryu Active Probe Error] Lỗi xử lý gói tin probe: {ex}")
                 return

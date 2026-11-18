@@ -768,6 +768,43 @@ class TopologyService:
 
         return round(total_delay_ms, 1), round(bottleneck_cap_mbps, 1)
 
+    def get_active_path_link_keys(
+        self,
+        active_path: str = "PRIMARY",
+        source_id: Optional[str] = None,
+        target_id: Optional[str] = None
+    ) -> List[str]:
+        """
+        Trả về danh sách pair_key (ví dụ ['11-12', '12-16', '7-16', '7-9']) của các liên kết
+        thuộc tuyến đường luồng hoạt động hiện tại.
+        Đảm bảo không suy diễn võ đoán và không tính toán toàn mạng.
+        """
+        src = source_id or self.default_source_id
+        tgt = target_id or self.default_target_id
+
+        topo = self.get_unified_topology(active_path=active_path)
+        active_flows = topo.get("active_flow_paths", [])
+
+        target_flow = None
+        for flow in active_flows:
+            if flow.get("source") == src and flow.get("target") == tgt:
+                target_flow = flow
+                break
+
+        if not target_flow or not target_flow.get("links"):
+            return []
+
+        path_keys = []
+        for step in target_flow["links"]:
+            u, v = step.get("from", ""), step.get("to", "")
+            # Rút trích số dpid nếu là switch, ví dụ 's12' -> 12, 's16' -> 16
+            u_num = int(''.join(filter(str.isdigit, u))) if any(c.isdigit() for c in u) and u.startswith("s") else None
+            v_num = int(''.join(filter(str.isdigit, v))) if any(c.isdigit() for c in v) and v.startswith("s") else None
+            if u_num is not None and v_num is not None:
+                pair_key = f"{min(u_num, v_num)}-{max(u_num, v_num)}"
+                path_keys.append(pair_key)
+        return path_keys
+
 
 # Singleton instance sử dụng chung cho toàn backend
 topology_service = TopologyService()

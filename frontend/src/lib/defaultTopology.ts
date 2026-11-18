@@ -37,6 +37,9 @@ export interface TopologyLink {
   src_port?: number | null;
   dst_port?: number | null;
   capacity?: string | null;
+  delay?: string | null;
+  rtt_ms?: number | null;
+  loss_pct?: number | null;
   current_traffic_mbps: number;
   is_congested: boolean;
   is_bidirectional: boolean;
@@ -160,22 +163,22 @@ export const DEFAULT_LINKS: TopologyLink[] = [
   { id: 'link_s13_s14', source: 's13', target: 's14', capacity: '1000M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'CORE' },
 
   // Multipath WAN Links from Remote Edge SW A (s12)
-  { id: 'link_s12_s15', source: 's12', target: 's15', capacity: '20M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_PRIMARY_A' },
-  { id: 'link_s12_s16', source: 's12', target: 's16', capacity: '50M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_PRIMARY_B' },
-  { id: 'link_s12_s17', source: 's12', target: 's17', capacity: '10M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_BACKUP' },
+  { id: 'link_s12_s15', source: 's12', target: 's15', capacity: '20M', delay: '20ms', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_PRIMARY_A' },
+  { id: 'link_s12_s16', source: 's12', target: 's16', capacity: '50M', delay: '10ms', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_PRIMARY_B' },
+  { id: 'link_s12_s17', source: 's12', target: 's17', capacity: '10M', delay: '30ms', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_BACKUP' },
 
   // Multipath WAN Links from Remote Edge SW B (s14)
-  { id: 'link_s14_s15', source: 's14', target: 's15', capacity: '20M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_BRANCH_B_A' },
-  { id: 'link_s14_s16', source: 's14', target: 's16', capacity: '50M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_BRANCH_B_B' },
-  { id: 'link_s14_s17', source: 's14', target: 's17', capacity: '10M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_BRANCH_B_BACKUP' },
+  { id: 'link_s14_s15', source: 's14', target: 's15', capacity: '20M', delay: '20ms', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_BRANCH_B_A' },
+  { id: 'link_s14_s16', source: 's14', target: 's16', capacity: '50M', delay: '10ms', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_BRANCH_B_B' },
+  { id: 'link_s14_s17', source: 's14', target: 's17', capacity: '10M', delay: '30ms', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_BRANCH_B_BACKUP' },
 
   // WAN to Main Site Core
-  { id: 'link_s15_s7', source: 's15', target: 's7', capacity: '20M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_CORE1' },
-  { id: 'link_s15_s8', source: 's15', target: 's8', capacity: '20M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_CORE2' },
-  { id: 'link_s16_s7', source: 's16', target: 's7', capacity: '50M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_CORE1' },
-  { id: 'link_s16_s8', source: 's16', target: 's8', capacity: '50M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_CORE2' },
-  { id: 'link_s17_s7', source: 's17', target: 's7', capacity: '10M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_CORE1' },
-  { id: 'link_s17_s8', source: 's17', target: 's8', capacity: '10M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_CORE2' },
+  { id: 'link_s15_s7', source: 's15', target: 's7', capacity: '20M', delay: '20ms', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_CORE1' },
+  { id: 'link_s15_s8', source: 's15', target: 's8', capacity: '20M', delay: '20ms', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_CORE2' },
+  { id: 'link_s16_s7', source: 's16', target: 's7', capacity: '50M', delay: '10ms', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_CORE1' },
+  { id: 'link_s16_s8', source: 's16', target: 's8', capacity: '50M', delay: '10ms', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_CORE2' },
+  { id: 'link_s17_s7', source: 's17', target: 's7', capacity: '10M', delay: '30ms', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_CORE1' },
+  { id: 'link_s17_s8', source: 's17', target: 's8', capacity: '10M', delay: '30ms', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'WAN_CORE2' },
 
   // Main Office LAN
   { id: 'link_h_hr_s6', source: 'h_hr', target: 's6', capacity: '100M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'ACCESS' },

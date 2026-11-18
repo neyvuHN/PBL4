@@ -77,32 +77,46 @@ async def ryu_polling_loop():
                 predicted = predictor_instance.predict(system_state["history"])
                 system_state["predicted_bandwidth"] = predicted
 
-                # Truy xuất động 100% độ trễ danh định và dung lượng thắt cổ chai từ topology graph thực tế
+                # Truy xuất động 100% độ trễ danh định, dung lượng thắt cổ chai và các liên kết thuộc tuyến hoạt động
                 base_latency, path_capacity = topology_service.get_active_path_metrics(
                     active_path=system_state["active_path"]
                 )
                 if path_capacity <= 0:
                     path_capacity = policy_engine.capacity_mbps
 
-                # 1. Tính độ trễ RTT thực tế theo độ trễ tuyến + mô hình trễ hàng đợi M/M/1
+                path_link_keys = topology_service.get_active_path_link_keys(
+                    active_path=system_state["active_path"]
+                )
+
+                # 1. Tính độ trễ RTT thực tế theo từng tuyến đường (Path-Scoped RTT)
                 system_state["latency_ms"] = monitor_instance.calculate_latency_ms(
                     throughput_mbps=bw,
                     base_latency_ms=base_latency,
-                    link_capacity_mbps=path_capacity
+                    link_capacity_mbps=path_capacity,
+                    path_links=path_link_keys
                 )
 
-                # 2. Tính tỷ lệ rớt gói (Packet Loss %) từ Active Probing hoặc OpenFlow Stats
+                # 2. Tính tỷ lệ rớt gói (Packet Loss %) theo tuyến đường hoạt động (Path-Scoped Packet Loss)
                 probe_data = monitor_instance.get_active_probe_metrics()
                 probe_links = probe_data.get("links", {})
                 system_state["active_probe_links"] = probe_links
                 system_state["port_events"] = monitor_instance.get_port_events()
 
-                probe_losses = [l["loss_pct"] for l in probe_links.values() if l.get("loss_pct", 0.0) >= 0.0]
-                avg_probe_loss = round(sum(probe_losses) / float(len(probe_losses)), 2) if probe_losses else 0.0
+                if path_link_keys:
+                    path_probe_losses = [
+                        probe_links[k]["loss_pct"]
+                        for k in path_link_keys
+                        if k in probe_links and probe_links[k].get("loss_pct", 0.0) >= 0.0
+                    ]
+                else:
+                    path_probe_losses = []
+
+                # Tỷ lệ mất gói trên tuyến đường nối tiếp được xác định bởi điểm nghẽn cao nhất (bottleneck link loss)
+                active_path_loss = max(path_probe_losses) if path_probe_losses else 0.0
 
                 of_loss = telemetry.get("packet_loss", 0.0)
                 congestion_loss = round(((bw - path_capacity) / bw) * 100.0, 2) if bw > path_capacity else 0.0
-                system_state["packet_loss"] = max(avg_probe_loss, of_loss, congestion_loss)
+                system_state["packet_loss"] = max(active_path_loss, of_loss, congestion_loss)
 
                 # 3. Cập nhật danh sách Top Heavy Flows
                 system_state["top_flows"] = telemetry.get("top_heavy_flows", [])

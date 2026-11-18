@@ -1,178 +1,200 @@
 """
 Test Passive Monitoring (OpenFlow Port Stats Utilization & Flow Stats Top Heavy Flows)
-Kiểm thử chức năng tính % Utilization theo cổng và bóc tách Top Heavy Flows.
+Kiểm thử chức năng tính % Utilization theo cổng, phân giải dung lượng cổng không hardcode,
+và tính toán tỷ lệ mất gói tức thời không cumulative bias.
 """
 
 import time
-import pytest
+import unittest
 from unittest.mock import MagicMock, patch
 from controller.monitor import ControllerMonitor
 
 
-@pytest.fixture
-def monitor():
-    """Tạo instance ControllerMonitor cho kiểm thử."""
-    mon = ControllerMonitor(ryu_base_url="http://localhost:8080")
-    return mon
+class TestPassiveMonitoring(unittest.TestCase):
+    """Kiểm thử giám sát thụ động OpenFlow Port Stats và Flow Stats."""
+
+    def setUp(self):
+        self.monitor = ControllerMonitor(ryu_base_url="http://localhost:8080")
+
+    def test_01_port_capacity_resolution(self):
+        """Kiểm tra độ chính xác của hàm tra cứu công suất cổng từ topology_metadata.json."""
+        # WAN2 link (s12-eth3 nối với s16) -> 50 Mbps
+        cap_wan2 = self.monitor.get_port_capacity("12", 3)
+        self.assertEqual(cap_wan2, 50.0)
+
+        # WAN1 link (s12-eth2 nối với s15) -> 20 Mbps
+        cap_wan1 = self.monitor.get_port_capacity("12", 2)
+        self.assertEqual(cap_wan1, 20.0)
+
+        # WAN3 backup link (s12-eth4 nối với s17) -> 10 Mbps
+        cap_wan3 = self.monitor.get_port_capacity("12", 4)
+        self.assertEqual(cap_wan3, 10.0)
+
+        # Core link (s6-eth4 nối với s7) -> 1000 Mbps
+        cap_core = self.monitor.get_port_capacity("6", 4)
+        self.assertEqual(cap_core, 1000.0)
+
+        # Host link (s11-eth1 nối với h_a1) -> 100 Mbps
+        cap_host = self.monitor.get_port_capacity("11", 1)
+        self.assertEqual(cap_host, 100.0)
+
+        # Server link (s9-eth1 nối với h_web1) -> 1000 Mbps
+        cap_server = self.monitor.get_port_capacity("9", 1)
+        self.assertEqual(cap_server, 1000.0)
+
+    def test_02_port_capacity_unmapped_port_raises_key_error(self):
+        """Kiểm tra nguyên tắc Principle VIII.1 & VIII.8: Không silent fallback khi port không tồn tại."""
+        with self.assertRaises(KeyError):
+            self.monitor.get_port_capacity("12", 99)
+
+        with self.assertRaises(KeyError):
+            self.monitor.get_port_capacity("7", 99)
+
+    def test_03_instantaneous_packet_loss_calculation(self):
+        """Kiểm tra Principle V & VIII.2: Tính tỷ lệ mất gói tức thời bằng delta, không cumulative bias."""
+        # t0: Snapshot ban đầu
+        stat_t0 = [{"port_no": 3, "rx_packets": 1000, "tx_packets": 1000, "rx_dropped": 0, "tx_dropped": 0}]
+        loss_0 = self.monitor.calculate_packet_loss(stat_t0, dpid="12")
+        self.assertEqual(loss_0, 0.0)
+
+        # t1: Sự cố rớt gói: 10 gói drop, 90 gói forwarded (tổng delta = 100, loss = 10%)
+        stat_t1 = [{"port_no": 3, "rx_packets": 1050, "tx_packets": 1040, "rx_dropped": 5, "tx_dropped": 5}]
+        loss_1 = self.monitor.calculate_packet_loss(stat_t1, dpid="12")
+        self.assertEqual(loss_1, 10.0)
+
+        # t2: Mạng hồi phục hoàn toàn: 0 drop mới, 100 gói forwarded mới
+        stat_t2 = [{"port_no": 3, "rx_packets": 1100, "tx_packets": 1090, "rx_dropped": 5, "tx_dropped": 5}]
+        loss_2 = self.monitor.calculate_packet_loss(stat_t2, dpid="12")
+        # Với delta tracking, loss phải lập tức về 0.0% (không bị dính 5% do cumulative bias lịch sử)
+        self.assertEqual(loss_2, 0.0)
+
+    def test_04_port_utilization_calculation(self):
+        """Kiểm tra tính toán % Utilization cho từng cổng switch."""
+        self.monitor.get_switches = MagicMock(return_value=["12"])
+
+        t0 = 1000.0
+        t1 = 1001.0
+
+        # Lần 1: Khởi tạo snapshot
+        port_stat_1 = [{
+            "port_no": 3,
+            "rx_bytes": 10_000_000,
+            "tx_bytes": 10_000_000,
+            "rx_packets": 1000,
+            "tx_packets": 1000,
+            "rx_dropped": 0,
+            "tx_dropped": 0,
+            "rx_errors": 0,
+            "tx_errors": 0
+        }]
+
+        with patch("time.time", return_value=t0):
+            self.monitor.get_port_stats = MagicMock(return_value=port_stat_1)
+            res0 = self.monitor.get_network_telemetry()
+            self.assertIn("port_utilization_map", res0)
+
+        # Lần 2: Sau 1s, truyền thêm 5,000,000 bytes (~40 Mbps)
+        # 5,000,000 * 8 / 1e6 = 40.0 Mbps -> Util trên 50 Mbps = 40.0 / 50.0 = 80.0%
+        port_stat_2 = [{
+            "port_no": 3,
+            "rx_bytes": 10_000_000,
+            "tx_bytes": 15_000_000,
+            "rx_packets": 1000,
+            "tx_packets": 5000,
+            "rx_dropped": 0,
+            "tx_dropped": 0,
+            "rx_errors": 0,
+            "tx_errors": 0
+        }]
+
+        with patch("time.time", return_value=t1):
+            self.monitor.get_port_stats = MagicMock(return_value=port_stat_2)
+            res1 = self.monitor.get_network_telemetry()
+
+        self.assertIn("port_utilization_map", res1)
+        util_val = res1["port_utilization_map"].get("12_3")
+        self.assertIsNotNone(util_val)
+        self.assertTrue(78.0 <= util_val <= 82.0)
+
+    def test_05_top_heavy_flows_extraction(self):
+        """Kiểm tra thuật toán phát hiện và xếp hạng Top Heavy Flows."""
+        flow_surge = {
+            "priority": 100,
+            "table_id": 0,
+            "duration_sec": 10,
+            "byte_count": 10_000_000,
+            "packet_count": 8000,
+            "match": {
+                "in_port": 1,
+                "eth_type": 2048,
+                "ipv4_src": "10.0.5.30",
+                "ipv4_dst": "10.0.4.11",
+                "ip_proto": 17,
+                "udp_dst": 5201
+            },
+            "actions": ["OUTPUT:3"]
+        }
+
+        flow_normal = {
+            "priority": 100,
+            "table_id": 0,
+            "duration_sec": 30,
+            "byte_count": 2_000_000,
+            "packet_count": 2000,
+            "match": {
+                "in_port": 1,
+                "eth_type": 2048,
+                "ipv4_src": "10.0.5.10",
+                "ipv4_dst": "10.0.4.11",
+                "ip_proto": 6,
+                "tcp_dst": 80
+            },
+            "actions": ["OUTPUT:3"]
+        }
+
+        flow_table_miss = {
+            "priority": 0,
+            "table_id": 0,
+            "duration_sec": 100,
+            "byte_count": 500_000,
+            "packet_count": 500,
+            "match": {},
+            "actions": ["OUTPUT:CONTROLLER"]
+        }
+
+        t0 = 2000.0
+        self.monitor.get_flow_stats = MagicMock(return_value=[flow_surge, flow_normal, flow_table_miss])
+
+        with patch("time.time", return_value=t0):
+            _ = self.monitor.get_top_heavy_flows(top_n=3, dpids=["12"])
+
+        t1 = 2001.0
+        flow_surge_updated = dict(flow_surge, byte_count=15_000_000, packet_count=12000)
+        flow_normal_updated = dict(flow_normal, byte_count=2_125_000, packet_count=2100)
+        flow_table_miss_updated = dict(flow_table_miss, byte_count=500_100)
+
+        self.monitor.get_flow_stats = MagicMock(return_value=[
+            flow_surge_updated, flow_normal_updated, flow_table_miss_updated
+        ])
+
+        with patch("time.time", return_value=t1):
+            top_flows = self.monitor.get_top_heavy_flows(top_n=2, dpids=["12"])
+
+        self.assertEqual(len(top_flows), 2)
+        flow_1 = top_flows[0]
+        self.assertEqual(flow_1["src_ip"], "10.0.5.30")
+        self.assertEqual(flow_1["dst_ip"], "10.0.4.11")
+        self.assertEqual(flow_1["protocol"], "UDP")
+        self.assertEqual(flow_1["dst_port"], 5201)
+        self.assertTrue(38.0 <= flow_1["bandwidth_mbps"] <= 42.0)
+
+        flow_2 = top_flows[1]
+        self.assertEqual(flow_2["src_ip"], "10.0.5.10")
+        self.assertEqual(flow_2["dst_ip"], "10.0.4.11")
+        self.assertEqual(flow_2["protocol"], "TCP")
+        self.assertEqual(flow_2["dst_port"], 80)
+        self.assertTrue(0.8 <= flow_2["bandwidth_mbps"] <= 1.2)
 
 
-def test_port_capacity_resolution(monitor):
-    """Kiểm tra độ chính xác của hàm tra cứu công suất cổng từ topology_metadata.json."""
-    # WAN2 link (s12-eth3 nối với s16) -> 50 Mbps
-    cap_wan2 = monitor.get_port_capacity("12", 3)
-    assert cap_wan2 == 50.0
-
-    # WAN1 link (s12-eth2 nối với s15) -> 20 Mbps
-    cap_wan1 = monitor.get_port_capacity("12", 2)
-    assert cap_wan1 == 20.0
-
-    # WAN3 backup link (s12-eth4 nối với s17) -> 10 Mbps
-    cap_wan3 = monitor.get_port_capacity("12", 4)
-    assert cap_wan3 == 10.0
-
-    # Core link (s6-eth4 nối với s7) -> 1000 Mbps
-    cap_core = monitor.get_port_capacity("6", 4)
-    assert cap_core == 1000.0
-
-
-def test_port_utilization_calculation(monitor):
-    """Kiểm tra tính toán % Utilization cho từng cổng switch."""
-    # Mock get_switches trả về switch 12
-    monitor.get_switches = MagicMock(return_value=["12"])
-
-    # Giả lập 2 lần đo Port Stats cách nhau 1 giây trên cổng 3 (WAN2, capacity 50 Mbps)
-    t0 = 1000.0
-    t1 = 1001.0
-
-    # Lần 1: Khởi tạo snapshot
-    port_stat_1 = [{
-        "port_no": 3,
-        "rx_bytes": 10_000_000,
-        "tx_bytes": 10_000_000,
-        "rx_packets": 1000,
-        "tx_packets": 1000,
-        "rx_dropped": 0,
-        "tx_dropped": 0,
-        "rx_errors": 0,
-        "tx_errors": 0
-    }]
-
-    with patch("time.time", return_value=t0):
-        monitor.get_port_stats = MagicMock(return_value=port_stat_1)
-        res0 = monitor.get_network_telemetry()
-        assert "port_utilization_map" in res0
-
-    # Lần 2: Sau 1s, truyền thêm 5,000,000 bytes (~40 Mbps)
-    # 5,000,000 * 8 / 1e6 = 40.0 Mbps -> Util trên 50 Mbps = 40.0 / 50.0 = 80.0%
-    port_stat_2 = [{
-        "port_no": 3,
-        "rx_bytes": 10_000_000,
-        "tx_bytes": 15_000_000,
-        "rx_packets": 1000,
-        "tx_packets": 5000,
-        "rx_dropped": 0,
-        "tx_dropped": 0,
-        "rx_errors": 0,
-        "tx_errors": 0
-    }]
-
-    with patch("time.time", return_value=t1):
-        monitor.get_port_stats = MagicMock(return_value=port_stat_2)
-        res1 = monitor.get_network_telemetry()
-
-    assert "port_utilization_map" in res1
-    util_val = res1["port_utilization_map"].get("12_3")
-    assert util_val is not None
-    assert 78.0 <= util_val <= 82.0
-
-
-def test_top_heavy_flows_extraction(monitor):
-    """Kiểm tra thuật toán phát hiện và xếp hạng Top Heavy Flows."""
-    # Chuẩn bị dữ liệu Flow Stats mẫu từ Ryu OpenFlow 1.3
-    # Flow 1 (Surge Traffic): UDP h_traf_a (10.0.5.30) -> h_web1 (10.0.4.11) port 5201
-    flow_surge = {
-        "priority": 100,
-        "table_id": 0,
-        "duration_sec": 10,
-        "byte_count": 10_000_000,
-        "packet_count": 8000,
-        "match": {
-            "in_port": 1,
-            "eth_type": 2048,
-            "ipv4_src": "10.0.5.30",
-            "ipv4_dst": "10.0.4.11",
-            "ip_proto": 17,
-            "udp_dst": 5201
-        },
-        "actions": ["OUTPUT:3"]
-    }
-
-    # Flow 2 (Normal Traffic): TCP h_a1 (10.0.5.10) -> h_web1 (10.0.4.11) port 80
-    flow_normal = {
-        "priority": 100,
-        "table_id": 0,
-        "duration_sec": 30,
-        "byte_count": 2_000_000,
-        "packet_count": 2000,
-        "match": {
-            "in_port": 1,
-            "eth_type": 2048,
-            "ipv4_src": "10.0.5.10",
-            "ipv4_dst": "10.0.4.11",
-            "ip_proto": 6,
-            "tcp_dst": 80
-        },
-        "actions": ["OUTPUT:3"]
-    }
-
-    # Flow 3 (Table-miss): priority 0
-    flow_table_miss = {
-        "priority": 0,
-        "table_id": 0,
-        "duration_sec": 100,
-        "byte_count": 500_000,
-        "packet_count": 500,
-        "match": {},
-        "actions": ["OUTPUT:CONTROLLER"]
-    }
-
-    # Lần 1: Snapshot ban đầu tại t = 2000.0
-    t0 = 2000.0
-    monitor.get_flow_stats = MagicMock(return_value=[flow_surge, flow_normal, flow_table_miss])
-
-    with patch("time.time", return_value=t0):
-        # Khởi tạo snapshot cho flow tracking
-        _ = monitor.get_top_heavy_flows(top_n=3, dpids=["12"])
-
-    # Lần 2: Tại t = 2001.0 (+1s)
-    # Flow surge tăng thêm 5,000,000 bytes (~40 Mbps)
-    # Flow normal tăng thêm 125,000 bytes (~1 Mbps)
-    t1 = 2001.0
-    flow_surge_updated = dict(flow_surge, byte_count=15_000_000, packet_count=12000)
-    flow_normal_updated = dict(flow_normal, byte_count=2_125_000, packet_count=2100)
-    flow_table_miss_updated = dict(flow_table_miss, byte_count=500_100)
-
-    monitor.get_flow_stats = MagicMock(return_value=[
-        flow_surge_updated, flow_normal_updated, flow_table_miss_updated
-    ])
-
-    with patch("time.time", return_value=t1):
-        top_flows = monitor.get_top_heavy_flows(top_n=2, dpids=["12"])
-
-    assert len(top_flows) == 2
-
-    # Flow 1 phải là Flow Surge (UDP port 5201)
-    flow_1 = top_flows[0]
-    assert flow_1["src_ip"] == "10.0.5.30"
-    assert flow_1["dst_ip"] == "10.0.4.11"
-    assert flow_1["protocol"] == "UDP"
-    assert flow_1["dst_port"] == 5201
-    assert 38.0 <= flow_1["bandwidth_mbps"] <= 42.0
-
-    # Flow 2 phải là Flow Normal (TCP port 80)
-    flow_2 = top_flows[1]
-    assert flow_2["src_ip"] == "10.0.5.10"
-    assert flow_2["dst_ip"] == "10.0.4.11"
-    assert flow_2["protocol"] == "TCP"
-    assert flow_2["dst_port"] == 80
-    assert 0.8 <= flow_2["bandwidth_mbps"] <= 1.2
+if __name__ == "__main__":
+    unittest.main()

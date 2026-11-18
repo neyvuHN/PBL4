@@ -22,12 +22,14 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 +--------------------------+----------------------------------------------------+---------------------------------------------------+
 | Tệp nguồn                | Vi phạm Principle VIII (Hardcode / Fallback / Mock)| Vi phạm Principle II, V, VI (Logic & Đo đạc)      |
 +--------------------------+----------------------------------------------------+---------------------------------------------------+
-| controller/monitor.py    | - VIII.1/8: Tự phỏng đoán dung lượng link theo đuôi| - II: Cung cấp đồ thị 34 nút giả mạo để Backend   |
-|                          |   số DPID switch (16->50M, 15->20M, 17->10M)       |   và Frontend vẽ mạng khi Controller offline      |
-|                          | - VIII.1/8: get_default_fallback_topology() tự sinh| - II: Dùng mô hình trễ hàng đợi lý thuyết thay    |
-|                          |   17 switch, 29 links, 18 hosts tĩnh khi Ryu sập   |   cho việc đo RTT thực nghiệm                     |
-|                          | - VIII.1/8: get_port_capacity() fallback 100M/1000M| - II: Sai lệch % Port Util khi switch WAN (s15/   |
-|                          |   nếu port không có trong metadata                 |   s16/s17) bị tính theo dung lượng 100M mặc định  |
+| controller/monitor.py    | - VIII.1/8: _STANDARD_LINKS_SPEC hardcode 29       | - II: Cung cấp đồ thị 34 nút giả mạo để Backend   |
+|                          |   liên kết switch và cổng cắm tĩnh trong Python    |   và Frontend vẽ mạng khi Controller offline      |
+|                          | - VIII.1/8: Tự phỏng đoán dung lượng link theo đuôi| - II: Dùng mô hình trễ hàng đợi lý thuyết thay    |
+|                          |   số DPID switch (16->50M, 15->20M, 17->10M)       |   cho việc đo RTT thực nghiệm                     |
+|                          | - VIII.1/8: get_default_fallback_topology() tự sinh| - II: Sai lệch % Port Util khi switch WAN (s15/   |
+|                          |   17 switch, 29 links, 18 hosts tĩnh khi Ryu sập   |   s16/s17) bị tính theo dung lượng 100M mặc định  |
+|                          | - VIII.1/8: get_port_capacity() fallback 100M/1000M|                                                   |
+|                          |   nếu port không có trong metadata                 |                                                   |
 |                          | - VIII.2: _parse_bandwidth_str nuốt lỗi trả 100M  |                                                   |
 |                          | - VIII.4/6: Dùng M/M/1 heuristic * 2.0 ms không tag|                                                   |
 +--------------------------+----------------------------------------------------+---------------------------------------------------+
@@ -64,7 +66,34 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 
 #### 1. [controller/monitor.py](file:///home/pbl4/PBL4/controller/monitor.py)
 
-##### 1.1. Vi phạm Principle VIII.1 & VIII.8: Hardcoded Fallback Capacities Theo Đuôi Số Hiệu Switch
+##### 1.0. Vi phạm Principle VIII.1 & VIII.8: Hardcoded Danh Sách 29 Liên Kết Switch (_STANDARD_LINKS_SPEC) Trong Python Monitor (DONE)
+* **Vị trí vi phạm:** [monitor.py#L21-L34](file:///home/pbl4/PBL4/controller/monitor.py#L21-L34)
+* **Đoạn mã vi phạm:**
+  ```python
+  # Danh sách 29 liên kết switch <-> switch chuẩn theo topo_v1.py (u, u_port, v, v_port)
+  _STANDARD_LINKS_SPEC = [
+      (1, 3, 2, 1), (2, 2, 3, 1), (3, 2, 4, 1), (4, 2, 5, 1),
+      (4, 3, 7, 7), (4, 4, 8, 7),
+      (5, 2, 9, 5), (5, 3, 10, 5), (6, 4, 7, 1), (6, 5, 8, 1),
+      (7, 2, 9, 6), (7, 3, 10, 6), (8, 2, 9, 7), (8, 3, 10, 7),
+      (9, 4, 10, 4), (11, 4, 12, 1), (13, 4, 14, 1),
+      (12, 2, 15, 1), (12, 3, 16, 1), (12, 4, 17, 1),
+      (14, 2, 15, 2), (14, 3, 16, 2), (14, 4, 17, 2),
+      (15, 3, 7, 4), (15, 4, 8, 4),
+      (16, 3, 7, 5), (16, 4, 8, 5),
+      (17, 3, 7, 6), (17, 4, 8, 6),
+  ]
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Thông tin cấu trúc liên kết và cổng switch `(u, u_port, v, v_port)` là thuộc tính của đồ thị mạng, bắt buộc phải được lưu trữ tập trung tại Single Source of Truth duy nhất là `backend_ai/config/topology_metadata.json`.
+  * Việc gán cứng 29 bộ tuple này trong file code Python làm `monitor.py` bị phụ thuộc cứng vào topo mạng, khi thay đổi cổng cắm hoặc bổ sung switch thì code sẽ bị lỗi thời.
+  * Sự tồn tại của danh sách này xuất phát từ việc file `topology_metadata.json` từng thiếu 2 liên kết `(4, 3, 7, 7)` và `(4, 4, 8, 7)` (Outbound Egress Direct Bypass Core -> DMZ Edge), khiến tác giả trước đây đã "chữa cháy" bằng cách khai báo mảng hardcode này trong Python.
+* **Phương án khắc phục (Đã thực hiện):**
+  1. Bổ sung 2 liên kết còn thiếu vào mảng `"links"` trong `backend_ai/config/topology_metadata.json`.
+  2. Xóa bỏ hoàn toàn biến `_STANDARD_LINKS_SPEC` trong `controller/monitor.py`.
+  3. Cập nhật hàm `_load_dpid_metadata()` đọc động 100% danh sách liên kết từ `meta.get("links", [])`.
+
+##### 1.1. Vi phạm Principle VIII.1 & VIII.8: Hardcoded Fallback Capacities Theo Đuôi Số Hiệu Switch (DONE)
 * **Vị trí vi phạm:** [monitor.py#L116-L124](file:///home/pbl4/PBL4/controller/monitor.py#L116-L124)
 * **Đoạn mã vi phạm:**
   ```python
@@ -83,7 +112,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Đoạn code này hoàn toàn **chưa được gắn tag cảnh báo `# WARNING: HARDCODED / MOCK / FALLBACK`** theo quy định tại Principle VIII.4.
 * **Phương án khắc phục:** Bắt buộc nạp cấu hình từ `topology_metadata.json` hoặc `network/config.py`. Nếu thiếu liên kết, phải ném lỗi `KeyError` rõ ràng.
 
-##### 1.2. Vi phạm Principle VIII.1 & VIII.8: Hardcoded Fallback Topology Trong Controller Monitor
+##### 1.2. Vi phạm Principle VIII.1 & VIII.8: Hardcoded Fallback Topology Trong Controller Monitor (DONE)
 * **Vị trí vi phạm:** [monitor.py#L314-L400](file:///home/pbl4/PBL4/controller/monitor.py#L314-L400) và [monitor.py#L521](file:///home/pbl4/PBL4/controller/monitor.py#L521)
 * **Đoạn mã vi phạm:**
   ```python
@@ -104,7 +133,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Hậu quả: Dữ liệu tĩnh này được `backend_ai/services/topology_service.py` đọc vào, khiến API Backend `/api/network/topology` và Frontend Dashboard luôn vẽ được mạng 34 nút giả mạo dù không có controller nào đang chạy!
 * **Phương án khắc phục:** Khi không kết nối được Ryu Controller, phải trả về `switches: [], links: [], hosts: []` kèm cờ `is_live_connected: False` và cảnh báo tường minh, từ chối nạp mạng giả lập.
 
-##### 1.3. Vi phạm Principle VIII.4 & VIII.6: Mô Hình Trễ Hàng Đợi M/M/1 Heuristic Không Tagging
+##### 1.3. Vi phạm Principle VIII.4 & VIII.6: Mô Hình Trễ Hàng Đợi M/M/1 Heuristic Không Tagging (DONE)
 * **Vị trí vi phạm:** [monitor.py#L982-L1003](file:///home/pbl4/PBL4/controller/monitor.py#L982-L1003)
 * **Đoạn mã vi phạm:**
   ```python
@@ -115,6 +144,64 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Khi chưa có dữ liệu Active Probing thực tế, code tự ước lượng độ trễ hàng đợi bằng công thức M/M/1 với hệ số nhân ma thuật `* 2.0 ms`. Công thức này hoàn toàn **chưa có tag cảnh báo `# WARNING: HARDCODED / MOCK / FALLBACK - [MM1_QUEUE_MODEL]`** theo Principle VIII.4.
 * **Phương án khắc phục:** Bổ sung tag cảnh báo chuẩn Hiến pháp, ưu tiên sử dụng RTT thực nghiệm từ Active Probing và ghi rõ nhãn mô hình ước lượng trên Dashboard.
+
+##### 1.3.1. Vi phạm Principle II & V: Pha Loãng RTT Do Tính Trung Bình Toàn Mạng (Averaging Dilution) (DONE)
+* **Vị trí vi phạm:** [monitor.py#L912-L917](file:///home/pbl4/PBL4/controller/monitor.py#L912-L917)
+* **Đoạn mã vi phạm:**
+  ```python
+  probe_data = self.get_active_probe_metrics()
+  links_data = probe_data.get("links", {})
+  if links_data:
+      valid_rtts = [l["avg_rtt_ms"] for l in links_data.values() if l.get("avg_rtt_ms", 0.0) > 0.0]
+      if valid_rtts:
+          return round(sum(valid_rtts) / float(len(valid_rtts)), 1)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Dưới tầng Ryu Controller, Active Probing đo đạc và lưu trữ RTT riêng biệt cho từng liên kết (`self.probe_stats[pair_key]`).
+  * Tuy nhiên, hàm `calculate_latency_ms()` lại lấy trung bình cộng của toàn bộ 29 liên kết trong mạng để tạo ra 1 con số độ trễ "toàn mạng" duy nhất.
+  * Hậu quả: ~23 liên kết nội bộ Core/LAN (độ trễ ~1 ms) đã pha loãng triệt để giá trị RTT của các liên kết WAN (10 - 30 ms). Khi tuyến WAN chính bị nghẽn (RTT vọt lên 80 ms), con số trung bình toàn mạng chỉ tăng nhẹ từ 3.2 ms lên 5.8 ms, làm AI và người vận hành bị "mù số liệu", không nhận biết được sự cố nghẽn mạng nghiêm trọng đang xảy ra trên đường WAN.
+  * Mặt khác, trong mạng doanh nghiệp, mỗi luồng dữ liệu (DMZ -> Web, Data Center Inter-server, Branch -> DC qua WAN) có tuyến đường (Path) và độ trễ đầu-cuối riêng biệt. Việc cào bằng một card "Độ trễ trung bình toàn mạng" trên Dashboard là phi thực tế và gây hiểu sai bản chất mạng.
+* **Phương án khắc phục (Đã thực hiện):**
+  1. Xóa bỏ logic tính trung bình toàn mạng `sum(valid_rtts) / len(valid_rtts)` trong `monitor.py`.
+  2. Đo và theo dõi RTT theo từng tuyến đường cụ thể (Path-Scoped RTT): Tuyến luồng nào đi qua những link nào thì lấy tổng RTT thực tế của các link đó.
+  3. Gỡ bỏ card "Độ trễ trung bình" toàn mạng vô nghĩa trên Dashboard Frontend; thay vào đó hiển thị trực tiếp RTT và dung lượng của từng đường link ngay trên Topology Canvas để phản ánh trung thực trạng thái từng phân đoạn mạng.
+
+##### 1.3.2. Vi phạm Principle V & VIII: Tích Lũy Packet Loss Vô Hạn Không Có Cửa Sổ Trượt (Cumulative Packet Loss Without Sliding Window)
+* **Vị trí vi phạm:** [ryu_app.py#L547-L554, L664-L665](file:///home/pbl4/PBL4/controller/ryu_app.py#L547-L554) và [ryu_app_strategy.py#L518-L525, L623-L624](file:///home/pbl4/PBL4/controller/ryu_app_strategy.py#L518-L525)
+* **Đoạn mã vi phạm:**
+  ```python
+  sent = stat.get("sent", 0)
+  recv = stat.get("recv", 0)
+  if sent > 0:
+      loss = max(0.0, (sent - recv) / float(sent) * 100.0)
+      stat["loss_pct"] = round(loss, 2)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Biến `sent` và `recv` được cộng dồn lũy kế vô hạn kể từ khi Ryu Controller khởi động.
+  * Trong khi RTT đã được cài đặt cửa sổ trượt 20 mẫu (`RTT_WINDOW_SIZE = 20`, tương đương 60s gần nhất), thì tỷ lệ mất gói `loss_pct` lại tính trên toàn bộ lịch sử chạy của controller.
+  * Hậu quả:
+    1. Khi mạng chạy ổn định trong 1 giờ (~1200 gói probe) rồi đột ngột bị rớt gói 100% trong 10 giây (3 gói probe bị mất), giá trị `loss_pct` chỉ tăng từ 0% lên `3 / 1203 = 0.25%`, hoàn toàn che giấu sự cố đứt gãy mạng.
+    2. Ngược lại, nếu trong quá khứ từng xảy ra rớt gói (ví dụ lúc khởi động mất 10 gói), thì kể cả khi mạng đã hoàn toàn bình phục 1 tiếng sau đó, `loss_pct` vẫn mãi mãi không thể trở về 0.00%.
+* **Phương án khắc phục (Đã thực hiện):**
+  * Bổ sung cơ chế Sliding Loss Window 60 giây (`self.LOSS_WINDOW_SECONDS = 60.0`).
+  * Lưu trữ mốc thời gian phát và nhận gói probe (`sent_times`, `recv_times`).
+  * Tính toán tỷ lệ `loss_pct` chỉ dựa trên số gói probe gửi và nhận trong 60 giây gần nhất (`now - 60.0`), đồng bộ với cửa sổ RTT 20 mẫu.
+
+##### 1.3.3. Vi phạm Principle II & V: Cào Bằng Tỷ Lệ Mất Gói Toàn Mạng Trong Backend Routes
+* **Vị trí vi phạm:** [backend_ai/api/routes.py#L100-L101](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L100-L101)
+* **Đoạn mã vi phạm:**
+  ```python
+  probe_losses = [l["loss_pct"] for l in probe_links.values() if l.get("loss_pct", 0.0) >= 0.0]
+  avg_probe_loss = round(sum(probe_losses) / float(len(probe_losses)), 2) if probe_losses else 0.0
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Backend API gom toàn bộ `loss_pct` của tất cả 29 link trong mạng và tính trung bình cộng để gán vào `system_state["packet_loss"]`.
+  * Trong một luồng truyền dữ liệu nối tiếp (Serial Path: Host -> S11 -> S12 -> S16 -> S7 -> S9 -> Server), nếu một liên kết trung gian (như WAN2 S12-S16) bị mất 20% gói tin, thì toàn bộ luồng dữ liệu đó sẽ bị mất ít nhất 20% gói tin.
+  * Việc cào bằng chia trung bình cho 29 link làm giá trị mất gói hiển thị trên dashboard chỉ còn `20% / 29 = 0.69%`, khiến hệ thống giám sát và AI Policy Engine không phát hiện được sự cố để kích hoạt bẻ luồng sang đường BACKUP.
+* **Phương án khắc phục (Đã thực hiện):**
+  * Sử dụng `topology_service.get_active_path_link_keys(active_path=...)` để xác định chính xác danh sách các liên kết thuộc luồng dữ liệu đang hoạt động.
+  * Tính toán `active_path_loss` dựa trên điểm nghẽn cao nhất (`max(path_probe_losses)`) của các liên kết trên chính tuyến đường đó.
+  * Truyền danh sách `path_links` vào `monitor_instance.calculate_latency_ms` để tính RTT thực nghiệm dọc theo đúng tuyến luồng hoạt động.
 
 ##### 1.4. Vi phạm Principle VIII.1 & VIII.8: Hardcoded Fallback Port Capacity Trong `get_port_capacity()`
 * **Vị trí vi phạm:** [monitor.py#L810-L814](file:///home/pbl4/PBL4/controller/monitor.py#L810-L814)
@@ -131,10 +218,13 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Hàm `get_port_capacity()` nếu không tìm thấy cổng trong `_PORT_CAPACITY_MAP` (ví dụ do key format không khớp hoặc link profile thiếu) thì tự tiện fallback: nếu là s7..s10 thì trả `1000.0`, còn lại tất cả đều trả `100.0` Mbps.
   * Nếu một cổng của switch WAN (`s15` = 20M, `s16` = 50M, `s17` = 10M) rơi vào nhánh fallback này, dung lượng bị phình to lên `100.0` Mbps.
   * Hậu quả: Công thức `% Port Utilization = (throughput / capacity) * 100` bị sai lệch nghiêm trọng. Ví dụ: Cổng WAN3 (s17) chạy 9 Mbps thực chất đã đạt 90% tải (nguy cơ nghẽn đỏ), nhưng do bị fallback thành `100.0M` nên chỉ tính ra 9% (xanh lá an toàn), che giấu hoàn toàn sự cố nghẽn mạng!
-* **Phương án khắc phục:** Tra cứu chuẩn xác từ `topology_metadata.json`; nếu không tìm thấy cổng thì raise exception hoặc log ERROR rõ ràng, tuyệt đối không âm thầm gán `100.0`.
+* **Phương án khắc phục (Đã thực hiện):**
+  * Khai báo chuẩn xác cấu hình băng thông và cổng cắm cho toàn bộ các thiết bị Endpoint (Host: 100M, Server: 1000M, Cloud: 1000M kèm `attached_port: 4` cho `h_cloud`) trực tiếp trong `backend_ai/config/topology_metadata.json`.
+  * Mở rộng hàm `_load_dpid_metadata()` trong `monitor.py` để nạp tự động toàn bộ 255 port keys vật lý (29 inter-switch links + 17 endpoints) vào `_PORT_CAPACITY_MAP`.
+  * Xóa bỏ hoàn toàn nhánh fallback hardcode `if int_dp in (7, 8, 9, 10): return 1000.0` và `return 100.0`. Nếu truy vấn cổng không tồn tại trong metadata, hàm ghi log `ERROR` và raise `KeyError`, tuyệt đối không silent fallback theo **Principle VIII.1 & VIII.8**.
 
 ##### 1.5. Vi phạm Principle V & VIII.2: Cumulative Packet Loss Bias Trong `calculate_packet_loss()`
-* **Vị trí vi phạm:** [monitor.py#L960-L980](file:///home/pbl4/PBL4/controller/monitor.py#L960-L980)
+* **Vị trí vi phạm:** [monitor.py#L922-L968](file:///home/pbl4/PBL4/controller/monitor.py#L922-L968)
 * **Đoạn mã vi phạm:**
   ```python
   total_dropped = sum(
@@ -153,7 +243,11 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Trong OpenFlow 1.3, các trường `rx_dropped`, `tx_dropped`, `rx_packets` là các counter tích lũy kể từ lúc switch khởi động.
   * Việc tính `loss_percent = total_dropped / (total_packets + total_dropped)` lấy toàn bộ tổng tích lũy lịch sử mà không tính hiệu số delta giữa 2 chu kỳ đo đạc gần nhất (`delta_dropped` và `delta_packets`).
   * Hậu quả: Nếu mạng xảy ra sự cố rớt gói ở phút thứ 1, thì ở phút thứ 10 (khi mạng đã hoàn toàn bình thường 0 rớt gói), công thức này vẫn tính ra `loss_percent > 0%`. Điều này vi phạm nghiêm trọng **Principle V (Observation Window & Timing Alignment)**.
-* **Phương án khắc phục:** Lưu `prev_dropped` và `prev_packets` của từng cổng switch; tính tỷ lệ mất gói tức thời theo công thức `delta_dropped / max(1, delta_packets + delta_dropped) * 100.0`.
+* **Phương án khắc phục (Đã thực hiện):**
+  * Khởi tạo `self.prev_loss_port_map` trong `ControllerMonitor` để lưu snapshot `(packets, dropped)` cho từng cặp `(dpid, port_no)`.
+  * Cải tiến `calculate_packet_loss()` để tính toán tỷ lệ mất gói tức thời dựa trên hiệu số biến thiên delta: `delta_dropped / max(1, delta_packets + delta_dropped) * 100.0`.
+  * Hỗ trợ tự động tính delta giữa các snapshot chu kỳ hoặc tiếp nhận delta tính sẵn; khi lưu lượng hồi phục không còn rớt gói mới, tỷ lệ mất gói tức thời trở về chuẩn xác `0.0%`, triệt tiêu hoàn toàn hiện tượng Cumulative Bias vi phạm **Principle V & VIII.2**.
+  * Loại bỏ nhánh fallback sang số tích lũy lũy kế lịch sử `total_packets_cum` trong `get_network_telemetry()`.
 
 ##### 1.6. Vi phạm Principle VI & VIII.2: Gộp Chung Packet Loss Toàn Mạng Làm Pha Loãng Nghẽn WAN & Fallback Số Cũ Khi Idle
 * **Vị trí vi phạm:** [monitor.py#L766-L772](file:///home/pbl4/PBL4/controller/monitor.py#L766-L772)

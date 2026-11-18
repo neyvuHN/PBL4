@@ -202,7 +202,8 @@
       "ip": "10.0.1.10",
       "mac": "00:00:00:00:01:10",
       "attached_switch": "s1",
-      "attached_port": 1
+      "attached_port": 1,
+      "bandwidth": "100M"
     },
     "ext_traf": {
       "label": "Ext Traffic Gen",
@@ -212,7 +213,8 @@
       "ip": "10.0.1.20",
       "mac": "00:00:00:00:01:20",
       "attached_switch": "s1",
-      "attached_port": 2
+      "attached_port": 2,
+      "bandwidth": "100M"
     },
     "h_cloud": {
       "label": "Cloud Service",
@@ -221,7 +223,9 @@
       "zone": "DMZ",
       "ip": "10.0.1.30",
       "mac": "00:00:00:00:01:30",
-      "attached_switch": "s1"
+      "attached_switch": "s1",
+      "attached_port": 4,
+      "bandwidth": "1000M"
     },
     "h_hr": {
       "label": "HR Workstation",
@@ -231,7 +235,8 @@
       "ip": "10.0.3.10",
       "mac": "00:00:00:00:03:10",
       "attached_switch": "s6",
-      "attached_port": 1
+      "attached_port": 1,
+      "bandwidth": "100M"
     },
     "h_sales": {
       "label": "Sales Workstation",
@@ -241,7 +246,8 @@
       "ip": "10.0.3.20",
       "mac": "00:00:00:00:03:20",
       "attached_switch": "s6",
-      "attached_port": 2
+      "attached_port": 2,
+      "bandwidth": "100M"
     },
     "h_it": {
       "label": "IT Workstation",
@@ -251,7 +257,8 @@
       "ip": "10.0.3.30",
       "mac": "00:00:00:00:03:30",
       "attached_switch": "s6",
-      "attached_port": 3
+      "attached_port": 3,
+      "bandwidth": "100M"
     },
     "h_web1": {
       "label": "Web Server 1",
@@ -261,7 +268,8 @@
       "ip": "10.0.4.11",
       "mac": "00:00:00:00:04:11",
       "attached_switch": "s9",
-      "attached_port": 1
+      "attached_port": 1,
+      "bandwidth": "1000M"
     },
     "h_web2": {
       "label": "Web Server 2",
@@ -271,7 +279,8 @@
       "ip": "10.0.4.12",
       "mac": "00:00:00:00:04:12",
       "attached_switch": "s9",
-      "attached_port": 2
+      "attached_port": 2,
+      "bandwidth": "1000M"
     },
     "h_app": {
       "label": "App Server",
@@ -281,7 +290,8 @@
       "ip": "10.0.4.13",
       "mac": "00:00:00:00:04:13",
       "attached_switch": "s9",
-      "attached_port": 3
+      "attached_port": 3,
+      "bandwidth": "1000M"
     },
     "h_db": {
       "label": "Database Server",
@@ -291,7 +301,8 @@
       "ip": "10.0.4.21",
       "mac": "00:00:00:00:04:21",
       "attached_switch": "s10",
-      "attached_port": 1
+      "attached_port": 1,
+      "bandwidth": "1000M"
     },
     "h_erp": {
       "label": "ERP Server",
@@ -301,7 +312,8 @@
       "ip": "10.0.4.22",
       "mac": "00:00:00:00:04:22",
       "attached_switch": "s10",
-      "attached_port": 2
+      "attached_port": 2,
+      "bandwidth": "1000M"
     },
     "h_fileser": {
       "label": "File Server",
@@ -311,7 +323,8 @@
       "ip": "10.0.4.23",
       "mac": "00:00:00:00:04:23",
       "attached_switch": "s10",
-      "attached_port": 3
+      "attached_port": 3,
+      "bandwidth": "1000M"
     },
     "h_a1": {
       "label": "Employee A1",
@@ -321,7 +334,8 @@
       "ip": "10.0.5.10",
       "mac": "00:00:00:00:05:10",
       "attached_switch": "s11",
-      "attached_port": 1
+      "attached_port": 1,
+      "bandwidth": "100M"
     },
     "h_a2": {
       "label": "Employee A2",
@@ -331,7 +345,8 @@
       "ip": "10.0.5.20",
       "mac": "00:00:00:00:05:20",
       "attached_switch": "s11",
-      "attached_port": 2
+      "attached_port": 2,
+      "bandwidth": "100M"
     },
     "h_traf_a": {
       "label": "TrafGen A",
@@ -341,7 +356,8 @@
       "ip": "10.0.5.30",
       "mac": "00:00:00:00:05:30",
       "attached_switch": "s11",
-      "attached_port": 3
+      "attached_port": 3,
+      "bandwidth": "100M"
     },
     "h_b1": {
       "label": "Employee B1",
@@ -351,7 +367,8 @@
       "ip": "10.0.6.10",
       "mac": "00:00:00:00:06:10",
       "attached_switch": "s13",
-      "attached_port": 1
+      "attached_port": 1,
+      "bandwidth": "100M"
     },
     "h_b2": {
       "label": "Employee B2",
@@ -361,7 +378,8 @@
       "ip": "10.0.6.20",
       "mac": "00:00:00:00:06:20",
       "attached_switch": "s13",
-      "attached_port": 2
+      "attached_port": 2,
+      "bandwidth": "100M"
     },
     "h_traf_b": {
       "label": "TrafGen B",
@@ -371,7 +389,8 @@
       "ip": "10.0.6.30",
       "mac": "00:00:00:00:06:30",
       "attached_switch": "s13",
-      "attached_port": 3
+      "attached_port": 3,
+      "bandwidth": "100M"
     }
   },
   "link_profiles": {
@@ -562,32 +581,187 @@
     }
   },
   "links": [
-    { "src": 1, "src_port": 3, "dst": 2, "dst_port": 1 },
-    { "src": 2, "src_port": 2, "dst": 3, "dst_port": 1 },
-    { "src": 3, "src_port": 2, "dst": 4, "dst_port": 1 },
-    { "src": 4, "src_port": 2, "dst": 5, "dst_port": 1 },
-    { "src": 5, "src_port": 2, "dst": 9, "dst_port": 5 },
-    { "src": 5, "src_port": 3, "dst": 10, "dst_port": 5 },
-    { "src": 6, "src_port": 4, "dst": 7, "dst_port": 1 },
-    { "src": 6, "src_port": 5, "dst": 8, "dst_port": 1 },
-    { "src": 7, "src_port": 2, "dst": 9, "dst_port": 6 },
-    { "src": 7, "src_port": 3, "dst": 10, "dst_port": 6 },
-    { "src": 8, "src_port": 2, "dst": 9, "dst_port": 7 },
-    { "src": 8, "src_port": 3, "dst": 10, "dst_port": 7 },
-    { "src": 9, "src_port": 4, "dst": 10, "dst_port": 4 },
-    { "src": 11, "src_port": 4, "dst": 12, "dst_port": 1 },
-    { "src": 13, "src_port": 4, "dst": 14, "dst_port": 1 },
-    { "src": 12, "src_port": 3, "dst": 16, "dst_port": 1, "role": "WAN2_PRIMARY" },
-    { "src": 12, "src_port": 2, "dst": 15, "dst_port": 1, "role": "WAN1_PATH_A" },
-    { "src": 12, "src_port": 4, "dst": 17, "dst_port": 1, "role": "WAN3_BACKUP" },
-    { "src": 14, "src_port": 3, "dst": 16, "dst_port": 2, "role": "WAN2_PRIMARY" },
-    { "src": 14, "src_port": 2, "dst": 15, "dst_port": 2, "role": "WAN1_PATH_A" },
-    { "src": 14, "src_port": 4, "dst": 17, "dst_port": 2, "role": "WAN3_BACKUP" },
-    { "src": 15, "src_port": 3, "dst": 7, "dst_port": 4 },
-    { "src": 15, "src_port": 4, "dst": 8, "dst_port": 4 },
-    { "src": 16, "src_port": 3, "dst": 7, "dst_port": 5 },
-    { "src": 16, "src_port": 4, "dst": 8, "dst_port": 5 },
-    { "src": 17, "src_port": 3, "dst": 7, "dst_port": 6 },
-    { "src": 17, "src_port": 4, "dst": 8, "dst_port": 6 }
+    {
+      "src": 1,
+      "src_port": 3,
+      "dst": 2,
+      "dst_port": 1
+    },
+    {
+      "src": 2,
+      "src_port": 2,
+      "dst": 3,
+      "dst_port": 1
+    },
+    {
+      "src": 3,
+      "src_port": 2,
+      "dst": 4,
+      "dst_port": 1
+    },
+    {
+      "src": 4,
+      "src_port": 2,
+      "dst": 5,
+      "dst_port": 1
+    },
+    {
+      "src": 4,
+      "src_port": 3,
+      "dst": 7,
+      "dst_port": 7,
+      "role": "CORE_EGRESS_BYPASS"
+    },
+    {
+      "src": 4,
+      "src_port": 4,
+      "dst": 8,
+      "dst_port": 7,
+      "role": "CORE_EGRESS_BYPASS"
+    },
+    {
+      "src": 5,
+      "src_port": 2,
+      "dst": 9,
+      "dst_port": 5
+    },
+    {
+      "src": 5,
+      "src_port": 3,
+      "dst": 10,
+      "dst_port": 5
+    },
+    {
+      "src": 6,
+      "src_port": 4,
+      "dst": 7,
+      "dst_port": 1
+    },
+    {
+      "src": 6,
+      "src_port": 5,
+      "dst": 8,
+      "dst_port": 1
+    },
+    {
+      "src": 7,
+      "src_port": 2,
+      "dst": 9,
+      "dst_port": 6
+    },
+    {
+      "src": 7,
+      "src_port": 3,
+      "dst": 10,
+      "dst_port": 6
+    },
+    {
+      "src": 8,
+      "src_port": 2,
+      "dst": 9,
+      "dst_port": 7
+    },
+    {
+      "src": 8,
+      "src_port": 3,
+      "dst": 10,
+      "dst_port": 7
+    },
+    {
+      "src": 9,
+      "src_port": 4,
+      "dst": 10,
+      "dst_port": 4
+    },
+    {
+      "src": 11,
+      "src_port": 4,
+      "dst": 12,
+      "dst_port": 1
+    },
+    {
+      "src": 13,
+      "src_port": 4,
+      "dst": 14,
+      "dst_port": 1
+    },
+    {
+      "src": 12,
+      "src_port": 3,
+      "dst": 16,
+      "dst_port": 1,
+      "role": "WAN2_PRIMARY"
+    },
+    {
+      "src": 12,
+      "src_port": 2,
+      "dst": 15,
+      "dst_port": 1,
+      "role": "WAN1_PATH_A"
+    },
+    {
+      "src": 12,
+      "src_port": 4,
+      "dst": 17,
+      "dst_port": 1,
+      "role": "WAN3_BACKUP"
+    },
+    {
+      "src": 14,
+      "src_port": 3,
+      "dst": 16,
+      "dst_port": 2,
+      "role": "WAN2_PRIMARY"
+    },
+    {
+      "src": 14,
+      "src_port": 2,
+      "dst": 15,
+      "dst_port": 2,
+      "role": "WAN1_PATH_A"
+    },
+    {
+      "src": 14,
+      "src_port": 4,
+      "dst": 17,
+      "dst_port": 2,
+      "role": "WAN3_BACKUP"
+    },
+    {
+      "src": 15,
+      "src_port": 3,
+      "dst": 7,
+      "dst_port": 4
+    },
+    {
+      "src": 15,
+      "src_port": 4,
+      "dst": 8,
+      "dst_port": 4
+    },
+    {
+      "src": 16,
+      "src_port": 3,
+      "dst": 7,
+      "dst_port": 5
+    },
+    {
+      "src": 16,
+      "src_port": 4,
+      "dst": 8,
+      "dst_port": 5
+    },
+    {
+      "src": 17,
+      "src_port": 3,
+      "dst": 7,
+      "dst_port": 6
+    },
+    {
+      "src": 17,
+      "src_port": 4,
+      "dst": 8,
+      "dst_port": 6
+    }
   ]
 }
