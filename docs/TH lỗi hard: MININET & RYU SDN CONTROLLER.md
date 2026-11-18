@@ -353,7 +353,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 
 #### 2. [controller/client.py](file:///home/pbl4/PBL4/controller/client.py)
 
-##### 2.1. Vi phạm Principle II & VIII.2: Gán Tuyến PRIMARY Ảo Khi Mạng Đang Idle
+##### 2.1. Vi phạm Principle II & VIII.2: Gán Tuyến PRIMARY Ảo Khi Mạng Đang Idle (done)
 * **Vị trí vi phạm:** [client.py#L97-L101](file:///home/pbl4/PBL4/controller/client.py#L97-L101)
 * **Đoạn mã vi phạm:**
   ```python
@@ -366,7 +366,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 * **Phân tích kỹ thuật & Hậu quả:** Khi mạng hoàn toàn chưa phát sinh luồng dữ liệu (mạng rảnh rỗi/idle), hàm `detect_active_path_profile()` lại tự tiện trả về tuyến `"PRIMARY"` cùng thông số độ trễ và băng thông của Primary. Điều này vi phạm nguyên tắc mạng rảnh rỗi phải trả về trạng thái rỗng hoặc `"IDLE"` để người dùng phân biệt được luồng đã được thiết lập hay chưa.
 * **Phương án khắc phục:** Nếu không tìm thấy active route nào, phải trả về nhãn `"IDLE"` hoặc `active_flows = []`.
 
-##### 2.2. Vi phạm Principle VI: Lấy Max Bandwidth Toàn Mạng Làm Telemetry Đẩy Lên Backend
+##### 2.2. Vi phạm Principle VI: Lấy Max Bandwidth Toàn Mạng Làm Telemetry Đẩy Lên Backend (done)
 * **Vị trí vi phạm:** [client.py#L146](file:///home/pbl4/PBL4/controller/client.py#L146)
 * **Đoạn mã vi phạm:**
   ```python
@@ -383,7 +383,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 * **Phân tích kỹ thuật & Hậu quả:** Tương tự như lỗi ở Backend routes, `client.py` lấy giá trị max throughput của toàn bộ 17 switch gửi lên `/api/network/telemetry`. Khi có tải nội bộ Core (ví dụ giữa các server với nhau), biến `effective_bw` vọt lên cao và đánh lừa Backend rằng đường WAN đang quá tải.
 * **Phương án khắc phục:** Client phải đo và gửi cụ thể lưu lượng của cổng ra WAN Primary (`s12-eth3`) và Backup (`s12-eth4`).
 
-##### 2.3. Vi phạm Principle VI & VIII.1: Gán Nhầm Switch Cổ Chai và Vọt Trễ Ảo Khi Tính Hàng Đợi WAN
+##### 2.3. Vi phạm Principle VI & VIII.1: Gán Nhầm Switch Cổ Chai và Vọt Trễ Ảo Khi Tính Hàng Đợi WAN (done)
 * **Vị trí vi phạm:** [client.py#L153-L166](file:///home/pbl4/PBL4/controller/client.py#L153-L166)
 * **Đoạn mã vi phạm:**
   ```python
