@@ -8,7 +8,7 @@ import json
 import time
 import logging
 import requests
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple, Set
 from concurrent.futures import ThreadPoolExecutor
 
 logger = logging.getLogger(__name__)
@@ -18,6 +18,8 @@ _DPID_BY_HEX: Dict[str, tuple] = {}
 _DPID_BY_INT: Dict[str, tuple] = {}
 _DPID_BY_NAME: Dict[str, tuple] = {}
 _PORT_CAPACITY_MAP: Dict[str, float] = {}
+_WAN_DPIDS: Set[int] = set()
+_WAN_PORT_KEYS: Set[str] = set()
 
 
 def _parse_bandwidth_str(val: Any) -> float:
@@ -57,8 +59,8 @@ def _parse_bandwidth_str(val: Any) -> float:
 
 def _load_dpid_metadata() -> None:
     """Tải và khởi tạo bảng tra cứu DPID và Port Capacity từ topology_metadata.json (chỉ tải 1 lần)."""
-    global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME, _PORT_CAPACITY_MAP
-    if _DPID_BY_HEX and _PORT_CAPACITY_MAP:
+    global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME, _PORT_CAPACITY_MAP, _WAN_DPIDS, _WAN_PORT_KEYS
+    if _DPID_BY_HEX and _PORT_CAPACITY_MAP and _WAN_DPIDS:
         return
 
     candidates = [
@@ -80,6 +82,11 @@ def _load_dpid_metadata() -> None:
                         _DPID_BY_INT[int_val] = entry
                         _DPID_BY_NAME[sw_name.lower()] = entry
                         _DPID_BY_NAME[dev_k.lower()] = entry
+
+                    if dev_v.get("type") == "wan":
+                        sw_clean = str(dev_k).strip().lower().replace("s", "")
+                        if sw_clean.isdigit():
+                            _WAN_DPIDS.add(int(sw_clean))
 
                 # Nạp dung lượng băng thông cho từng cổng switch từ links và link_profiles trong topology_metadata.json (Single Source of Truth)
                 link_profiles = meta.get("link_profiles", {})
@@ -117,6 +124,13 @@ def _load_dpid_metadata() -> None:
                     for prefix in (str(v), f"s{v}", f"{v:016d}", f"{v:016x}"):
                         _PORT_CAPACITY_MAP[f"{prefix}_{v_port}"] = bw
 
+                    # Ghi nhận các cổng thuộc phân đoạn WAN để phân lập tắc nghẽn theo Principle VI
+                    if u in _WAN_DPIDS or v in _WAN_DPIDS:
+                        for prefix in (str(u), f"s{u}", f"{u:016d}", f"{u:016x}"):
+                            _WAN_PORT_KEYS.add(f"{prefix}_{u_port}")
+                        for prefix in (str(v), f"s{v}", f"{v:016d}", f"{v:016x}"):
+                            _WAN_PORT_KEYS.add(f"{prefix}_{v_port}")
+
                 # Nạp dung lượng băng thông cho các cổng switch kết nối Endpoint (Host, Server, Cloud)
                 for dev_k, dev_v in meta.get("devices", {}).items():
                     attached_sw = dev_v.get("attached_switch")
@@ -134,26 +148,17 @@ def _load_dpid_metadata() -> None:
                         continue
                     sw_id = int(sw_clean)
 
+                    # Yêu cầu bắt buộc mọi endpoint device phải có trường bandwidth tường minh trong topology_metadata.json
                     if "bandwidth" in dev_v:
                         dev_bw = _parse_bandwidth_str(dev_v["bandwidth"])
                     else:
-                        dev_type = dev_v.get("type", "host")
-                        if dev_type in ("server", "cloud") or sw_id in (7, 8, 9, 10):
-                            prof_core = link_profiles.get("default_core", {})
-                            if "bandwidth" in prof_core:
-                                dev_bw = _parse_bandwidth_str(prof_core["bandwidth"])
-                            else:
-                                err_msg = f"[Metadata Error] Thiếu cấu hình băng thông cho thiết bị {dev_k} nối vào s{sw_id}:{p_num}"
-                                logger.error(err_msg)
-                                raise KeyError(err_msg)
-                        else:
-                            prof_access = link_profiles.get("default_access", {})
-                            if "bandwidth" in prof_access:
-                                dev_bw = _parse_bandwidth_str(prof_access["bandwidth"])
-                            else:
-                                err_msg = f"[Metadata Error] Thiếu cấu hình băng thông cho thiết bị {dev_k} nối vào s{sw_id}:{p_num}"
-                                logger.error(err_msg)
-                                raise KeyError(err_msg)
+                        err_msg = (
+                            f"[Metadata Error] Thiết bị '{dev_k}' nối vào s{sw_id}:{p_num} thiếu trường 'bandwidth' "
+                            f"trong topology_metadata.json! Bắt buộc khai báo tường minh theo Principle VIII & X (SSOT), "
+                            f"tuyệt đối cấm suy đoán tự động."
+                        )
+                        logger.error(err_msg)
+                        raise KeyError(err_msg)
 
                     for prefix in (str(sw_id), f"s{sw_id}", f"{sw_id:016d}", f"{sw_id:016x}"):
                         _PORT_CAPACITY_MAP[f"{prefix}_{p_num}"] = dev_bw
@@ -183,6 +188,7 @@ class ControllerMonitor:
         self.last_full_scan: float = 0.0
         self.port_bandwidth_map: Dict[str, float] = {}  # key: "dpid_port", val: bandwidth in Mbps
         self.port_utilization_map: Dict[str, float] = {}  # key: "dpid_port", val: utilization in %
+        self.port_loss_map: Dict[str, float] = {}  # key: "dpid_port", val: packet loss in %
         self.prev_flow_map: Dict[str, tuple] = {}  # key: flow_sig, val: (byte_count, packet_count, timestamp)
         self.last_top_flows: List[Dict[str, Any]] = []
         self.last_top_flows_fetch: float = 0.0
@@ -543,20 +549,13 @@ class ControllerMonitor:
         except Exception as e:
             logger.error(f"[Telemetry Error] Không thể lấy danh sách switch từ endpoint dự phòng {url}: {e}")
 
-        if self.cached_switches:
-            logger.warning("[Telemetry Warning] Sử dụng cached_switches trước đó do Controller không phản hồi.")
-            return self.cached_switches
-
-        # Tải danh sách switch từ topology_metadata.json (nguồn chân lý duy nhất) thay vì gán cứng range(1, 18)
-        _load_dpid_metadata()
-        if _DPID_BY_INT:
-            logger.warning("[Telemetry Warning] Không kết nối được tới Ryu, sử dụng danh sách switch từ topology_metadata.json.")
-            fallback = [str(i) for i in sorted(_DPID_BY_INT.keys())]
-            self.cached_switches = fallback
-            self.last_switches_fetch = now
-            return fallback
-
-        logger.error("[Telemetry Error] Không thể lấy danh sách switch từ Controller hoặc metadata.")
+        # Khi Controller không phản hồi hoặc mất kết nối:
+        # Tuyệt đối cấm tự sinh 17 switch ảo từ metadata theo Principle II & Principle VIII
+        self.cached_switches = []
+        logger.error(
+            "[Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). "
+            "Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata."
+        )
         return []
 
     def get_active_routes(self) -> List[Dict[str, Any]]:
@@ -598,15 +597,16 @@ class ControllerMonitor:
             logger.error(f"[Telemetry Error] Không thể lấy flow stats cho switch {dpid} từ {url}: {e}")
         return []
 
-    def get_port_stats(self, dpid: str = "1") -> List[Dict[str, Any]]:
+    def get_port_stats(self, dpid: Any = "1") -> List[Dict[str, Any]]:
         """Lấy thông số Port Stats từ OpenFlow Switch."""
-        url = f"{self.base_url}/stats/port/{dpid}"
+        _, int_id, _ = self._parse_dpid(dpid)
+        url = f"{self.base_url}/stats/port/{int_id}"
         try:
             res = self.session.get(url, timeout=1.5)
             if res.status_code == 200:
                 data = res.json()
                 if isinstance(data, dict):
-                    for k in (dpid, int(dpid), str(dpid), f"{int(dpid):016d}", f"{int(dpid):016x}"):
+                    for k in (int_id, str(int_id), f"{int_id:016d}", f"{int_id:016x}"):
                         if k in data:
                             self.is_connected = True
                             return data[k]
@@ -615,7 +615,7 @@ class ControllerMonitor:
                             self.is_connected = True
                             return v
         except Exception as e:
-            logger.error(f"[Telemetry Error] Không thể lấy port stats cho switch {dpid} từ {url}: {e}")
+            logger.error(f"[Telemetry Error] Không thể lấy port stats cho switch {dpid} (int={int_id}) từ {url}: {e}")
         return []
 
     def get_network_telemetry(self) -> Dict[str, Any]:
@@ -626,6 +626,21 @@ class ControllerMonitor:
             self.last_full_scan = now
         else:
             switches = self.active_dpids
+
+        # Tránh lỗi ThreadPoolExecutor(max_workers=0) khi Controller ngắt kết nối (switches = [])
+        if not switches:
+            self.is_connected = False
+            self.active_dpids = []
+            return {
+                "max_bandwidth_mbps": 0.0,
+                "active_switches": 0,
+                "is_connected": False,
+                "packet_loss": 0.0,
+                "port_bandwidth_map": dict(self.port_bandwidth_map),
+                "port_utilization_map": dict(self.port_utilization_map),
+                "port_loss_map": dict(self.port_loss_map),
+                "top_heavy_flows": []
+            }
 
         max_bw = 0.0
         active_switch_count = 0
@@ -641,6 +656,9 @@ class ControllerMonitor:
         total_packets_delta = 0
         total_dropped_cum = 0
         total_packets_cum = 0
+        wan_dropped_delta = 0
+        wan_packets_delta = 0
+        max_wan_loss = 0.0
 
         for dpid, port_stats in stats_results:
             if port_stats:
@@ -697,16 +715,44 @@ class ControllerMonitor:
                                 max_bw = port_mbps
                         else:
                             _, int_dp, sw_name = self._parse_dpid(dpid)
+                            self.port_bandwidth_map[port_key] = 0.0
+                            self.port_bandwidth_map[f"{sw_name}_{port_no}"] = 0.0
+                            self.port_bandwidth_map[f"{int_dp}_{port_no}"] = 0.0
                             self.port_utilization_map[port_key] = 0.0
                             self.port_utilization_map[f"{sw_name}_{port_no}"] = 0.0
                             self.port_utilization_map[f"{int_dp}_{port_no}"] = 0.0
+                            self.port_loss_map[port_key] = 0.0
+                            self.port_loss_map[f"{sw_name}_{port_no}"] = 0.0
+                            self.port_loss_map[f"{int_dp}_{port_no}"] = 0.0
 
                         if len(prev_entry) >= 7:
                             prev_rx_pkts, prev_tx_pkts = prev_entry[3], prev_entry[4]
                             prev_rx_drop, prev_tx_drop = prev_entry[5], prev_entry[6]
                             if rx_pkts >= prev_rx_pkts and tx_pkts >= prev_tx_pkts:
                                 p_delta = (rx_pkts - prev_rx_pkts) + (tx_pkts - prev_tx_pkts)
-                                d_delta = (rx_drop - prev_rx_drop) + (tx_drop - prev_tx_drop)
+                                d_delta = max(0, rx_drop - prev_rx_drop) + max(0, tx_drop - prev_tx_drop)
+
+                                # Tính tỷ lệ mất gói tức thời trên từng cổng riêng biệt
+                                port_loss = 0.0
+                                if (p_delta + d_delta) > 0:
+                                    port_loss = max(0.0, min(100.0, round((d_delta / float(p_delta + d_delta)) * 100.0, 2)))
+
+                                self.port_loss_map[port_key] = port_loss
+                                self.port_loss_map[f"{sw_name}_{port_no}"] = port_loss
+                                self.port_loss_map[f"{int_dp}_{port_no}"] = port_loss
+
+                                # Phân lập số liệu các cổng WAN thắt cổ chai theo Principle VI (Scoped Bottleneck Measurement)
+                                is_wan = (
+                                    int_dp in _WAN_DPIDS or
+                                    port_key in _WAN_PORT_KEYS or
+                                    f"{int_dp}_{port_no}" in _WAN_PORT_KEYS
+                                )
+                                if is_wan:
+                                    wan_packets_delta += max(0, p_delta)
+                                    wan_dropped_delta += max(0, d_delta)
+                                    if port_loss > max_wan_loss:
+                                        max_wan_loss = port_loss
+
                                 total_packets_delta += max(0, p_delta)
                                 total_dropped_delta += max(0, d_delta)
                     else:
@@ -718,15 +764,27 @@ class ControllerMonitor:
                         self.port_utilization_map[port_key] = 0.0
                         self.port_utilization_map[f"{sw_name}_{port_no}"] = 0.0
                         self.port_utilization_map[f"{int_dp}_{port_no}"] = 0.0
+                        self.port_loss_map[port_key] = 0.0
+                        self.port_loss_map[f"{sw_name}_{port_no}"] = 0.0
+                        self.port_loss_map[f"{int_dp}_{port_no}"] = 0.0
 
                     self.prev_port_map[port_key] = (rx_bytes, tx_bytes, now, rx_pkts, tx_pkts, rx_drop, tx_drop)
 
         if new_active_dpids:
             self.active_dpids = new_active_dpids
+        elif active_switch_count == 0:
+            self.active_dpids = []
 
-        # Tính tỷ lệ rớt gói (%) trên toàn mạng từ bộ đếm OpenFlow tức thời (delta)
-        if (total_packets_delta + total_dropped_delta) > 0:
-            calc_loss = (total_dropped_delta / float(total_packets_delta + total_dropped_delta)) * 100.0
+        # Tính tỷ lệ rớt gói (%) theo Principle VI & Principle VIII:
+        # 1. Ưu tiên tính trên phân đoạn WAN thắt cổ chai để tránh bị pha loãng bởi lưu lượng Core/LAN
+        # 2. Khi lưu lượng WAN xuất hiện rớt gói, phản ánh điểm nghẽn cao nhất (max_wan_loss)
+        # 3. Khi không có lưu lượng WAN, tính theo tổng delta các cổng khác
+        # 4. Khi mạng IDLE (delta = 0), trả về 0.0%, tuyệt đối không fallback về bộ đếm tích lũy lịch sử
+        if (wan_packets_delta + wan_dropped_delta) > 0:
+            agg_wan_loss = (wan_dropped_delta / float(wan_packets_delta + wan_dropped_delta)) * 100.0
+            calc_loss = max(max_wan_loss, round(agg_wan_loss, 2))
+        elif (total_packets_delta + total_dropped_delta) > 0:
+            calc_loss = round((total_dropped_delta / float(total_packets_delta + total_dropped_delta)) * 100.0, 2)
         else:
             calc_loss = 0.0
 
@@ -744,6 +802,7 @@ class ControllerMonitor:
             "packet_loss": round(calc_loss, 2),
             "port_bandwidth_map": dict(self.port_bandwidth_map),
             "port_utilization_map": dict(self.port_utilization_map),
+            "port_loss_map": dict(self.port_loss_map),
             "top_heavy_flows": top_flows
         }
 
@@ -788,6 +847,21 @@ class ControllerMonitor:
         for c in candidates:
             if c and c in self.port_utilization_map:
                 return self.port_utilization_map[c]
+        return 0.0
+
+    def get_port_loss(self, dpid: Any, port_no: Any) -> float:
+        """Lấy % Packet Loss tức thời đo được trên một cổng cụ thể của Switch."""
+        _, int_dp, sw_name = self._parse_dpid(dpid)
+        p_str = str(port_no)
+        candidates = [
+            f"{dpid}_{p_str}",
+            f"{int_dp}_{p_str}",
+            f"{sw_name}_{p_str}",
+            f"{int(int_dp):016d}_{p_str}" if isinstance(int_dp, (int, str)) and str(int_dp).isdigit() else ""
+        ]
+        for c in candidates:
+            if c and c in self.port_loss_map:
+                return self.port_loss_map[c]
         return 0.0
 
     def _get_flow_signature(self, dpid_int: int, match: Dict[str, Any]) -> str:
@@ -877,6 +951,11 @@ class ControllerMonitor:
                     "priority": priority,
                     "actions": flow.get("actions", [])
                 })
+
+        # Dọn dẹp cache flow cũ quá hạn (> 30s) tránh phình to bộ nhớ (Memory Leak Prevention)
+        if len(self.prev_flow_map) > 200:
+            cutoff_t = now - 30.0
+            self.prev_flow_map = {k: v for k, v in self.prev_flow_map.items() if len(v) >= 3 and v[2] > cutoff_t}
 
         # Sắp xếp giảm dần theo tốc độ băng thông tức thời, ưu tiên biến thiên delta
         sorted_flows = sorted(

@@ -187,7 +187,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Lưu trữ mốc thời gian phát và nhận gói probe (`sent_times`, `recv_times`).
   * Tính toán tỷ lệ `loss_pct` chỉ dựa trên số gói probe gửi và nhận trong 60 giây gần nhất (`now - 60.0`), đồng bộ với cửa sổ RTT 20 mẫu.
 
-##### 1.3.3. Vi phạm Principle II & V: Cào Bằng Tỷ Lệ Mất Gói Toàn Mạng Trong Backend Routes
+##### 1.3.3. Vi phạm Principle II & V: Cào Bằng Tỷ Lệ Mất Gói Toàn Mạng Trong Backend Routes (done)
 * **Vị trí vi phạm:** [backend_ai/api/routes.py#L100-L101](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L100-L101)
 * **Đoạn mã vi phạm:**
   ```python
@@ -203,7 +203,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Tính toán `active_path_loss` dựa trên điểm nghẽn cao nhất (`max(path_probe_losses)`) của các liên kết trên chính tuyến đường đó.
   * Truyền danh sách `path_links` vào `monitor_instance.calculate_latency_ms` để tính RTT thực nghiệm dọc theo đúng tuyến luồng hoạt động.
 
-##### 1.4. Vi phạm Principle VIII.1 & VIII.8: Hardcoded Fallback Port Capacity Trong `get_port_capacity()`
+##### 1.4. Vi phạm Principle VIII.1 & VIII.8: Hardcoded Fallback Port Capacity Trong `get_port_capacity()` (done)
 * **Vị trí vi phạm:** [monitor.py#L810-L814](file:///home/pbl4/PBL4/controller/monitor.py#L810-L814)
 * **Đoạn mã vi phạm:**
   ```python
@@ -223,7 +223,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Mở rộng hàm `_load_dpid_metadata()` trong `monitor.py` để nạp tự động toàn bộ 255 port keys vật lý (29 inter-switch links + 17 endpoints) vào `_PORT_CAPACITY_MAP`.
   * Xóa bỏ hoàn toàn nhánh fallback hardcode `if int_dp in (7, 8, 9, 10): return 1000.0` và `return 100.0`. Nếu truy vấn cổng không tồn tại trong metadata, hàm ghi log `ERROR` và raise `KeyError`, tuyệt đối không silent fallback theo **Principle VIII.1 & VIII.8**.
 
-##### 1.5. Vi phạm Principle V & VIII.2: Cumulative Packet Loss Bias Trong `calculate_packet_loss()`
+##### 1.5. Vi phạm Principle V & VIII.2: Cumulative Packet Loss Bias Trong `calculate_packet_loss()` (done)
 * **Vị trí vi phạm:** [monitor.py#L922-L968](file:///home/pbl4/PBL4/controller/monitor.py#L922-L968)
 * **Đoạn mã vi phạm:**
   ```python
@@ -264,10 +264,14 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 * **Phân tích kỹ thuật & Hậu quả:**
   * Biến `total_packets_delta` được cộng dồn từ **toàn bộ 17 switch**. Một gói tin truyền qua 5 hop switch được đếm 5 lần packet nhưng chỉ bị drop 1 lần trên đường WAN. Khi có lưu lượng lớn nội bộ trong Core, mẫu số `total_packets_delta` bị phình to gấp trăm lần, làm tỷ lệ rớt gói trên đường WAN bị pha loãng triệt để về xấp xỉ `0.00%`!
   * Nguy hiểm hơn, tại nhánh `elif`: Khi mạng vừa hết lưu lượng (`total_packets_delta == 0`), code tự động lôi tỷ lệ rớt gói tích lũy trong lịch sử (`total_dropped_cum / total_packets_cum`) ra đắp vào. Kết quả: Vừa hết nghẽn thì Dashboard lại giật bắn tỷ lệ mất gói lên!
-* **Phương án khắc phục:** Tính `packet_loss` riêng biệt cho từng cổng WAN thắt cổ chai; khi delta = 0, trả về 0.0%, tuyệt đối không fallback về bộ đếm tích lũy lịch sử.
+* **Phương án khắc phục (Đã thực hiện):**
+  * Nạp động tập switch WAN (`_WAN_DPIDS`) và 24 cổng liên kết WAN thắt cổ chai (`_WAN_PORT_KEYS`) trực tiếp từ `topology_metadata.json` trong `_load_dpid_metadata()`, tuyệt đối không hardcode.
+  * Bổ sung `port_loss_map` và phương thức `get_port_loss(dpid, port_no)` trong `ControllerMonitor` để đo đạc và lưu trữ tỷ lệ mất gói tức thời riêng biệt cho từng cổng switch.
+  * Trong `get_network_telemetry()`: phân lập biến đếm gói và rớt gói trên các cổng WAN (`wan_packets_delta`, `wan_dropped_delta`) tách biệt hoàn toàn khỏi lưu lượng Core/LAN; tính tỷ lệ mất gói `packet_loss` ưu tiên theo điểm nghẽn WAN (`max_wan_loss` kết hợp WAN delta loss), triệt tiêu hoàn toàn sự pha loãng theo **Principle VI (Scoped Bottleneck Measurement)**.
+  * Loại bỏ hoàn toàn nhánh fallback sang bộ đếm tích lũy lịch sử (`total_packets_cum`); khi delta = 0 (mạng IDLE), trả về chuẩn xác `0.0%`.
 
 ##### 1.7. Vi phạm Principle VIII.2 & VIII.3: `get_switches()` Tự Sinh 17 Switch Ảo Từ Metadata Khi Mất Kết Nối Controller
-* **Vị trí vi phạm:** [monitor.py#L591-L598](file:///home/pbl4/PBL4/controller/monitor.py#L591-L598)
+* **Vị trí vi phạm:** [monitor.py#L525-L570](file:///home/pbl4/PBL4/controller/monitor.py#L525-L570)
 * **Đoạn mã vi phạm:**
   ```python
   # Khi không kết nối được tới Ryu REST API:
@@ -282,7 +286,68 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Hàm `get_switches()` có nhiệm vụ lấy danh sách switch **thực tế đang kết nối tới Ryu**.
   * Nhưng khi Ryu Controller không hoạt động, hàm lại tự ý lấy 17 switch từ file JSON metadata đắp vào `self.cached_switches` và trả về.
   * Hậu quả: Đánh lừa toàn bộ các hàm scan bên trên là vẫn đang có 17 switch online trong mạng, che giấu sự cố sập kết nối của Controller.
-* **Phương án khắc phục:** Khi Controller không phản hồi, trả về danh sách rỗng `[]` và báo lỗi kết nối rõ ràng, cấm trả về switch từ metadata.
+* **Phương án khắc phục (Đã thực hiện):**
+  * Xóa bỏ hoàn toàn logic nạp danh sách 17 switch ảo từ metadata (`_DPID_BY_INT`) cũng như việc lưu cache switch cũ vô hạn khi Controller sập.
+  * Khi không thể kết nối tới cả 2 endpoint REST API (`/v1.0/topology/switches` và `/stats/switches`), hàm ghi log `ERROR` và trả về danh sách rỗng `[]`, tuân thủ nghiêm ngặt **Principle II (Topology Truthfulness)** và **Principle VIII (No Silent Fallback & No Mock Data)**.
+
+##### 1.8. Lỗi Crash `ThreadPoolExecutor(max_workers=0)` Trong `get_network_telemetry()` Khi Controller Mất Kết Nối (done)
+* **Vị trí vi phạm:** [monitor.py#L645](file:///home/pbl4/PBL4/controller/monitor.py#L645)
+* **Đoạn mã vi phạm:**
+  ```python
+  with ThreadPoolExecutor(max_workers=min(len(switches), 16)) as executor:
+      stats_results = list(executor.map(fetch_switch_stats, switches))
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Ở mục 1.7, khi Ryu Controller sập, `get_switches()` trả về danh sách rỗng `[]` để tuân thủ Principle VIII (No Mock Data / No Silent Fallback).
+  * Tuy nhiên, `get_network_telemetry()` không kiểm tra điều kiện rỗng mà trực tiếp khởi tạo `ThreadPoolExecutor(max_workers=min(len(switches), 16))`.
+  * Khi `switches = []`, `len(switches) == 0` dẫn đến `max_workers = 0`. Thư viện chuẩn `concurrent.futures` của Python ném lỗi ngoại lệ: `ValueError: max_workers must be greater than 0`.
+  * Hậu quả: `backend_ai/api/routes.py` (L65) và `controller/client.py` (L137) khi gọi telemetry bị sập ngoại lệ không mong muốn, không nhận được cờ `is_connected: False` một cách êm thuận (graceful).
+* **Phương án khắc phục (Đã thực hiện):**
+  * Bổ sung kiểm tra ngắn mạch ở đầu hàm `get_network_telemetry()`: nếu `not switches`, lập tức đặt `self.is_connected = False`, reset `self.active_dpids = []` và trả về payload telemetry ngắt kết nối với `active_switches: 0`, `is_connected: False`, triệt tiêu hoàn toàn lỗi crash khi Controller offline.
+
+##### 1.9. Lỗi `ValueError` Khi Parse DPID Chuỗi Tên Switch Hoặc Hex Trong `get_port_stats()` (done)
+* **Vị trí vi phạm:** [monitor.py#L610-L620](file:///home/pbl4/PBL4/controller/monitor.py#L610-L620)
+* **Đoạn mã vi phạm:**
+  ```python
+  def get_port_stats(self, dpid: str = "1") -> List[Dict[str, Any]]:
+      url = f"{self.base_url}/stats/port/{dpid}"
+      ...
+      for k in (dpid, int(dpid), str(dpid), f"{int(dpid):016d}", f"{int(dpid):016x}"):
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Hàm `get_port_stats` gọi trực tiếp `int(dpid)` và ghép thẳng `dpid` vào URL.
+  * Khi các module gọi như `topology_service.py` hoặc `path_tracer.py` truyền tham số dạng tên switch (`"s12"`) hoặc hex 16 ký tự, lệnh `int("s12")` ném ngoại lệ `ValueError`.
+  * Ngoại lệ bị bắt trong khối `except Exception as e`, ghi log lỗi và trả về mảng rỗng `[]`, làm mất số liệu thống kê cổng của switch tương ứng.
+* **Phương án khắc phục (Đã thực hiện):**
+  * Chuẩn hóa toàn bộ tham số `dpid` đầu vào qua hàm tập trung `_, int_id, _ = self._parse_dpid(dpid)`.
+  * Truy vấn URL chuẩn `/stats/port/{int_id}` và duyệt key theo `int_id`, đồng bộ 100% với hàm `get_flow_stats()`.
+
+##### 1.10. Dọn Dẹp Trạng Thái Zombie `self.active_dpids` Khi Controller Mất Kết Nối (done)
+* **Vị trí vi phạm:** [monitor.py#L780](file:///home/pbl4/PBL4/controller/monitor.py#L780)
+* **Đoạn mã vi phạm:**
+  ```python
+  if new_active_dpids:
+      self.active_dpids = new_active_dpids
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Khi Controller vừa ngắt kết nối, `new_active_dpids` trở thành rỗng (`[]`).
+  * Đoạn code trên chỉ cập nhật khi `new_active_dpids` có phần tử, dẫn tới việc giữ nguyên danh sách `self.active_dpids` cũ trong bộ nhớ cache chu kỳ 10 giây.
+  * Hậu quả: Làm `get_network_telemetry()` trong các chu kỳ tiếp theo vẫn cố gắng quét các switch cũ (zombie DPIDs) thay vì nhận biết Controller đã offline.
+* **Phương án khắc phục (Đã thực hiện):**
+  * Bổ sung nhánh `elif active_switch_count == 0: self.active_dpids = []` để dọn dẹp sạch sẽ danh sách switch hoạt động ngay khi không có switch nào phản hồi.
+
+##### 1.11. Vi phạm Principle VIII.1: Hardcode Danh Sách Switch Core/DC `(7, 8, 9, 10)` Trong `_load_dpid_metadata()` (done)
+* **Vị trí vi phạm:** [monitor.py#L155](file:///home/pbl4/PBL4/controller/monitor.py#L155)
+* **Đoạn mã vi phạm:**
+  ```python
+  if dev_type in ("server", "cloud") or sw_id in (7, 8, 9, 10):
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Trong nhánh fallback khi thiết bị endpoint thiếu trường `"bandwidth"`, code tự kiểm tra `sw_id in (7, 8, 9, 10)` để gán profile `default_core` (1000M).
+  * Việc gán cứng các switch ID `(7, 8, 9, 10)` làm giả định tĩnh về topology, vi phạm Principle VIII.1 (No Hardcoding).
+* **Phương án khắc phục (Đã thực hiện):**
+  * Yêu cầu bắt buộc 100% thiết bị endpoint phải khai báo trường `bandwidth` tường minh trong `topology_metadata.json` theo **Principle X (Single Source of Truth - SSOT)**.
+  * Xóa bỏ hoàn toàn nhánh suy đoán `if dev_type ... or sw_type ...` trong `monitor.py`. Nếu một thiết bị thiếu trường `bandwidth`, hàm fail-fast ném ngay ngoại lệ `KeyError` và ghi log `ERROR`, triệt tiêu hoàn toàn mọi logic phỏng đoán còn sót lại.
 
 ---
 

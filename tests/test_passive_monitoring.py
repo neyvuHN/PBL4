@@ -195,6 +195,111 @@ class TestPassiveMonitoring(unittest.TestCase):
         self.assertEqual(flow_2["dst_port"], 80)
         self.assertTrue(0.8 <= flow_2["bandwidth_mbps"] <= 1.2)
 
+    def test_06_get_switches_offline_returns_empty(self):
+        """Kiểm tra Principle VIII.2 & VIII.3: Khi Controller sập, get_switches() trả về [] cấm sinh switch ảo từ metadata."""
+        orig_url = self.monitor.base_url
+        self.monitor.base_url = "http://127.0.0.1:59999"
+        try:
+            self.monitor.cached_switches = []
+            switches = self.monitor.get_switches()
+            self.assertEqual(switches, [])
+        finally:
+            self.monitor.base_url = orig_url
+
+    def test_07_scoped_wan_bottleneck_packet_loss(self):
+        """Kiểm tra Principle VI: Không để lưu lượng Core LAN pha loãng tỷ lệ mất gói trên WAN bottleneck."""
+        self.monitor.get_switches = MagicMock(return_value=["12", "7"])
+
+        # t0: Snapshot ban đầu
+        stat_t0_12 = [{
+            "port_no": 3,  # Cổng s12 nối s16 (WAN2, bottleneck)
+            "rx_bytes": 1000, "tx_bytes": 1000,
+            "rx_packets": 100, "tx_packets": 100,
+            "rx_dropped": 0, "tx_dropped": 0,
+            "rx_errors": 0, "tx_errors": 0
+        }]
+        stat_t0_7 = [{
+            "port_no": 2,  # Cổng Core switch s7 (1 Gbps)
+            "rx_bytes": 1000, "tx_bytes": 1000,
+            "rx_packets": 10000, "tx_packets": 10000,
+            "rx_dropped": 0, "tx_dropped": 0,
+            "rx_errors": 0, "tx_errors": 0
+        }]
+
+        def mock_stats_t0(dpid):
+            return stat_t0_12 if str(dpid) == "12" else stat_t0_7
+
+        self.monitor.get_port_stats = mock_stats_t0
+        self.monitor.get_network_telemetry()
+
+        # t1: Sau 1s:
+        # Cổng WAN (12_3): truyền 80 gói, rớt 20 gói -> Loss = 20%
+        # Cổng Core (7_2): truyền 50,000 gói, rớt 0 gói -> Loss = 0%
+        # Nếu cộng gộp toàn mạng: 20 / 50100 = 0.04% (bị pha loãng 500 lần)
+        # Theo Principle VI (Scoped Bottleneck): telemetry phải phản ánh đúng 20%
+        stat_t1_12 = [{
+            "port_no": 3,
+            "rx_bytes": 2000, "tx_bytes": 2000,
+            "rx_packets": 150, "tx_packets": 130,  # delta pkts = 80
+            "rx_dropped": 10, "tx_dropped": 10,    # delta drops = 20
+            "rx_errors": 0, "tx_errors": 0
+        }]
+        stat_t1_7 = [{
+            "port_no": 2,
+            "rx_bytes": 50_000_000, "tx_bytes": 50_000_000,
+            "rx_packets": 35000, "tx_packets": 35000,  # delta pkts = 50,000
+            "rx_dropped": 0, "tx_dropped": 0,          # delta drops = 0
+            "rx_errors": 0, "tx_errors": 0
+        }]
+
+        def mock_stats_t1(dpid):
+            return stat_t1_12 if str(dpid) == "12" else stat_t1_7
+
+        self.monitor.get_port_stats = mock_stats_t1
+        res1 = self.monitor.get_network_telemetry()
+
+        self.assertEqual(res1["packet_loss"], 20.0)
+        self.assertEqual(self.monitor.get_port_loss("12", 3), 20.0)
+        self.assertEqual(self.monitor.get_port_loss("7", 2), 0.0)
+
+        # t2: Khi mạng IDLE (không phát sinh delta mới), loss phải lập tức về 0.0%, không fallback sang cumulative
+        res2 = self.monitor.get_network_telemetry()
+        self.assertEqual(res2["packet_loss"], 0.0)
+
+    def test_network_telemetry_when_controller_disconnected(self):
+        """Kiểm tra get_network_telemetry không bị crash ThreadPoolExecutor(max_workers=0) khi Ryu tắt."""
+        self.monitor.get_switches = MagicMock(return_value=[])
+        self.monitor.active_dpids = []
+
+        res = self.monitor.get_network_telemetry()
+        self.assertFalse(res["is_connected"])
+        self.assertEqual(res["active_switches"], 0)
+        self.assertEqual(res["packet_loss"], 0.0)
+        self.assertEqual(res["max_bandwidth_mbps"], 0.0)
+        self.assertEqual(self.monitor.active_dpids, [])
+
+    def test_get_port_stats_dpid_parsing(self):
+        """Kiểm tra get_port_stats chuẩn hóa an toàn các định dạng dpid ('s12', '000000000000000c', 12)."""
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "12": [{"port_no": 1, "rx_bytes": 100, "tx_bytes": 100}]
+        }
+        self.monitor.session.get = MagicMock(return_value=mock_response)
+
+        # 1. Truy vấn bằng chuỗi tên 's12' (trước đây bị crash do int('s12'))
+        stats_name = self.monitor.get_port_stats("s12")
+        self.assertEqual(len(stats_name), 1)
+        self.assertEqual(stats_name[0]["port_no"], 1)
+
+        # 2. Truy vấn bằng chuỗi 16 hex '000000000000000c'
+        stats_hex = self.monitor.get_port_stats("000000000000000c")
+        self.assertEqual(len(stats_hex), 1)
+
+        # 3. Truy vấn bằng số int 12
+        stats_int = self.monitor.get_port_stats(12)
+        self.assertEqual(len(stats_int), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

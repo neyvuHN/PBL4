@@ -18,6 +18,15 @@ This project integrates **GitHub Spec-Kit** for Spec-Driven Development (SDD) al
     - **Self-Restraint & Risk Reporting**: In every response after editing code, you MUST explicitly report:
       1. Any place where you prevented yourself from using a hardcode/silent fallback/mock data.
       2. Any latent risks of hardcoding or silent fallbacks identified in the touched code.
+  - **Principle IX (NON-NEGOTIABLE)**: **Holistic Cross-Component Impact Analysis & Latent Bug Prevention**.
+    - **Overview Touchpoint Audit**: Reviewing or fixing any file requires mapping all upstream/downstream callers touching that module.
+    - **Empty-State & Contract Mutation Check**: If a return contract changes (e.g. returning `[]` instead of fake objects), verify all callers handle the empty state without cascading crashes (such as `ThreadPoolExecutor(0)` or division by zero).
+    - **Type & DPID Polymorphism Normalization**: Ensure polymorphic inputs (`'s12'`, `'12'`, `12`, hex) are canonically parsed to avoid `ValueError`.
+    - **Zombie State Cleanup**: Ensure active entity caches (`active_dpids`) are explicitly cleared upon disconnects.
+  - **Principle X (NON-NEGOTIABLE)**: **Single Source of Truth (SSOT) Architecture Discipline**.
+    - **No Shadow Mappings**: Network attributes must never be duplicated or hardcoded in Python code.
+    - **Entity Attribute Mandate**: Switch bandwidth is defined per physical link in `links`/`link_profiles`; Endpoint bandwidth is explicitly declared via `"bandwidth"` on each device.
+    - **Fail-Fast on Missing Attributes**: Never guess or infer missing metadata via type/switch heuristics; immediately raise `KeyError`.
 
 ## Spec-Kit SDD Workflow
 When developing new features, bugfixes, or test suites, follow the Spec-Kit pipeline:
