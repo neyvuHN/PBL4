@@ -166,7 +166,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   2. Đo và theo dõi RTT theo từng tuyến đường cụ thể (Path-Scoped RTT): Tuyến luồng nào đi qua những link nào thì lấy tổng RTT thực tế của các link đó.
   3. Gỡ bỏ card "Độ trễ trung bình" toàn mạng vô nghĩa trên Dashboard Frontend; thay vào đó hiển thị trực tiếp RTT và dung lượng của từng đường link ngay trên Topology Canvas để phản ánh trung thực trạng thái từng phân đoạn mạng.
 
-##### 1.3.2. Vi phạm Principle V & VIII: Tích Lũy Packet Loss Vô Hạn Không Có Cửa Sổ Trượt (Cumulative Packet Loss Without Sliding Window)
+##### 1.3.2. Vi phạm Principle V & VIII: Tích Lũy Packet Loss Vô Hạn Không Có Cửa Sổ Trượt (Cumulative Packet Loss Without Sliding Window) (done)
 * **Vị trí vi phạm:** [ryu_app.py#L547-L554, L664-L665](file:///home/pbl4/PBL4/controller/ryu_app.py#L547-L554) và [ryu_app_strategy.py#L518-L525, L623-L624](file:///home/pbl4/PBL4/controller/ryu_app_strategy.py#L518-L525)
 * **Đoạn mã vi phạm:**
   ```python
