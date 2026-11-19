@@ -351,7 +351,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 
 ---
 
-#### 2. [controller/client.py](file:///home/pbl4/PBL4/controller/client.py)
+#### 2. [controller/client.py](file:///home/pbl4/PBL4/controller/client.py) (DONE)
 
 ##### 2.1. Vi phạm Principle II & VIII.2: Gán Tuyến PRIMARY Ảo Khi Mạng Đang Idle (done)
 * **Vị trí vi phạm:** [client.py#L97-L101](file:///home/pbl4/PBL4/controller/client.py#L97-L101)
@@ -452,14 +452,17 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 
 ---
 
-#### 4. [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py) & [controller/ryu_app_strategy.py](file:///home/pbl4/PBL4/controller/ryu_app_strategy.py)
+#### 4. [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py) (Đã hợp nhất duy nhất, loại bỏ trùng lặp từ ryu_app_strategy.py)
 
-##### 4.1. Vi phạm Principle V: Cumulative Packet Loss Distortion Trong Active Probing
+> **GHI CHÚ HỢP NHẤT KIẾN TRÚC (SSOT - NGUYÊN TẮC X):**
+> Toàn bộ logic Controller và Strategy Pattern đã được hợp nhất duy nhất vào `controller/ryu_app.py`. Tệp `ryu_app_strategy.py` đóng vai trò wrapper alias tương thích ngược, triệt tiêu 100% tình trạng phân mảnh và trùng lặp mã.
+
+##### 4.1. Vi phạm Principle V: Cumulative Packet Loss Distortion Trong Active Probing (done)
 * **Vị trí vi phạm:** [ryu_app.py#L552, L665](file:///home/pbl4/PBL4/controller/ryu_app.py#L552) và [ryu_app_strategy.py#L518-L523, L609-L610](file:///home/pbl4/PBL4/controller/ryu_app_strategy.py#L518-L523)
 * **Đoạn mã vi phạm:**
   ```python
   # Trong cả ryu_app.py và ryu_app_strategy.py:
-  sent = stat.get("sent", 1)
+  sentiêt = stat.get("sent", 1)
   stat["loss_pct"] = round(max(0.0, (sent - stat["recv"]) / float(sent) * 100.0), 2)
   ```
 * **Phân tích kỹ thuật & Hậu quả:**
@@ -467,7 +470,8 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Hậu quả: Nếu kịch bản xảy ra đứt cáp tạm thời làm rớt 3 gói probe, thì trong suốt thời gian dài sau đó (kể cả khi mạng đã thông suốt 100%), `loss_pct` vẫn **không bao giờ trở về 0.00%** vì `(sent - recv) > 0` luôn dương! Điều này làm bóp méo hoàn toàn số liệu rớt gói tức thời, vi phạm **Principle V (Observation Window & Timing Alignment)**.
 * **Phương án khắc phục:** Áp dụng sliding window kích thước 20 mẫu cho cả `sent` và `recv` để tính tỷ lệ rơi gói trong cửa sổ 60 giây gần nhất thay vì tích lũy toàn bộ vòng đời tiến trình.
 
-##### 4.2. Vi phạm Principle VIII.2: Silent Fallback `edge_cost = 1` Trong Thuật Toán Dijkstra
+##### 4.2. Vi phạm Principle VIII.2: Silent Fallback `edge_cost = 1` Trong Thuật Toán Dijkstra (done)
+
 * **Vị trí vi phạm:** [ryu_app.py#L352](file:///home/pbl4/PBL4/controller/ryu_app.py#L352)
 * **Đoạn mã vi phạm:**
   ```python
@@ -475,11 +479,45 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   edge_cost = self.link_costs.get((curr, neighbor), 1)
   new_cost = cost + edge_cost
   ```
+  *Thực ra cost này có công thức tính toán: reference bw/link_bw
+  -> gán fallback = 1 là hoàn toàn sai
+  -> gán đường link yếu thành đường siêu tốc 
+  (trường hợp này chỉ xảy ra nếu tệp cấu hình topology_metadata.json bị thiếu)
 * **Phân tích kỹ thuật & Hậu quả:**
   * Trong khi các file đối chứng `baseline_controller.py` và `dijkstra.py` đều tuân thủ nguyên tắc `raise KeyError` khi thiếu chi phí liên kết, thì `ryu_app.py` lại âm thầm gán mặc định `1` (`.get(..., 1)`).
   * Chi phí `1` tương đương với đường truyền 1000 Mbps của mạng lõi Core. Nếu một liên kết WAN nghẽn (ví dụ WAN3 10M, chi phí thực tế là 100) bị thiếu trong metadata hoặc lỗi format key, nó sẽ bị fallback gán chi phí `1`.
   * Hậu quả: Thuật toán Dijkstra của Controller chính sẽ coi đường WAN 10M rẻ tương đương đường 1G Core và đẩy lưu lượng vào đường này, gây nghẽn sập mạng mà không hề có cảnh báo!
-* **Phương án khắc phục:** Triệt tiêu fallback mặc định `1`, bắt buộc ném ngoại lệ rõ ràng (`raise KeyError`) nếu liên kết thiếu thông số chi phí danh định.
+* **Phương án khắc phục:** [ĐÃ SỬA XONG] Tái cấu trúc `find_path()` theo Strategy Pattern, ủy quyền trực tiếp cho `controller/routing/dijkstra.py`, ném `KeyError` và log chi tiết khi thiếu thông số liên kết.
+
+##### 4.3. Vi phạm Principle XI: Hardcode Giới Hạn Switch ID (1 <= dpid <= 17) Trong `_normalize_dpid` (done)
+* **Vị trí vi phạm:** [ryu_app.py#L43](file:///home/pbl4/PBL4/controller/ryu_app.py#L43)
+* **Đoạn mã vi phạm:**
+  ```python
+  if isinstance(dpid, int) and 1 <= dpid <= 17:
+      return dpid
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Điều kiện chặn cứng `1 <= dpid <= 17` xuất phát từ giả định đồ thị mạng hiện tại chỉ có 17 switch (s1..s17).
+  * Vi phạm **Principle XI (Topology-Agnostic Zero-Code-Modification Architecture)**: Kiến trúc phải vận hành trên đồ thị mạng bất kỳ mà không cần sửa code.
+  * Hậu quả thực tế: Khi doanh nghiệp mở rộng mạng (thêm switch s18, s19... hoặc chuyển sang topology khác), hàm sẽ coi các DPID hợp lệ này là dị thường, kích hoạt khối `try-except` và in cảnh báo sai lệch, cản trở việc mở rộng mạng linh hoạt.
+* **Phương án khắc phục:** [ĐÃ SỬA XONG] Bỏ chặn cứng giới hạn 17 switch, chuẩn hóa `_normalize_dpid` chấp nhận mọi DPID số nguyên dương ($dpid > 0$), in log mọi exception bắt được và Fail-Fast ném `ValueError` khi gặp dữ liệu không hợp lệ.
+
+##### 4.4. Vi phạm Principle I & XI: Cài Đặt Flow Coarse-Grained Chỉ Match `eth_dst` Trong `install_path_flows` (done)
+* **Vị trí vi phạm:** [ryu_app.py#L386, L406](file:///home/pbl4/PBL4/controller/ryu_app.py#L386)
+* **Đoạn mã vi phạm:**
+  ```python
+  # Chiều đi:
+  match = parser.OFPMatch(eth_dst=dst_mac)
+  # Chiều về:
+  match = parser.OFPMatch(eth_dst=src_mac)
+  ```
+* **Phân tích kỹ thuật & Góc nhìn bài toán thực tế (Local vs Global Optimization):**
+  * *Hạn chế cục bộ:* Chỉ match duy nhất `eth_dst` khiến mọi traffic từ nhiều máy trạm khác nhau gửi về cùng một Server đích đều bị gộp chung vào một tuyến đường duy nhất. Controller mất khả năng phân tải linh hoạt giữa các cặp (Client - Server) độc lập qua các liên kết WAN khác nhau (WAN1, WAN2, WAN3).
+  * *Xem xét bài toán toàn cục:* Để đạt được sự cân bằng giữa **Độ chi tiết điều phối luồng (Fine-grained Traffic Engineering)** và **Dung lượng bảng chuyển tiếp phần cứng (TCAM Table Capacity của Switch)**:
+    * Không nên match quá thô (chỉ `eth_dst` gây nghẽn dồn cục bộ: nếu `h1` và `h2` cùng gửi về một server, rule sau ghi đè rule trước $\rightarrow$ bẻ luồng cả 2 dồn sang cùng 1 đường gây nghẽn tiếp).
+    * Cũng không nên match quá sâu (5-tuple chi tiết tới từng L4 port ngẫu nhiên) nếu hệ thống không yêu cầu phân loại QoS dịch vụ, nhằm tránh bùng nổ số lượng flow entry làm tràn TCAM của switch doanh nghiệp.
+    * Giải pháp chuẩn mực toàn cục: Match cặp `(eth_src, eth_dst)` đối xứng cả 2 chiều. Điều này vừa đủ mịn để phân phối độc lập các luồng giữa từng cặp thiết bị sang các đường WAN khác nhau cho MỌI thuật toán điều phối (Dijkstra, Least-Loaded, AI Orchestrator), vừa giữ bảng Flow Table gọn gàng, ổn định.
+* **Phương án khắc phục:** [ĐÃ SỬA XONG] Nâng cấp bộ lọc thành `OFPMatch(eth_src=src_mac, eth_dst=dst_mac)` cho chiều đi và `OFPMatch(eth_src=dst_mac, eth_dst=src_mac)` cho chiều về trong `install_path_flows()`, đồng thời đồng bộ toàn diện cả các vị trí xóa flow khi đứt cáp (`delete_flows_for_link`) và khi khôi phục cáp (`port_status_handler`).
 
 ---
 
