@@ -45,42 +45,43 @@ normal_workload:
 events:
   # ----------------------------------------------------------------------------
   # ĐỢT 1: NGHẼN TUYẾN CHÍNH WAN2 & PHÂN LUỒNG SANG WAN1 (20 Mbps)
+  # Xả tải UDP 75 Mbps vượt mạnh ngưỡng 50 Mbps của WAN2 -> Làm tràn hàng đợi đệm (Tail Drop)
   # ----------------------------------------------------------------------------
   - time_sec: 25
     type: "traffic_burst"
-    description: "Đợt 1: h_traf_a bơm luồng tải nặng 45 Mbps UDP -> Tuyến chính 50M chạm 65 Mbps (Quá tải)"
+    description: "Đợt 1: h_traf_a bơm luồng tải nặng 75 Mbps UDP -> Tuyến chính 50M chạm 85 Mbps (Tràn hàng đợi, xuất hiện Packet Loss)"
     src: "h_traf_a"
     dst_ip: "10.0.4.11"
     port: 5203
     protocol: "udp"
-    rate_mbps: 45.0
+    rate_mbps: 75.0
     duration_sec: 40            # Diễn ra từ t=25s đến t=65s
     # Kỳ vọng SDN: Tách luồng h_traf_a sang WAN1 (20M) hoặc áp QoS Meter, giữ h_a1 ở WAN2 (50M).
 
   # ----------------------------------------------------------------------------
-  # ĐỢT 2: SIÊU CAO ĐIỂM CẢ 2 CHI NHÁNH - VƯỢT TỔNG 3 ĐƯỜNG WAN (115 Mbps > 80 Mbps)
+  # ĐỢT 2: SIÊU CAO ĐIỂM CẢ 2 CHI NHÁNH - VƯỢT TỔNG 3 ĐƯỜNG WAN (140 Mbps > 80 Mbps)
   # Phục vụ kiểm thử Trường Hợp Demo 3: AI Dynamic Bandwidth Scaling
   # ----------------------------------------------------------------------------
   - time_sec: 75
     type: "traffic_burst"
-    description: "Đợt 2: Chi nhánh A đẩy mạnh 50 Mbps UDP"
+    description: "Đợt 2: Chi nhánh A đẩy mạnh 70 Mbps UDP"
     src: "h_traf_a"
     dst_ip: "10.0.4.11"
     port: 5203
     protocol: "udp"
-    rate_mbps: 50.0
+    rate_mbps: 70.0
     duration_sec: 45            # Diễn ra từ t=75s đến t=120s
 
   - time_sec: 80
     type: "traffic_burst"
-    description: "Đợt 2: Chi nhánh B đồng thời xả thêm 45 Mbps UDP"
+    description: "Đợt 2: Chi nhánh B đồng thời xả thêm 50 Mbps UDP"
     src: "h_traf_b"
     dst_ip: "10.0.4.11"
     port: 5204
     protocol: "udp"
-    rate_mbps: 45.0
+    rate_mbps: 50.0
     duration_sec: 40            # Diễn ra từ t=80s đến t=120s
-    # Tổng tải: 10M (A) + 10M (B) + 50M (Traf_A) + 45M (Traf_B) = 115 Mbps!
+    # Tổng tải: 10M (A) + 10M (B) + 70M (Traf_A) + 50M (Traf_B) = 140 Mbps!
     # Kỳ vọng Case 3: Kích hoạt co giãn băng thông (Scale Up) WAN2 từ 50 Mbps -> 120 Mbps!
 
   # ----------------------------------------------------------------------------

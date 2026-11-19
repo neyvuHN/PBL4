@@ -2,10 +2,14 @@
         clean-mn clean-ryu clean-iperf clean-all \
         case-0 case-1 case-2 case-3 \
         scenario-1 scenario-2 scenario-3 scenario-4 scenario-5 scenario-6 scenario-7 \
-        collect-1 collect-2 collect-3 collect-4 collect-5 collect-6 collect-7
+        collect-1 collect-2 collect-3 collect-4 collect-5 collect-6 collect-7 preprocess
 
 PYTHON = python3
 RYU_APPS = ryu.app.ofctl_rest ryu.app.rest_topology
+
+# Biến Random Seed (có thể truyền từ CLI: ví dụ make collect-1 SEED=100)
+SEED ?=
+SEED_FLAG = $(if $(SEED),--seed $(SEED),)
 
 help:
 	@echo "=================================================================="
@@ -27,13 +31,12 @@ help:
 	@echo "   make scenario-7   : KB7 - Golden Benchmark liên hoàn 190s đối chứng cả 4 trường hợp"
 	@echo ""
 	@echo "3. Thu Thập Dataset Chuỗi Thời Gian (Ghi CSV vào data/raw/):"
-	@echo "   make collect-1    : Thu thập dataset KB1 (120s) -> data/raw/dataset_scenario_1.csv"
-	@echo "   make collect-2    : Thu thập dataset KB2 (130s) -> data/raw/dataset_scenario_2.csv"
-	@echo "   make collect-3    : Thu thập dataset KB3 (140s) -> data/raw/dataset_scenario_3.csv"
-	@echo "   make collect-4    : Thu thập dataset KB4 (140s) -> data/raw/dataset_scenario_4.csv"
-	@echo "   make collect-5    : Thu thập dataset KB5 (130s) -> data/raw/dataset_scenario_5.csv"
-	@echo "   make collect-6    : Thu thập dataset KB6 (120s) -> data/raw/dataset_scenario_6.csv"
-	@echo "   make collect-7    : Thu thập dataset KB7 (190s) -> data/raw/dataset_scenario_7.csv"
+	@echo "   make collect-1 [SEED=N] : Thu thập dataset KB1 (mặc định data/raw/dataset_scenario_1.csv, có SEED: _seedN.csv)"
+	@echo "   make collect-2 [SEED=N] : Thu thập dataset KB2 (130s)"
+	@echo "   make collect-3 [SEED=N] : Thu thập dataset KB3 (140s)"
+	@echo "   make collect-4 [SEED=N] : Thu thập dataset KB4 (140s)"
+	@echo "   make collect-5 [SEED=N] : Thu thập dataset KB5 (130s)"
+	@echo "   make preprocess         : Tiền xử lý tự động gộp tất cả raw kịch bản 1-5 thành data/processed/traffic_dataset.csv"
 	@echo ""
 	@echo "4. Các Lệnh Hệ Thống & Quản Trị:"
 	@echo "   make ryu          : Chạy Ryu Controller (Standard BFS Routing)"
@@ -77,55 +80,59 @@ case-3:
 
 # KB1: Tải nền bình thường (Normal Traffic Baseline)
 scenario-1:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_1_normal_traffic.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_1_normal_traffic.yaml $(SEED_FLAG)
 
 # KB2: Giờ cao điểm đa luồng & tải chiều về Downstream (Peak Hours)
 scenario-2:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_2_peak_hours.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_2_peak_hours.yaml $(SEED_FLAG)
 
 # KB3: Nghẽn mạng tích tụ từ từ dạng dốc bậc thang (Progressive Creeping Congestion)
 scenario-3:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_3_progressive_congestion.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_3_progressive_congestion.yaml $(SEED_FLAG)
 
 # KB4: Quá tải xung nhọn UDP & vi xung Microburst (Sudden Surge Congestion)
 scenario-4:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_4_sudden_burst_congestion.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_4_sudden_burst_congestion.yaml $(SEED_FLAG)
 
 # KB5: Sao lưu dữ liệu lớn TCP qua WAN gây nghẽn (Large TCP Backup Congestion)
 scenario-5:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_5_large_backup_congestion.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_5_large_backup_congestion.yaml $(SEED_FLAG)
 
 # KB6: Sự cố đứt cáp quang tuyến chính s12-s16 & phục hồi (Link Failure & Failover)
 scenario-6:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_6_link_failure.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_6_link_failure.yaml $(SEED_FLAG)
 
 # KB7: Benchmark toàn diện 190s đối chứng cả 4 trường hợp (Golden Benchmark)
 scenario-7:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_7_golden_benchmark.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_7_golden_benchmark.yaml $(SEED_FLAG)
 
 # ==============================================================================
 # 3. THU THẬP DATASET CHUỖI THỜI GIAN (GHI FILE CSV VÀO data/raw/)
+# Tích hợp Master Orchestrator: Tự động khởi chạy Mininet, thu thập và dọn dẹp sạch sẽ
 # ==============================================================================
 collect-1:
-	$(PYTHON) tools/collect_dataset.py -s 1 -o data/raw/dataset_scenario_1.csv
+	$(PYTHON) tools/collect_dataset.py -s 1 --run-mininet $(SEED_FLAG)
 
 collect-2:
-	$(PYTHON) tools/collect_dataset.py -s 2 -o data/raw/dataset_scenario_2.csv
+	$(PYTHON) tools/collect_dataset.py -s 2 --run-mininet $(SEED_FLAG)
 
 collect-3:
-	$(PYTHON) tools/collect_dataset.py -s 3 -o data/raw/dataset_scenario_3.csv
+	$(PYTHON) tools/collect_dataset.py -s 3 --run-mininet $(SEED_FLAG)
 
 collect-4:
-	$(PYTHON) tools/collect_dataset.py -s 4 -o data/raw/dataset_scenario_4.csv
+	$(PYTHON) tools/collect_dataset.py -s 4 --run-mininet $(SEED_FLAG)
 
 collect-5:
-	$(PYTHON) tools/collect_dataset.py -s 5 -o data/raw/dataset_scenario_5.csv
+	$(PYTHON) tools/collect_dataset.py -s 5 --run-mininet $(SEED_FLAG)
 
 collect-6:
-	$(PYTHON) tools/collect_dataset.py -s 6 -o data/raw/dataset_scenario_6.csv
+	$(PYTHON) tools/collect_dataset.py -s 6 --run-mininet $(SEED_FLAG)
 
 collect-7:
-	$(PYTHON) tools/collect_dataset.py -s 7 -o data/raw/dataset_scenario_7.csv
+	$(PYTHON) tools/collect_dataset.py -s 7 --run-mininet $(SEED_FLAG)
+
+preprocess:
+	uv run $(PYTHON) tools/preprocess_dataset.py
 
 # ==============================================================================
 # 4. CÁC TIỆN ÍCH HỆ THỐNG VÀ DỌN DẸP
