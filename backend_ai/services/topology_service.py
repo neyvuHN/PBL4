@@ -805,6 +805,83 @@ class TopologyService:
                 path_keys.append(pair_key)
         return path_keys
 
+    def get_path_steering_plan(self, target_path: str = "BACKUP") -> Dict[str, List[Dict[str, Any]]]:
+        """
+        Khám phá động 100% các điểm nắn luồng (Steering Plan) hai chiều từ Topology Metadata.
+        Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture):
+        Tuyệt đối không hardcode switch DPID hay số hiệu port trong mã nguồn Python.
+        Khi topology thay đổi (thêm switch biên, đổi cổng cắm, đổi số lượng Core, đổi sang topo mới bất kỳ),
+        hàm này tự động phân tích đồ thị liên kết và sinh ra kế hoạch nắn luồng đối xứng hai chiều chính xác.
+        """
+        kw = "BACKUP" if target_path.upper() == "BACKUP" else "PRIMARY"
+        links = self.metadata.get("links", [])
+        devices = self.metadata.get("devices", {})
+
+        forward_rules: List[Dict[str, Any]] = []
+        reverse_rules: List[Dict[str, Any]] = []
+
+        for lk in links:
+            role = str(lk.get("role", "")).upper()
+            if kw in role:
+                u, v = str(lk["src"]), str(lk["dst"])
+                u_dev, v_dev = devices.get(u, {}), devices.get(v, {})
+                u_type = str(u_dev.get("type", "")).lower()
+                v_type = str(v_dev.get("type", "")).lower()
+
+                # Chiều đi (Forward): Switch biên chi nhánh cắm ra WAN
+                if u_type == "switch" and v_type == "wan":
+                    forward_rules.append({
+                        "dpid": u,
+                        "target_port": int(lk["src_port"]),
+                        "switch_name": u_dev.get("label", f"s{u}"),
+                        "role": role
+                    })
+                elif v_type == "switch" and u_type == "wan":
+                    forward_rules.append({
+                        "dpid": v,
+                        "target_port": int(lk["dst_port"]),
+                        "switch_name": v_dev.get("label", f"s{v}"),
+                        "role": role
+                    })
+
+                # Chiều về (Reverse): Switch Core cắm sang WAN
+                if u_type == "core" and v_type == "wan":
+                    reverse_rules.append({
+                        "dpid": u,
+                        "target_port": int(lk["src_port"]),
+                        "switch_name": u_dev.get("label", f"s{u}"),
+                        "role": role
+                    })
+                elif v_type == "core" and u_type == "wan":
+                    reverse_rules.append({
+                        "dpid": v,
+                        "target_port": int(lk["dst_port"]),
+                        "switch_name": v_dev.get("label", f"s{v}"),
+                        "role": role
+                    })
+
+        # Loại bỏ trùng lặp nếu có
+        unique_forward = []
+        seen_f = set()
+        for r in forward_rules:
+            key = (r["dpid"], r["target_port"])
+            if key not in seen_f:
+                seen_f.add(key)
+                unique_forward.append(r)
+
+        unique_reverse = []
+        seen_r = set()
+        for r in reverse_rules:
+            key = (r["dpid"], r["target_port"])
+            if key not in seen_r:
+                seen_r.add(key)
+                unique_reverse.append(r)
+
+        return {
+            "forward_rules": unique_forward,
+            "reverse_rules": unique_reverse
+        }
+
 
 # Singleton instance sử dụng chung cho toàn backend
 topology_service = TopologyService()

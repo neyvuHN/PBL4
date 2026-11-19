@@ -427,14 +427,15 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   ) -> bool:
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Cài đặt `hard_timeout = 120` giây cho flow nắn luồng bẻ tuyến. Trong các kịch bản nghẽn kéo dài (như Scenario 5 - Golden Benchmark kéo dài 190s), khi vượt quá 120s, rule trên switch sẽ tự động bị xóa, luồng sẽ tự động nhảy ngược lại (flap) về tuyến Primary đang nghẽn do Backend AI không có vòng lặp định kỳ gia hạn rule (proactive keep-alive flow renewal).
-* **Phương án khắc phục:** Thiết lập cơ chế gia hạn định kỳ (Keep-alive renewal loop) trong Backend hoặc cấu hình `hard_timeout = 0` (vô hạn) và chủ động xóa flow khi AI phát lệnh `RESTORE`.
+* **Phương án khắc phục (Đã thực hiện):** Thiết lập cấu hình mặc định `hard_timeout = 0` và `idle_timeout = 0` (vô hạn) trong `flow_manager.py` để ngăn chặn hoàn toàn nguy cơ đập nhả tuyến giữa chừng. Đồng thời bổ sung hàm `delete_reroute_path` để chủ động gỡ bỏ flow khi AI phát lệnh `RESTORE` và `clear_all_reroute_flows` để dọn sạch Zombie state khi khởi động/reconnect.
 
-##### 3.2. Vi phạm Principle I & VIII.1: Match Thô `in_port: 1` Không Phân Biệt Luồng & Gây Asymmetric Routing Ngoài Tầm Kiểm Soát
-* **Vị trí vi phạm:** [flow_manager.py#L53-L78](file:///home/pbl4/PBL4/controller/flow_manager.py#L53-L78)
+##### 3.2. Vi phạm Principle I, VIII.1 & VIII.2: Silent Fallback `in_port: 1` Không Phân Biệt Luồng & Gây Asymmetric Routing Ngoài Tầm Kiểm Soát
+* **Vị trí vi phạm:** [flow_manager.py#L53-L78](file:///home/pbl4/PBL4/controller/flow_manager.py#L53-L78) đối chiếu với [routes.py#L32-L33](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L32-L33)
 * **Đoạn mã vi phạm:**
   ```python
+  # Trong flow_manager.py:
   if match_fields is None:
-      match_fields = {"in_port": 1}
+      match_fields = {"in_port": 1}  # VI PHẠM PRINCIPLE VIII.2: SILENT FALLBACK NGUY HIỂM!
   ...
   payload = {
       "dpid": dpid_int,
@@ -444,11 +445,76 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   }
   ```
 * **Phân tích kỹ thuật & Hậu quả:**
-  * Hàm `reroute_path()` khi không truyền `match_fields` thì mặc định ép `match = {"in_port": 1}` với `priority = 200`.
-  * Vì `priority = 200` cao hơn toàn bộ các flow bình thường của Ryu Controller (`priority = 100`), **TOÀN BỘ gói tin** đi vào cổng 1 của Switch biên `s12` và `s14` (kể cả ARP, DNS, ICMP, luồng quản trị, hay các luồng không phải surge) đều bị cưỡng ép nắn sang đường Backup (port 4)!
+  * **Hành vi Silent Fallback nguy hiểm (Vi phạm Principle VIII.2):** Hàm `reroute_path()` khi caller không truyền `match_fields` thì tự ý ngầm gán `match = {"in_port": 1}` với `priority = 200`. Điều này che giấu lỗi thiếu sót của caller (`routes.py`), biến một giải thuật điều phối tinh vi cấp luồng (Flow-level steering) thành bẻ thô cả cổng (Coarse Aggregate steering).
+  * Vì `priority = 200` cao hơn toàn bộ các flow bình thường của Ryu Controller (`priority = 100`), **TOÀN BỘ gói tin** đi vào cổng 1 của Switch biên `s12` và `s14` (kể cả ARP, DNS, ICMP, luồng quản trị, hay các luồng nhạy cảm độ trễ) đều bị cưỡng ép nắn sang đường Backup (port 4)!
   * Đặc biệt, `routes.py` chỉ cài rule này tại 2 Switch biên `s12` và `s14`, hoàn toàn không can thiệp vào các Switch Core hay WAN3 (`s17`). Khi máy chủ Data Center gửi gói tin trả lời (ACK/Reply) về chi nhánh, các Switch Core và Controller vẫn chạy theo OSPF Cost tĩnh và **đẩy gói tin ngược về qua tuyến WAN2 Primary**!
   * Hậu quả: Gây ra hiện tượng **Định tuyến bất đối xứng (Asymmetric Routing)** không kiểm soát: chiều đi thì chạy qua WAN3 (10M), chiều về thì chạy qua WAN2 (50M đang nghẽn), làm gãy logic đo đạc và điều phối của toàn bộ hệ thống!
-* **Phương án khắc phục:** Bắt buộc cài đặt bộ lọc 5-tuple (IP nguồn, IP đích, Protocol, L4 Port) để chỉ nắn đúng luồng gây nghẽn (Selective Flow Steering); đồng thời phải cài đặt quy tắc End-to-End đối xứng cả 2 chiều thay vì chỉ vá víu cục bộ ở switch biên.
+* **Phương án khắc phục (Đã thực hiện):** 
+  1. Loại bỏ Silent Fallback: Trong `flow_manager.py`, nếu `match_fields is None`, hàm từ chối thực thi và log lỗi ngữ cảnh rõ ràng.
+  2. Bổ sung hàm `extract_elephant_flow_match` trong `routes.py` trích xuất động 5-tuple từ danh sách `top_flows` để thực hiện Selective Elephant Flow Steering cho `AUTO_AI`. Với `BASELINE_1`, caller chủ động truyền rõ ràng `match_fields={"in_port": 1}` theo đúng bản chất thô sơ của Least-Loaded.
+  3. Bổ sung cơ chế `delete_reroute_path` khi `RESTORE` và fail-safe cleanup dọn sạch zombie flow rules.
+
+##### 3.3. Vi phạm OpenFlow 1.3 Bitwise Cookie Matching: `cookie_mask = 1` Gây Xóa Nhầm Toàn Bộ Flow Mặc Định (cookie=0)
+* **Vị trí vi phạm:** [flow_manager.py#L77, L133](file:///home/pbl4/PBL4/controller/flow_manager.py#L77)
+* **Đoạn mã vi phạm:**
+  ```python
+  payload: Dict[str, Any] = {
+      "dpid": dpid_int,
+      "cookie": 100,
+      "cookie_mask": 1,  # LỖI BITWISE MASK OPENFLOW 1.3!
+      ...
+  }
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Trong OpenFlow 1.3, khi xóa flow theo cookie, switch so khớp: `(flow.cookie & cookie_mask) == (cookie & cookie_mask)`.
+  * Với `cookie = 100` ($0b1100100$) và `cookie_mask = 1`, giá trị so sánh là `100 & 1 = 0`.
+  * Do đó, mọi flow có cookie số chẵn (kể cả flow định tuyến mặc định của Ryu có `cookie = 0`) đều thỏa mãn `0 & 1 == 0`!
+  * Hậu quả: Khi phát lệnh gỡ flow bẻ tuyến hoặc dọn dẹp, lệnh này xóa sạch sành sanh toàn bộ flow table của switch kể cả flow định tuyến mặc định, làm sập mạng toàn diện!
+* **Phương án khắc phục (Đã thực hiện):** Cấu hình `cookie_mask = 0xFFFFFFFFFFFFFFFF` (mặt nạ 64-bit toàn 1) để khớp chính xác tuyệt đối duy nhất `cookie = 100`.
+
+##### 3.4. Vi phạm Principle VIII.2 & IX.3: `_parse_dpid_int` Nuốt Lỗi và Fallback Sang `dpid = 0`
+* **Vị trí vi phạm:** [flow_manager.py#L31-L38](file:///home/pbl4/PBL4/controller/flow_manager.py#L31-L38)
+* **Đoạn mã vi phạm:**
+  ```python
+  try:
+      _, dpid_int, _ = ControllerMonitor._parse_dpid(dpid)
+      ...
+  except Exception as e:
+      logger.error(...)
+      return 0  # SILENT FALLBACK SANG 0!
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Khi caller truyền một DPID không tồn tại (ví dụ `"s99"`), hàm nuốt lỗi và trả về `0`. Caller không bắt được lỗi mà tiếp tục đóng gói payload gửi HTTP request tới Ryu với `dpid: 0`.
+* **Phương án khắc phục (Đã thực hiện):** `_parse_dpid_int` ném `ValueError` ngay khi `dpid_int <= 0`, giúp caller fail-fast và từ chối thực thi ngay từ đầu.
+
+##### 3.5. Vi phạm Principle X (SSOT): Hardcode URL Ryu Controller Trong `FlowManager.__init__`
+* **Vị trí vi phạm:** [flow_manager.py#L23](file:///home/pbl4/PBL4/controller/flow_manager.py#L23)
+* **Đoạn mã vi phạm:**
+  ```python
+  def __init__(self, ryu_base_url: str = "http://localhost:8080"):
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Phá vỡ vai trò Single Source of Truth của `network/config.py` (nơi đã khai báo `RYU_REST_URL`).
+* **Phương án khắc phục (Đã thực hiện):** Đã import `RYU_REST_URL` từ `network.config` làm giá trị mặc định cho `FlowManager`.
+
+##### 3.6. Rủi ro Định tuyến Bất đối xứng (Asymmetric Routing) tác động từ backend_ai/api/routes.py
+Bản chất tác động:
+File routes.py chỉ ra lệnh cho flow_manager bẻ tuyến tại 2 switch biên chi nhánh s12 và s14.
+Chiều đi (Site 
+→
+→ Data Center): Gói tin đi qua switch s12 
+→
+→ bị bẻ ra cổng 4 (WAN3 Backup s17) 
+→
+→ Core s7 
+→
+→ Server Data Center.
+Chiều về (Data Center 
+→
+→ Site): Gói tin trả lời (TCP ACK / Reply) từ Data Center đi vào Core Switch s7. Vì routes.py không can thiệp nắn luồng trên Core Switch s7, Ryu Controller vẫn dùng giải thuật Dijkstra theo Cost tĩnh ban đầu (ryu_app.py) 
+→
+→ s7 đẩy gói tin trả về qua WAN2 Primary (50M đang nghẽn)!
+Hậu quả: Chiều đi chạy qua WAN3, chiều về chạy qua WAN2, gây lệch số liệu telemetry và đo đạc RTT / Packet Loss bị méo mó.
+Khuyến nghị kiến trúc: Khi cần nắn luồng đối xứng hoàn toàn, routes.py cần gọi reroute_path trên cả Switch Core s7/s8 (cổng 6 nối WAN3) cho chiều ngược lại.
 
 ---
 
@@ -539,7 +605,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Switch `s13` là Access Switch của Site B (chỉ nối với host `h_b1`, `h_b2`, `h_traf_b` và nối lên `s14`), không hề có kết nối trực tiếp vào các switch WAN (`s15`, `s16`, `s17`).
   * Switch biên thực sự của Site B là `s14` (`s_edge_b`).
   * Khai báo sai trong `config.py` làm cho lập trình viên Backend phải hardcode `dpid="14"` trong `routes.py`, tạo ra sự bất nhất (inconsistency) giữa các tầng và phá vỡ vai trò Single Source of Truth của `config.py`.
-* **Phương án khắc phục:** Sửa ngay `EDGE_SWITCH_B = "s14"` trong `network/config.py` để đồng bộ hoàn toàn với `topo_v1.py` và `topology_metadata.json`.
+* **Phương án khắc phục (Đã thực hiện):** Đã sửa `EDGE_SWITCH_B = "s14"` trong `network/config.py` để đồng bộ hoàn toàn với `topo_v1.py` và `topology_metadata.json`.
 
 ---
 

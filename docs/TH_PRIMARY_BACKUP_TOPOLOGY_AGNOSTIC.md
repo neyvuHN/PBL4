@@ -1,0 +1,183 @@
+# Phân Tích & Kế Hoạch Tái Cấu Trúc Toàn Diện: Xóa Bỏ `PRIMARY` / `BACKUP` Hướng Tới Kiến Trúc Đa Đường Động (Topology-Agnostic $N$-Path Architecture)
+
+> **Tài liệu tham chiếu:** Hiến pháp dự án [`.specify/memory/constitution.md`](../.specify/memory/constitution.md) (Version 1.6.0 — **Principle VIII, IX, X, XI**)  
+> **Cập nhật lần cuối:** 2026-11-19 (Sau khi merge nhánh `origin/feat/traffic-orchestration` và `origin/Huyen-dev`)
+
+---
+
+## 1. Giải Đáp Học Thuật & Kiến Trúc: Đa Đường ($N$-Path) Trên Cả 3 Thuật Toán
+
+### 1.1. Có phải chỉ thuật toán Cost-Based mới đáp ứng được Topology có nhiều đường Backup, còn 2 thuật toán kia thì không?
+👉 **KHÔNG PHẢI. Cả 3 thuật toán đều hoàn toàn hoạt động được trên bất kỳ Topology nào có $N$ đường kết nối ($N \ge 1$).**
+
+Sự khác biệt giữa 3 thuật toán **không nằm ở số lượng đường mà chúng hỗ trợ**, mà nằm ở **hàm mục tiêu (Objective Function)** dùng để chọn ra đường đi từ tập các đường khả dụng $\mathcal{P} = \{P_1, P_2, \dots, P_N\}$:
+
+| Thuật toán | Công thức chọn đường trên tập $N$ đường $\mathcal{P}$ | Đặc điểm & Phản ứng khi có nhiều đường truyền |
+| :--- | :--- | :--- |
+| **1. Baseline 0**<br/>*(Static OSPF Dijkstra)* | $$P^* = \arg\min_{p \in \mathcal{P}} \sum_{(u,v) \in p} \frac{\text{BW}_{\text{ref}}}{\text{BW}_{(u,v)}}$$ | - Tính tổng chi phí OSPF tĩnh cho toàn bộ $N$ đường và luôn chọn 1 đường có chi phí tĩnh nhỏ nhất (`default_path_id`).<br/>- **Khi nghẽn:** Tuyệt đối không bẻ tuyến (chấp nhận rớt gói).<br/>- **Khi đứt cáp vật lý (Link Down):** Dijkstra tự động chạy lại trên đồ thị còn lại và chọn đường tốt tiếp theo trong $N-1$ đường. |
+| **2. Baseline 1**<br/>*(Least-Loaded Dynamic)* | $$P^* = \arg\min_{p \in \mathcal{P}} \left( \max_{(u,v) \in p} U_{(u,v)} \right)$$ | - Duyệt qua toàn bộ $N$ đường ứng viên và chọn đường có **mức sử dụng tải tại nút thắt cổ chai thấp nhất** ($U_p$ nhỏ nhất); nếu hòa nhau thì ưu tiên đường có băng thông dư (Residual BW) lớn nhất.<br/>- **Hạn chế:** Chỉ nhìn vào 1 chiều duy nhất là tải băng thông ($U_p$), bị "mù" về độ trễ ($D_p$) và tỷ lệ mất gói ($L_p$). Nếu một đường trong $N$ đường đang rảnh 0% tải nhưng bị suy hao cáp (rớt gói 20%) hoặc độ trễ cực cao, Baseline 1 vẫn chọn đường đó. |
+| **3. Proposed Method**<br/>*(Cost-Based Smart Orchestration)* | $$P^* = \arg\min_{p \in \mathcal{P}} \left( \alpha U_p + \beta D'_p + \gamma L_p \right)$$ | - Đánh giá toàn diện cả 3 chiều trên tập $N$ đường: **Tải nút thắt ($U_p$) + Độ trễ chuẩn hóa ($D'_p$) + Tỷ lệ mất gói tích lũy ($L_p$)**.<br/>- Kết hợp **Selective Elephant Flow Rerouting**: Chỉ bóc tách riêng luồng voi (Elephant Flow 5-tuple) chuyển sang đường $P^*$ có $\text{Cost}(P^*)$ thấp nhất, giữ nguyên các luồng nhỏ (Mice Flows) trên đường cũ. |
+
+---
+
+## 2. Phát Hiện Quan Trọng Sau Khi Rà Soát Code Mới Merge (`30db627` & `80ab07b`)
+
+Sau khi rà soát lại toàn bộ mã nguồn vừa được pull và merge từ nhánh `origin/feat/traffic-orchestration` (`30db627`) và `origin/Huyen-dev` (`423eb42` $\rightarrow$ `80ab07b`), có **4 điểm thay đổi lớn** so với trạng thái trước khi merge:
+
+### 2.1. Điểm tích cực: Tầng `controller/routing/` đã có sẵn 3 Strategy hoàn toàn không phụ thuộc `PRIMARY` / `BACKUP`
+Nhánh `feat/traffic-orchestration` đã bổ sung hoàn chỉnh 3 class chiến lược trong thư mục `controller/routing/`:
+1. [`controller/routing/dijkstra.py`](../controller/routing/dijkstra.py) (`DijkstraRoutingStrategy`)
+2. [`controller/routing/least_loaded.py`](../controller/routing/least_loaded.py) (`LeastLoadedRoutingStrategy`)
+3. [`controller/routing/cost_based.py`](../controller/routing/cost_based.py) (`CostBasedRoutingStrategy`)
+
+Cả 3 file này đều tìm tập đường đi ứng viên bằng thuật toán duyệt đồ thị BFS (`get_candidate_paths` với điều kiện loop-free và `len(path) <= shortest_len + max_extra_hops`) trực tiếp từ `context.links` mà **không hề sử dụng bất kỳ chuỗi `"PRIMARY"` hay `"BACKUP"` nào**. Đây là nền tảng lý tưởng để đồng bộ sang Backend AI.
+
+### 2.2. Tình trạng Ryu Controller & Thống nhất phạm vi xử lý
+* Ở commit `423eb42` (`fix: ryu_app.py & delete ryu_app_strategy`), toàn bộ file `controller/ryu_app_strategy.py` đã bị xóa để thống nhất chạy duy nhất qua [`controller/ryu_app.py`](../controller/ryu_app.py).
+* **Quyết định thống nhất:** **Tuyệt đối KHÔNG merge ngược 373 dòng code cũ từ `ryu_app_strategy.py` vào `ryu_app.py`**. File `ryu_app.py` hiện tại đã được dọn sạch các mã nguồn rác và không còn vi phạm `constitution.md`. Phần tinh chỉnh và hoàn thiện logic nội bộ của Ryu Controller sẽ do bạn trong nhóm đảm nhiệm riêng để đảm bảo tuân thủ tuyệt đối các nguyên tắc của `constitution.md`.
+* Dự án tập trung giải quyết bài toán cốt lõi: **Xóa bỏ hoàn toàn tư duy nhị phân `PRIMARY` / `BACKUP`** trên toàn bộ hệ thống (Metadata, Topology Service, Policy Engine, REST API Routes, Schemas, Telemetry Client, Scenario Engine, và Frontend).
+
+### 2.3. File `backend_ai/services/path_tracer.py` đã được gỡ bỏ
+* File `backend_ai/services/path_tracer.py` (nơi trước đây chứa dòng hardcode `is_backup = "s17" in path_nodes` và `active_path == "BACKUP"`) đã được xóa khỏi `backend_ai/services/` và chuyển vào thư mục tạm `backup/path_tracer.py`.
+* [`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py) hiện chỉ lấy tuyến thực tế từ Ryu REST API `/v1.0/topology/active_routes` (đúng Principle VIII).
+* Tuy nhiên, file unit test cũ [`tests/test_path_tracer.py`](../tests/test_path_tracer.py) vẫn đang import `backend_ai.services.path_tracer`, gây lỗi `ModuleNotFoundError` khi chạy test suite.
+
+### 2.4. Hai điểm trong code mới merge cần chuẩn hóa theo Principle XI
+1. **Trong [`tests/run_tri_algorithm_benchmark.py`](../tests/run_tri_algorithm_benchmark.py) (dòng 34–39):** Đang gán tạm `bl1.link_delays = {(12, 16): 10.0, (16, 7): 10.0, ...}` vì [`controller/ryu_app.py`](../controller/ryu_app.py) chưa có đoạn nạp `self.link_delays` và `self.link_capacities` từ `topology_metadata.json`. Khi hợp nhất logic nạp `link_delays` và `link_capacities` từ `30db627` vào `ryu_app.py`, đoạn hardcode trong benchmark này sẽ được xóa bỏ.
+2. **Trong hàm `_reroute_elephant_flow` (từ commit `30db627`):** Khi cài đặt FlowMod `priority=20` cho luồng voi trên `new_path`, code mới chỉ cài chiều đi (Forward: `src_dpid` $\rightarrow$ `dst_dpid`), chưa cài chiều về đối xứng (Reverse: `dst_dpid` $\rightarrow$ `src_dpid` với cặp IP nguồn/đích đảo ngược). Khi đưa vào `ryu_app.py`, cần cài đặt đối xứng cả 2 chiều theo **Principle XI.3**.
+
+---
+
+## 3. Danh Sách Toàn Bộ Các File Đang Kiểm Tra Điều Kiện `PRIMARY` / `BACKUP` & Lý Do
+
+Hiện tại trong dự án có **27 files đang hoạt động** sử dụng trực tiếp tư duy nhị phân `PRIMARY` / `BACKUP`, được chia thành 5 tầng kiến trúc:
+
+### 3.1. Tầng Cấu hình & Metadata (2 files)
+1. **[`network/config.py`](../network/config.py) (dòng 103–141)**:
+   - **Đang làm gì:** Định nghĩa hằng số `PRIMARY_PATH_PORT`, `BACKUP_PATH_PORT`, `PRIMARY_WAN_SWITCH = "s16"`, `BACKUP_WAN_SWITCH = "s17"`, `WAN2_PATH_B_BW_MBPS`, `WAN3_BACKUP_BW_MBPS`.
+   - **Tại sao lại làm vậy:** Ban đầu dự án được thiết kế xoay quanh kịch bản cố định 1 đường chính (`s16`) và 1 đường phụ (`s17`), nên gom thành hằng số để các module khác import.
+2. **[`backend_ai/config/topology_metadata.json`](../backend_ai/config/topology_metadata.json) (dòng 400–763)**:
+   - **Đang làm gì:** Gán thuộc tính `"role": "WAN2_PRIMARY"`, `"role": "WAN3_BACKUP"`, `"role": "WAN_PRIMARY_A"`, `"role": "WAN_BACKUP"` trên các liên kết.
+   - **Tại sao lại làm vậy:** Dùng từ khóa tĩnh để đánh dấu đường nào là chính, đường nào là dự phòng thay vì để thuật toán tự suy ra từ trọng số đồ thị.
+
+### 3.2. Tầng Ra Quyết Định & Điều Phối Backend AI (3 files)
+3. **[`backend_ai/decision/policy.py`](../backend_ai/decision/policy.py) (dòng 48–85)**:
+   - **Đang làm gì:** Hàm `evaluate()` kiểm tra cứng:
+     - `if max_bw >= self.surge_threshold_mbps and current_path == "PRIMARY": return "REROUTE", {"target_path": "BACKUP", "target_port": BACKUP_PATH_PORT}`
+     - `if max_bw < self.restore_threshold_mbps and current_path == "BACKUP": return "RESTORE", {"target_path": "PRIMARY", "target_port": PRIMARY_PATH_PORT}`
+   - **Tại sao lại làm vậy:** Được thiết kế dưới dạng **Máy trạng thái nhị phân 2 nấc (2-State Toggle)**, chỉ biết chuyển đổi qua lại giữa 2 nhãn `"PRIMARY"` và `"BACKUP"`.
+4. **[`backend_ai/api/routes.py`](../backend_ai/api/routes.py) (dòng 122–469)**:
+   - **Đang làm gì:** Dùng biến `system_state["active_path"] = "PRIMARY"` hoặc `"BACKUP"`. Khi `apply_path_steering("PRIMARY")` thì gỡ bỏ flow reroute; khi `apply_path_steering("BACKUP")` thì cài đặt flow reroute.
+   - **Tại sao lại làm vậy:** Gộp chung "tên đường đang chạy" và "trạng thái đã bẻ tuyến hay chưa" vào cùng 1 chuỗi nhị phân `"PRIMARY"` / `"BACKUP"`.
+5. **[`backend_ai/schemas.py`](../backend_ai/schemas.py) (dòng 16, 69, 74–75)**:
+   - **Đang làm gì:** Định nghĩa trường `active_path: str = "PRIMARY"`, `primary_capacity_mbps`, `backup_capacity_mbps`.
+   - **Tại sao lại làm vậy:** Khóa cứng cấu trúc JSON trả về cho Web UI theo 2 đường chính/phụ.
+
+### 3.3. Tầng Dịch Vụ Đồ Thị & Flow Manager (2 files)
+6. **[`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py) (dòng 563–825)**:
+   - **Đang làm gì:**
+     - Quét chữ `"backup"` trong `label` hoặc `role` của node/link để gán `state = "REROUTED_BACKUP"` (màu cam) hoặc `"NORMAL_PRIMARY"` (màu xanh).
+     - Hàm `get_path_steering_plan(target_path)` tìm các liên kết có `role` chứa chữ `"BACKUP"` hoặc `"PRIMARY"`.
+   - **Tại sao lại làm vậy:** Dựa vào nhãn chữ trong metadata để tô màu đường đi trên giao diện và tìm cổng switch bẻ tuyến.
+7. **[`controller/flow_manager.py`](../controller/flow_manager.py)**:
+   - **Đang làm gì:** Trong docstring và comment mô tả việc nắn luồng sang đường dự phòng (Backup) và khôi phục về đường chính (Primary).
+   - **Tại sao lại làm vậy:** Giải thích ngữ cảnh sử dụng của hàm `reroute_path()` và `delete_reroute_path()`.
+
+### 3.4. Tầng Thu Thập Telemetry & Kịch Bản Mininet (2 files)
+8. **[`controller/client.py`](../controller/client.py) (dòng 86–200)**:
+   - **Đang làm gì:** Chia danh sách cổng WAN thành 2 tập `port_mapping["PRIMARY"]` và `port_mapping["BACKUP"]`. Trong `detect_active_path_profile()`, kiểm tra `prof["is_backup"]` để trả về chuỗi `"BACKUP"` hoặc `"PRIMARY"`.
+   - **Tại sao lại làm vậy:** Để lọc tập cổng switch cần lấy số đo `port_stats` theo nhánh WAN đang hoạt động.
+9. **[`network/scenario_engine.py`](../network/scenario_engine.py) (dòng 47, 328–347, 628)**:
+   - **Đang làm gì:** Hàm `_determine_active_path()` kiểm tra xem `PRIMARY_WAN_SWITCH` (`s16`) có nằm trong `modified_links` (bị cắt cáp) hoặc lưu lượng vượt ngưỡng không để trả về `"BACKUP"` hoặc `"PRIMARY"`.
+   - **Tại sao lại làm vậy:** Mô phỏng trạng thái tuyến khi chạy kịch bản ở chế độ `dry_run`.
+
+### 3.5. Tầng Giao Diện Người Dùng Frontend (15 files) & Unit Tests (3 files)
+10. **15 files trong `frontend/src/`** (`TopologyCanvas.tsx`, `DeviceUtilizationTable.tsx`, `SdnControlView.tsx`, `TrafficEngineeringView.tsx`, `ManualOrchestrationView.tsx`, `Header.tsx`, `SettingsModal.tsx`, `SettingsView.tsx`, `DeviceInventoryView.tsx`, `DeviceHeatmap.tsx`, `page.tsx`, `route.ts`, `simulator.ts`, `defaultTopology.ts`, `constants.ts`):
+    - **Đang làm gì:** Kiểm tra `activePath === 'PRIMARY'` hoặc `'BACKUP'` để đổi màu badge, chọn công suất mẫu số (`primaryCapacity` vs `backupCapacity`), và hiển thị trạng thái.
+    - **Tại sao lại làm vậy:** Giao diện Dashboard ban đầu được thiết kế cố định cho kịch bản đối chứng 2 đường.
+11. **3 files trong `tests/`** (`test_topology_service.py`, `test_flow_manager.py`, và file cũ `test_path_tracer.py`):
+    - **Đang làm gì:** Kiểm tra assert với các giá trị `"PRIMARY"`, `"BACKUP"`, `"NORMAL_PRIMARY"`, `"REROUTED_BACKUP"`.
+
+---
+
+## 4. Kế Hoạch Chỉnh Sửa Toàn Bộ Dự Án (6 Phases)
+
+Để xóa bỏ hoàn toàn sự phụ thuộc vào `PRIMARY` / `BACKUP` và đảm bảo tuân thủ tuyệt đối **Principle XI (Topology-Agnostic Zero-Code-Modification Architecture)** trong [`.specify/memory/constitution.md`](../.specify/memory/constitution.md), dự án sẽ được tái cấu trúc theo **6 Phases** dưới đây:
+
+```mermaid
+flowchart TD
+    P1["Phase 1: Chuẩn hóa Metadata & Config<br/>Loại bỏ hằng số & role PRIMARY/BACKUP cứng"] --> P2["Phase 2: Dynamic Multi-Path Discovery<br/>Tự động tìm default_path_id & candidate_paths từ đồ thị"]
+    P2 --> P3["Phase 3: Multi-Path Policy & Steering API<br/>Tách active_path_id và routing_state (DEFAULT / STEERED)"]
+    P3 --> P4["Phase 4: Telemetry Client & Scenario Engine<br/>Đo đạc theo path_id động trên đồ thị"]
+    P4 --> P5["Phase 5: Frontend UI Động<br/>Render danh sách tuyến & trạng thái từ API"]
+    P5 --> P6["Phase 6: Unit Tests & Arbitrary Topology Proof<br/>Kiểm thử với cả Topo hiện tại và Topo mới bất kỳ"]
+```
+
+---
+
+### Phase 1: Chuẩn Hóa Cấu Hình & Metadata (`topology_metadata.json`, `network/config.py`)
+**Mục tiêu:** Loại bỏ các nhãn và hằng số gắn cứng với mô hình 2 đường Primary/Backup.
+1. **[`backend_ai/config/topology_metadata.json`](../backend_ai/config/topology_metadata.json)**:
+   - Thay các nhãn `"WAN2_PRIMARY"`, `"WAN3_BACKUP"` bằng định danh trung tính mô tả đúng liên kết vật lý hoặc phân đoạn trung chuyển (ví dụ `"role": "WAN_TRANSIT"` hoặc lấy trực tiếp từ `type: "wan"` của switch kết nối), dựa hoàn toàn vào thuộc tính vật lý `bandwidth` và `delay` trong `link_profiles`.
+2. **[`network/config.py`](../network/config.py)**:
+   - Loại bỏ sự phụ thuộc vào `PRIMARY_PATH_PORT`, `BACKUP_PATH_PORT`, `PRIMARY_WAN_SWITCH`, `BACKUP_WAN_SWITCH` trong logic điều phối.
+
+---
+
+### Phase 2: Nâng Cấp Engine Đồ Thị Đa Đường Động (`topology_service.py`)
+**Mục tiêu:** Tự động khám phá mọi tuyến đường trung chuyển từ đồ thị mà không cần sửa code khi thay đổi topology.
+1. **Hàm `discover_transit_paths()` trong [`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py)**:
+   - Tự động quét đồ thị liên kết từ `topology_metadata.json` để tìm toàn bộ các tuyến trung chuyển khả dụng ($P_1, P_2, \dots, P_N$). Mỗi tuyến được định danh bởi `path_id` (ví dụ ID của switch trung chuyển: `"s15"`, `"s16"`, `"s17"`, hoặc bất kỳ switch nào trong topology mới) kèm theo:
+     - `capacity_mbps`: Băng thông thắt cổ chai của tuyến.
+     - `base_delay_ms`: Tổng độ trễ danh định của tuyến.
+     - `ospf_cost`: Tổng chi phí OSPF tĩnh của tuyến.
+     - `forward_rules`: Danh sách các cặp `(edge_dpid, target_port)` ở chiều đi.
+     - `reverse_rules`: Danh sách các cặp `(core_dpid, target_port)` ở chiều về.
+2. **Tự động xác định `default_path_id`**:
+   - Tuyến có `ospf_cost` nhỏ nhất (hoặc `capacity_mbps` lớn nhất khi hòa) được tự động chọn làm `default_path_id` (thay thế hoàn toàn cho nhãn `"PRIMARY"` thủ công).
+3. **Cập nhật `get_path_steering_plan(target_path_id)`**:
+   - Nhận vào một `target_path_id` bất kỳ trong tập `candidate_paths`, trả về `forward_rules` và `reverse_rules` tương ứng của tuyến đó.
+4. **Trạng thái hiển thị luồng (`active_flow_paths`)**:
+   - So sánh đường đi thực tế của luồng với `default_path_id`: nếu trùng với `default_path_id` thì gán trạng thái `"DEFAULT_PATH"`, nếu đã được bẻ sang tuyến khác thì gán `"STEERED_PATH"`.
+
+---
+
+### Phase 3: Nâng Cấp Bộ Chọn Đường Đa Tuyến & API Điều Phối (`policy.py`, `routes.py`, `schemas.py`)
+**Mục tiêu:** Thay thế máy trạng thái 2 nấc (`PRIMARY`/`BACKUP`) bằng bộ chọn đường đa mục tiêu trên $N$ đường.
+1. **[`backend_ai/decision/policy.py`](../backend_ai/decision/policy.py)**:
+   - Tách rõ trạng thái:
+     - `active_path_id`: Định danh tuyến hiện tại (mặc định khởi tạo bằng `default_path_id`).
+     - `routing_state`: `"DEFAULT"` (đang ở tuyến mặc định) hoặc `"STEERED"` (đang bẻ tuyến).
+   - Khi tải hiện tại hoặc tải AI dự báo trên `active_path_id` vượt ngưỡng `active_path_capacity * surge_threshold_ratio`:
+     - Duyệt tập `candidate_paths` (loại trừ tuyến đang nghẽn), chấm điểm từng tuyến theo thuật toán đang chọn:
+       - Chế độ `AUTO_AI` / `COST_BASED`: Chọn tuyến có $\text{Cost}(p) = \alpha U_p + \beta D'_p + \gamma L_p$ nhỏ nhất.
+       - Chế độ `BASELINE_1`: Chọn tuyến có $U_p$ nhỏ nhất.
+     - Trả về hành động `"REROUTE"` cùng `target_path_id = best_candidate.id`.
+   - Khi tải giảm xuống dưới ngưỡng an toàn `restore_threshold` và `active_path_id != default_path_id`:
+     - Trả về hành động `"RESTORE"` về `target_path_id = default_path_id`.
+2. **[`backend_ai/api/routes.py`](../backend_ai/api/routes.py) & [`backend_ai/schemas.py`](../backend_ai/schemas.py)**:
+   - Cập nhật `system_state` lưu `active_path` theo `path_id` động và bổ sung `routing_state` (`"DEFAULT"` | `"STEERED"` | `"IDLE"`), `available_paths` (danh sách toàn bộ các tuyến khám phá được từ đồ thị cùng thông số `capacity_mbps`, `delay_ms`).
+
+---
+
+### Phase 4: Nâng Cấp Telemetry Client & Scenario Engine (`controller/client.py`, `network/scenario_engine.py`)
+1. **[`controller/client.py`](../controller/client.py)**:
+   - Thay vì gom cổng vào 2 tập cố định `port_mapping["PRIMARY"]` và `port_mapping["BACKUP"]`, ánh xạ động danh sách cổng theo từng `path_id` trong `wan_profiles`.
+   - Hàm `detect_active_path_profile()` trả về trực tiếp `path_id` thực tế mà luồng đang đi qua (hoặc `"IDLE"` khi không có luồng).
+2. **[`network/scenario_engine.py`](../network/scenario_engine.py)**:
+   - Trong chế độ `dry_run`, xác định tuyến mặc định và tuyến thay thế động từ cấu hình đồ thị thay vì kiểm tra cứng `PRIMARY_WAN_SWITCH`.
+
+---
+
+### Phase 5: Đồng Bộ Frontend Dashboard Động (`frontend/src/...`)
+1. Thay thế các phép kiểm tra cứng `activePath === 'PRIMARY'` / `'BACKUP'` hoặc `node.id.includes('17')` trong các component Frontend bằng dữ liệu động từ API:
+   - Sử dụng `routing_state === 'STEERED'` (hoặc `flow.state === 'STEERED_PATH'`) để hiển thị màu cam cảnh báo khi bẻ tuyến và màu xanh khi ở tuyến mặc định (`'DEFAULT'`).
+   - Lấy dung lượng đường truyền (`active_path_capacity_mbps`) và danh sách thiết bị/đường truyền trực tiếp từ phản hồi của Backend API.
+
+---
+
+### Phase 6: Cập Nhật Unit Tests & Kiểm Chứng Tính Tổng Quát (`tests/...`)
+1. Cập nhật các bài test trong `tests/test_topology_service.py`, `tests/test_flow_manager.py`, `tests/test_baseline_controller.py`, `tests/test_baseline_least_loaded.py`, `tests/test_cost_based_routing.py`.
+2. **Bổ sung bài test kiểm chứng Nguyên tắc XI (Arbitrary Topology Proof Test)**:
+   - Tạo một cấu hình đồ thị hoàn toàn mới trong test (ví dụ: 4 đường trung chuyển song song với các switch mang ID mới `s101`, `s102`, `s103`, `s104`, các băng thông `100M`, `40M`, `25M`, `10M`).
+   - Chứng minh hệ thống tự động tìm ra `default_path_id = "s101"`, tự động bẻ tuyến đối xứng 2 chiều sang `"s102"` khi `"s101"` nghẽn, và tự động nhảy sang `"s103"` nếu `"s102"` bị rớt gói cao — **mà không cần sửa bất kỳ dòng code nào của hệ thống**.

@@ -144,13 +144,14 @@ Trong quá trình rà soát chi tiết toàn diện Tầng 2, chúng tôi phát 
 * **Phân tích kỹ thuật & Hậu quả:** Khi Ryu mất kết nối, Backend reset bandwidth và loss về 0 nhưng giữ nguyên `latency_ms`. Điều này khiến UI hiển thị độ trễ cũ (stale metrics) hoặc số 10.0 ms giả định.
 * **Phương án khắc phục:** Reset `system_state["latency_ms"] = 0.0` (hoặc `None`) khi mất kết nối.
 
-##### 1.4. Vi phạm Principle I & VIII.1: Hardcoded Routing Switch DPID & Ports (Xung Đột Với network/config.py)
-* **Vị trí vi phạm:** [routes.py#L25-L38](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L25-L38) đối chiếu với [config.py#L140-L141](file:///home/pbl4/PBL4/network/config.py#L140-L141)
+##### 1.4. Vi phạm Principle I, VIII.1 & X: Hardcoded Switch DPID, Thiếu match_fields Gây Bẻ Cả Cổng (Coarse Aggregate Steering)
+* **Vị trí vi phạm:** [routes.py#L25-L38](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L25-L38) đối chiếu với [config.py#L140-L141](file:///home/pbl4/PBL4/network/config.py#L140-L141) và [flow_manager.py#L40-L55](file:///home/pbl4/PBL4/controller/flow_manager.py#L40-L55)
 * **Đoạn mã vi phạm:**
   ```python
   # Trong routes.py:
   def apply_path_steering(target_path: str) -> None:
       target_port = BACKUP_PATH_PORT if target_path == "BACKUP" else PRIMARY_PATH_PORT
+      # LỖI: Không truyền match_fields, gọi trực tiếp target_port
       ok_a = flow_manager_instance.reroute_path(dpid="12", target_port=target_port)
       ok_b = flow_manager_instance.reroute_path(dpid="14", target_port=target_port)
   
@@ -159,10 +160,14 @@ Trong quá trình rà soát chi tiết toàn diện Tầng 2, chúng tôi phát 
   EDGE_SWITCH_B = "s13"         # Edge Switch B (Remote Site B Gateway)
   ```
 * **Phân tích kỹ thuật & Hậu quả:** 
-  * DPID switch biên bị gán cứng là `"12"` và `"14"`.
+  * **Thiếu `match_fields` gây gãy logic Elephant Flow Steering:** Hàm `apply_path_steering` gọi `reroute_path` mà hoàn toàn bỏ trống `match_fields`. Hệ quả là `flow_manager.py` tự động kích hoạt fallback ngầm `match = {"in_port": 1}`. Điều này khiến cho toàn bộ lưu lượng của cổng 1 (kể cả Web, ERP, DNS, VoIP) bị bẻ sạch sang đường Backup, đi ngược lại hoàn toàn với nguyên lý *"chỉ bẻ riêng luồng voi (Elephant Flow), giữ luồng nhỏ ở lại"* của giải thuật Cost-based/AI.
+  * **Hardcode DPID switch biên:** DPID switch biên bị gán cứng là `"12"` và `"14"`.
   * Có sự **xung đột mâu thuẫn trực tiếp (Inconsistency)** giữa `network/config.py` và `backend_ai/api/routes.py`: Trong khi file cấu hình chuẩn mạng khai báo switch biên Site B là `s13`, thì code điều khiển bẻ tuyến ở Backend lại hardcode `dpid="14"`. Hậu quả là lệnh Flow Mod nắn luồng có thể bị đẩy sai thiết bị hoặc bỏ sót switch biên thực sự!
   * Ngoài ra, khi mở rộng thêm các Edge Switch khác kết nối vào WAN (ví dụ `s11`), hàm này hoàn toàn không thể nắn luồng cho các switch đó.
-* **Phương án khắc phục:** Tra cứu danh sách Edge switches động từ `topology_metadata.json` hoặc import trực tiếp `EDGE_SWITCH_A`, `EDGE_SWITCH_B` từ `network/config.py`, loại bỏ hoàn toàn các chuỗi gán cứng `"12"`, `"14"`.
+* **Phương án khắc phục (Đã thực hiện):** 
+  1. Đã nâng cấp `apply_path_steering` nhận tham số `match_fields: Optional[Dict[str, Any]] = None` và tích hợp hàm `extract_elephant_flow_match()` để trích xuất 5-tuple của luồng nặng nhất từ `top_flows` trong telemetry cho chế độ AUTO_AI.
+  2. Đã import trực tiếp `EDGE_SWITCH_A` (`s12`), `EDGE_SWITCH_B` (`s14`) từ `network/config.py`, xóa bỏ hoàn toàn các chuỗi hardcode `"12"`, `"14"`. Đồng thời tích hợp cơ chế xóa flow khi RESTORE (`delete_reroute_path`) và dọn dẹp Zombie state khi reconnect.
+
 
 ##### 1.5. Vi phạm Principle VIII.3 & II: Tự Chế Công Thức Tính Mất Gói Giả Lập (Synthetic Congestion Loss)
 * **Vị trí vi phạm:** [routes.py#L104-L105](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L104-L105)
