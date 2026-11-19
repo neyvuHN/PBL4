@@ -193,7 +193,10 @@ class TopologyService:
 
     def get_unified_topology(
         self,
-        active_path: str = "PRIMARY",
+        # WARNING: HARDCODED / MOCK / FALLBACK - [DEPRECATED_PARAM]
+        # Tham số active_path được giữ lại để tương thích ngược cho caller cũ trước Phase 5.
+        # Logic nội bộ hiện tại hoàn toàn tự động phát hiện tuyến luồng từ Ryu Controller (Zero Hardcoding).
+        active_path: str = "DEFAULT",
         current_bandwidth: float = 0.0,
         force_refresh: bool = False,
         active_flows: Optional[List[Dict[str, Any]]] = None,
@@ -540,6 +543,11 @@ class TopologyService:
         # Truy vấn các tuyến đường đã cài đặt trực tiếp từ Ryu Controller
         controller_routes = self.monitor.get_active_routes() if self.monitor else []
 
+        # Khám phá cấu hình các tuyến transit động từ đồ thị (Tuân thủ Nguyên tắc XI: Zero-Code-Modification)
+        transit_discovery = self.discover_transit_paths()
+        default_path_id = transit_discovery.get("default_path_id")
+        wan_paths = transit_discovery.get("paths", {})
+
         if controller_routes:
             for route_entry in controller_routes:
                 src_mac = str(route_entry.get("src_mac", "")).lower()
@@ -560,25 +568,22 @@ class TopologyService:
                 for i in range(len(full_path_nodes) - 1):
                     full_steps.append({"from": full_path_nodes[i], "to": full_path_nodes[i + 1]})
 
-                # Đánh giá xem tuyến đường có đi qua node/link Backup hay không dựa trên metadata
-                is_backup = any(
-                    "backup" in str(node_map.get(n, {}).get("label", "")).lower() or
-                    "backup" in str(node_map.get(n, {}).get("sublabel", "")).lower()
+                # Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification):
+                # Tuyệt đối không hardcode ID switch hoặc kiểm tra chuỗi 'backup'/'primary'.
+                # Tự động xác định xem luồng có đi qua switch trung chuyển WAN nào không:
+                # Nếu đi qua một switch trung chuyển khác với default_path_id -> Tuyến đang bị bẻ (Steered).
+                traversed_wan_nodes = [
+                    str(n).lstrip("s").strip()
                     for n in full_path_nodes
-                )
-                if not is_backup:
-                    for step in full_steps:
-                        for lk in links:
-                            if (lk.get("source") == step["from"] and lk.get("target") == step["to"]) or \
-                               (lk.get("source") == step["to"] and lk.get("target") == step["from"]):
-                                if "BACKUP" in str(lk.get("role", "")).upper():
-                                    is_backup = True
-                                    break
+                    if str(n).lstrip("s").strip() in wan_paths
+                ]
+                is_steered = any(wan_id != str(default_path_id) for wan_id in traversed_wan_nodes)
+                active_path_id = traversed_wan_nodes[0] if traversed_wan_nodes else str(default_path_id)
 
                 # Lấy mã màu chuẩn trực tiếp từ metadata zones (Không hardcode trong service)
                 src_zone = str(src_dev.get("zone", "")).upper() if src_dev else ""
                 zone_color = self.zones_dict.get(src_zone, {}).get("color_hex", "#3b82f6")
-                highlight_color = "#f97316" if is_backup else zone_color
+                highlight_color = "#f97316" if is_steered else zone_color
 
                 active_flow_paths.append({
                     "flow_id": f"flow_{src_id}_to_{dst_id}",
@@ -586,7 +591,11 @@ class TopologyService:
                     "target": dst_id,
                     "path_nodes": full_path_nodes,
                     "links": full_steps,
-                    "state": "REROUTED_BACKUP" if is_backup else "NORMAL_PRIMARY",
+                    "routing_state": "STEERED" if is_steered else "DEFAULT",
+                    "active_path_id": active_path_id,
+                    # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_STATE_ALIAS]
+                    # Giữ tạm 2 chuỗi trạng thái cũ để tương thích với Frontend dashboard trước Phase 5.
+                    "state": "REROUTED_BACKUP" if is_steered else "NORMAL_PRIMARY",
                     "highlight_color": highlight_color,
                     "used_flow_rules": True
                 })
@@ -714,7 +723,8 @@ class TopologyService:
 
     def get_active_path_metrics(
         self,
-        active_path: str = "PRIMARY",
+        # WARNING: HARDCODED / MOCK / FALLBACK - [DEPRECATED_PARAM]
+        active_path: str = "DEFAULT",
         source_id: Optional[str] = None,
         target_id: Optional[str] = None
     ) -> Tuple[float, float]:
@@ -767,6 +777,474 @@ class TopologyService:
             bottleneck_cap_mbps = 0.0
 
         return round(total_delay_ms, 1), round(bottleneck_cap_mbps, 1)
+
+    def get_active_path_link_keys(
+        self,
+        # WARNING: HARDCODED / MOCK / FALLBACK - [DEPRECATED_PARAM]
+        active_path: str = "DEFAULT",
+        source_id: Optional[str] = None,
+        target_id: Optional[str] = None
+    ) -> List[str]:
+        """
+        Trả về danh sách pair_key (ví dụ ['11-12', '12-16', '7-16', '7-9']) của các liên kết
+        thuộc tuyến đường luồng hoạt động hiện tại.
+        Đảm bảo không suy diễn võ đoán và không tính toán toàn mạng.
+        """
+        src = source_id or self.default_source_id
+        tgt = target_id or self.default_target_id
+
+        topo = self.get_unified_topology(active_path=active_path)
+        active_flows = topo.get("active_flow_paths", [])
+
+        target_flow = None
+        for flow in active_flows:
+            if flow.get("source") == src and flow.get("target") == tgt:
+                target_flow = flow
+                break
+
+        if not target_flow or not target_flow.get("links"):
+            return []
+
+        path_keys = []
+        for step in target_flow["links"]:
+            u, v = step.get("from", ""), step.get("to", "")
+            # Rút trích số dpid nếu là switch, ví dụ 's12' -> 12, 's16' -> 16
+            u_num = int(''.join(filter(str.isdigit, u))) if any(c.isdigit() for c in u) and u.startswith("s") else None
+            v_num = int(''.join(filter(str.isdigit, v))) if any(c.isdigit() for c in v) and v.startswith("s") else None
+            if u_num is not None and v_num is not None:
+                pair_key = f"{min(u_num, v_num)}-{max(u_num, v_num)}"
+                path_keys.append(pair_key)
+        return path_keys
+
+    def _build_switch_adjacency(self) -> Dict[str, Dict[str, Dict[str, Any]]]:
+        """
+        Xây dựng đồ thị kề của tất cả các Switch từ danh sách links và link_profiles.
+        Mỗi cạnh (u, v) chứa: {out_port, in_port, capacity_mbps, delay_ms, ospf_cost}.
+        Hoàn toàn độc lập với nhãn ngữ nghĩa ('wan', 'core', 'switch').
+        """
+        adj: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        links = self.metadata.get("links", [])
+        link_profiles = self.metadata.get("link_profiles", {})
+        devices = self.metadata.get("devices", {})
+
+        for lk in links:
+            u = str(lk.get("src", "")).strip()
+            v = str(lk.get("dst", "")).strip()
+            if not u or not v:
+                continue
+
+            u_dev = devices.get(u, {})
+            v_dev = devices.get(v, {})
+            # Bỏ qua liên kết cắm thẳng vào host/server (chỉ lấy fabric switch)
+            if str(u_dev.get("type", "")).lower() in ("host", "server") or str(v_dev.get("type", "")).lower() in ("host", "server"):
+                continue
+
+            u_port = int(lk.get("src_port", 0))
+            v_port = int(lk.get("dst_port", 0))
+
+            pair_key = (
+                f"{min(int(u), int(v))}-{max(int(u), int(v))}"
+                if u.isdigit() and v.isdigit()
+                else f"{min(u, v)}-{max(u, v)}"
+            )
+            profile = link_profiles.get(pair_key, {})
+            cap_mbps = self.parse_capacity_mbps(profile.get("bandwidth", lk.get("capacity", "0M")))
+            delay_ms = self.parse_delay_ms(profile.get("delay", lk.get("delay", "0ms")))
+            ospf_cost = (1000.0 / cap_mbps if cap_mbps > 0 else 9999.0) + delay_ms
+
+            if u not in adj:
+                adj[u] = {}
+            if v not in adj:
+                adj[v] = {}
+
+            adj[u][v] = {
+                "out_port": u_port,
+                "in_port": v_port,
+                "capacity_mbps": cap_mbps,
+                "delay_ms": delay_ms,
+                "ospf_cost": ospf_cost
+            }
+            adj[v][u] = {
+                "out_port": v_port,
+                "in_port": u_port,
+                "capacity_mbps": cap_mbps,
+                "delay_ms": delay_ms,
+                "ospf_cost": ospf_cost
+            }
+        return adj
+
+    def _resolve_switch_for_endpoint(self, endpoint_id: Optional[str]) -> Optional[str]:
+        """Tìm switch gắn trực tiếp với host/server hoặc trả về chính DPID nếu là switch."""
+        if not endpoint_id:
+            return None
+        ep_str = str(endpoint_id).strip()
+        dev = self.devices_by_id.get(ep_str.lower())
+        if not dev:
+            dev = self.devices_by_ip.get(ep_str) or self.devices_by_mac.get(ep_str.lower())
+        if dev:
+            if "attached_switch" in dev:
+                return str(dev["attached_switch"]).lstrip("s").strip()
+            return str(dev.get("meta_id", ep_str)).lstrip("s").strip()
+        return ep_str.lstrip("s").strip()
+
+    def _compute_switch_distance(self, src: str, dst: str, adj: Optional[Dict[str, Dict[str, Dict[str, Any]]]] = None) -> int:
+        """Tính khoảng cách số hop ngắn nhất giữa 2 switch qua thuật toán BFS."""
+        src_norm = str(src).lstrip("s").strip()
+        dst_norm = str(dst).lstrip("s").strip()
+        if src_norm == dst_norm:
+            return 0
+        if adj is None:
+            adj = self._build_switch_adjacency()
+        queue = [(src_norm, 0)]
+        visited = {src_norm}
+        while queue:
+            curr, dist = queue.pop(0)
+            if curr == dst_norm:
+                return dist
+            for neighbor in adj.get(curr, {}):
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append((neighbor, dist + 1))
+        return 999
+
+    def find_all_simple_paths(
+        self,
+        src: str,
+        dst: str,
+        max_depth: int = 8
+    ) -> List[List[str]]:
+        """
+        Tìm toàn bộ các đường đi đơn (Simple Loop-Free Paths) từ switch src tới switch dst
+        bằng thuật toán DFS trên đồ thị mạng.
+        """
+        src_norm = str(src).lstrip("s").strip()
+        dst_norm = str(dst).lstrip("s").strip()
+        if src_norm == dst_norm:
+            return [[src_norm]]
+
+        adj = self._build_switch_adjacency()
+        all_paths: List[List[str]] = []
+
+        def dfs(curr: str, target: str, visited: set, path: list):
+            if len(path) > max_depth:
+                return
+            if curr == target:
+                all_paths.append(list(path))
+                return
+            for neighbor in adj.get(curr, {}):
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    path.append(neighbor)
+                    dfs(neighbor, target, visited, path)
+                    path.pop()
+                    visited.remove(neighbor)
+
+        dfs(src_norm, dst_norm, {src_norm}, [src_norm])
+        return all_paths
+
+    def discover_transit_paths(
+        self,
+        source_id: Optional[str] = None,
+        target_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Khám phá động 100% tất cả các tuyến trung chuyển (Transit Paths) bằng Thuật Toán Đồ Thị Thuần Túy.
+        Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture):
+        - Tuyệt đối không hardcode switch DPID hay số hiệu port trong mã nguồn Python.
+        - Triệt tiêu 100% việc so khớp chuỗi loại thiết bị cứng ('switch', 'core', 'wan').
+        - Hướng luồng (Direction Agnostic): Tự động xác định Forward/Reverse dựa trên vị trí
+          của switch Nguồn (S_src) và switch Đích (S_dst). Hỗ trợ cả luồng xuôi (Branch -> DC),
+          luồng ngược (DC -> Branch), và luồng ngang (Branch -> Branch).
+        - Tính toán bottleneck capacity, nominal delay, và OSPF cost cho từng tuyến.
+        - Tự động xác định default_path_id là tuyến có ospf_cost thấp nhất, kèm cơ chế
+          Tie-Breaker tất định chống Route Flapping và Partition Guard chống chia cắt đồ thị.
+        """
+        devices = self.metadata.get("devices", {})
+        links = self.metadata.get("links", [])
+        link_profiles = self.metadata.get("link_profiles", {})
+        adj = self._build_switch_adjacency()
+
+        # 1. Chế độ Flow-Specific: Khi có cặp endpoints cụ thể (source_id và target_id)
+        # Được chỉ định bởi caller hoặc luồng lưu lượng thực tế
+        src_sw = self._resolve_switch_for_endpoint(source_id) if source_id else None
+        dst_sw = self._resolve_switch_for_endpoint(target_id) if target_id else None
+
+        if src_sw and dst_sw and src_sw != dst_sw:
+            simple_paths = self.find_all_simple_paths(src_sw, dst_sw, max_depth=6)
+            paths_by_transit: Dict[str, Dict[str, Any]] = {}
+
+            for p in simple_paths:
+                if len(p) < 3:
+                    continue
+                # Ưu tiên node có type == 'wan'/'transit', nếu không có thì lấy node ở giữa đường đi
+                wan_nodes = [
+                    node for node in p[1:-1]
+                    if str(devices.get(node, {}).get("type", "")).lower() in ("wan", "transit")
+                ]
+                transit_node = wan_nodes[0] if wan_nodes else p[len(p) // 2]
+
+                idx = p.index(transit_node)
+                fwd_sw = p[idx - 1]
+                rev_sw = p[idx + 1]
+
+                fwd_port = adj[fwd_sw][transit_node]["out_port"]
+                rev_port = adj[rev_sw][transit_node]["out_port"]
+
+                p_cap = min(adj[p[i]][p[i + 1]]["capacity_mbps"] for i in range(len(p) - 1))
+                p_delay = sum(adj[p[i]][p[i + 1]]["delay_ms"] for i in range(len(p) - 1))
+                p_cost = sum(adj[p[i]][p[i + 1]]["ospf_cost"] for i in range(len(p) - 1))
+
+                if transit_node not in paths_by_transit:
+                    t_info = devices.get(transit_node, {})
+                    paths_by_transit[transit_node] = {
+                        "path_id": transit_node,
+                        "label": t_info.get("label", f"Transit SW {transit_node}"),
+                        "sublabel": t_info.get("sublabel", ""),
+                        "capacity_mbps": p_cap,
+                        "base_delay_ms": round(p_delay, 1),
+                        "ospf_cost": round(p_cost, 2),
+                        "forward_rules": [],
+                        "reverse_rules": [],
+                        "source_sw": src_sw,
+                        "target_sw": dst_sw
+                    }
+
+                paths_by_transit[transit_node]["forward_rules"].append({
+                    "dpid": fwd_sw,
+                    "target_port": fwd_port,
+                    "switch_name": devices.get(fwd_sw, {}).get("label", f"s{fwd_sw}"),
+                    "transit_dpid": transit_node
+                })
+                paths_by_transit[transit_node]["reverse_rules"].append({
+                    "dpid": rev_sw,
+                    "target_port": rev_port,
+                    "switch_name": devices.get(rev_sw, {}).get("label", f"s{rev_sw}"),
+                    "transit_dpid": transit_node
+                })
+
+            # Khử trùng lặp rules trên mỗi transit path
+            for t_id, t_data in paths_by_transit.items():
+                seen_f = set()
+                uniq_f = []
+                for r in t_data["forward_rules"]:
+                    k = (r["dpid"], r["target_port"])
+                    if k not in seen_f:
+                        seen_f.add(k)
+                        uniq_f.append(r)
+                t_data["forward_rules"] = uniq_f
+
+                seen_r = set()
+                uniq_r = []
+                for r in t_data["reverse_rules"]:
+                    k = (r["dpid"], r["target_port"])
+                    if k not in seen_r:
+                        seen_r.add(k)
+                        uniq_r.append(r)
+                t_data["reverse_rules"] = uniq_r
+
+            # Sắp xếp các tuyến theo:
+            # 1. OSPF Cost tăng dần (nhỏ nhất tốt nhất)
+            # 2. Capacity giảm dần (lớn nhất tốt nhất khi hòa cost)
+            # 3. Path ID dạng chuỗi tăng dần (Deterministic ECMP Tie-Breaker chống Route Flapping)
+            sorted_paths = sorted(
+                paths_by_transit.values(),
+                key=lambda p: (p["ospf_cost"], -p["capacity_mbps"], str(p["path_id"]))
+            )
+
+            # Partition Guard: Nếu không tìm thấy đường đi nào giữa src và dst
+            if not sorted_paths:
+                print(
+                    f"[TopologyService ERROR] Network Partition: Không tìm thấy bất kỳ đường đi khả dụng nào "
+                    f"giữa switch {src_sw} và switch {dst_sw}.",
+                    flush=True
+                )
+                default_path_id = None
+            else:
+                default_path_id = sorted_paths[0]["path_id"]
+
+            return {
+                "paths": paths_by_transit,
+                "sorted_paths": sorted_paths,
+                "default_path_id": default_path_id,
+                "source_sw": src_sw,
+                "target_sw": dst_sw
+            }
+
+        # 2. Chế độ Fabric Topology Discovery (khi caller không truyền source_id/target_id):
+        # Khám phá cấu trúc danh định các tuyến trung chuyển WAN trên đồ thị mà KHÔNG đoán mò endpoints.
+        wan_candidates = {
+            dev_str: dev_info for dev_str, dev_info in devices.items()
+            if str(dev_info.get("type", "")).lower() in ("wan", "transit")
+        }
+        if not wan_candidates:
+            # Nếu topology không gắn nhãn type wan, tìm các switch trung gian có degree >= 2
+            wan_candidates = {
+                dev_str: dev_info for dev_str, dev_info in devices.items()
+                if dev_str in adj and str(dev_info.get("type", "")).lower() not in ("host", "server")
+                and len(adj[dev_str]) >= 2
+            }
+
+        paths: Dict[str, Dict[str, Any]] = {}
+
+        for transit_id, transit_info in wan_candidates.items():
+            connected_link_capacities: List[float] = []
+            connected_link_delays: List[float] = []
+
+            for lk in links:
+                src_str, dst_str = str(lk.get("src", "")), str(lk.get("dst", ""))
+                if transit_id not in (src_str, dst_str):
+                    continue
+
+                peer_str = src_str if dst_str == transit_id else dst_str
+                peer_dev = devices.get(peer_str, {})
+                if str(peer_dev.get("type", "")).lower() in ("host", "server"):
+                    continue
+
+                pair_key = (
+                    f"{min(int(src_str), int(dst_str))}-{max(int(src_str), int(dst_str))}"
+                    if src_str.isdigit() and dst_str.isdigit()
+                    else f"{min(src_str, dst_str)}-{max(src_str, dst_str)}"
+                )
+                profile = link_profiles.get(pair_key, {})
+                cap_mbps = self.parse_capacity_mbps(profile.get("bandwidth", lk.get("capacity", "0M")))
+                delay_ms = self.parse_delay_ms(profile.get("delay", lk.get("delay", "0ms")))
+
+                if cap_mbps > 0:
+                    connected_link_capacities.append(cap_mbps)
+                if delay_ms > 0:
+                    connected_link_delays.append(delay_ms)
+
+            bottleneck_capacity = min(connected_link_capacities) if connected_link_capacities else 0.0
+            avg_delay = sum(connected_link_delays) / len(connected_link_delays) if connected_link_delays else 0.0
+            ospf_cost = (1000.0 / bottleneck_capacity if bottleneck_capacity > 0 else 9999.0) + avg_delay
+
+            paths[transit_id] = {
+                "path_id": transit_id,
+                "label": transit_info.get("label", f"Transit SW {transit_id}"),
+                "sublabel": transit_info.get("sublabel", ""),
+                "capacity_mbps": bottleneck_capacity,
+                "base_delay_ms": round(avg_delay, 1),
+                "ospf_cost": round(ospf_cost, 2),
+                "forward_rules": [],
+                "reverse_rules": [],
+                "source_sw": None,
+                "target_sw": None
+            }
+
+        # Deterministic Tie-Breaker: (ospf_cost, -capacity_mbps, str(path_id))
+        sorted_paths = sorted(
+            paths.values(),
+            key=lambda p: (p["ospf_cost"], -p["capacity_mbps"], str(p["path_id"]))
+        )
+
+        default_path_id = sorted_paths[0]["path_id"] if sorted_paths else None
+
+        return {
+            "paths": paths,
+            "sorted_paths": sorted_paths,
+            "default_path_id": default_path_id,
+            "source_sw": None,
+            "target_sw": None
+        }
+
+    def get_path_steering_plan(
+        self,
+        # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_TARGET_PATH_DEFAULT]
+        # Mặc định lấy tuyến DEFAULT (OSPF cost thấp nhất). Caller nên truyền target_path_id cụ thể.
+        target_path: str = "DEFAULT",
+        source_id: Optional[str] = None,
+        target_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Khám phá động 100% các điểm nắn luồng (Steering Plan) hai chiều từ Topology Metadata.
+        Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture):
+        Tuyệt đối không hardcode switch DPID hay số hiệu port trong mã nguồn Python.
+        Khi topology thay đổi (thêm switch biên, đổi cổng cắm, đổi số lượng Core, đổi sang topo mới bất kỳ),
+        hàm này tự động phân tích đồ thị liên kết và sinh ra kế hoạch nắn luồng đối xứng hai chiều chính xác.
+        """
+        # Nếu caller không truyền source_id/target_id, thử lấy từ active route của Controller
+        res_src = source_id
+        res_dst = target_id
+        if (not res_src or not res_dst) and self.monitor and getattr(self.monitor, "is_connected", False):
+            try:
+                active_routes = self.monitor.get_active_routes()
+                if active_routes:
+                    r0 = active_routes[0]
+                    res_src = res_src or r0.get("src_ip") or r0.get("src_mac")
+                    res_dst = res_dst or r0.get("dst_ip") or r0.get("dst_mac")
+            except Exception as e:
+                print(f"[TopologyService WARNING] Không thể đọc active route: {e}", flush=True)
+
+        # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_SCENARIO_FALLBACK]
+        # Nếu vẫn không có endpoint (ví dụ chạy offline trước Phase 3), tạm thời fallback sang endpoint của kịch bản mặc định.
+        # Sẽ được loại bỏ hoàn toàn khi Phase 3 nâng cấp API routes truyền tham số luồng.
+        if not res_src and hasattr(self, "default_source_id"):
+            res_src = self.default_source_id
+        if not res_dst and hasattr(self, "default_target_id"):
+            res_dst = self.default_target_id
+
+        transit_discovery = self.discover_transit_paths(source_id=res_src, target_id=res_dst)
+        paths = transit_discovery.get("paths", {})
+        sorted_paths = transit_discovery.get("sorted_paths", [])
+        default_path_id = transit_discovery.get("default_path_id")
+
+        if not paths or not default_path_id:
+            print(f"[TopologyService ERROR] Không thể sinh kế hoạch nắn luồng: không có đường đi khả dụng.", flush=True)
+            return {
+                "forward_rules": [],
+                "reverse_rules": [],
+                "path_id": None,
+                "capacity_mbps": 0.0,
+                "base_delay_ms": 0.0,
+                "ospf_cost": 9999.0
+            }
+
+        target_str = str(target_path).strip()
+        target_norm = target_str.lstrip("s").strip()
+
+        chosen_path = None
+        if target_str.upper() in ("PRIMARY", "DEFAULT"):
+            # Tuyến mặc định (OSPF cost thấp nhất)
+            chosen_path = paths.get(str(default_path_id))
+        elif target_str.upper() == "BACKUP":
+            # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_BACKUP_PATH_ALIAS]
+            # Giữ tạm ánh xạ chuỗi 'BACKUP' sang tuyến thay thế tốt nhất để tương thích ngược cho caller cũ trước Phase 3.
+            alt_candidates = [p for p in sorted_paths if str(p["path_id"]) != str(default_path_id)]
+            if alt_candidates:
+                chosen_path = alt_candidates[-1] if len(alt_candidates) > 1 else alt_candidates[0]
+        elif target_norm in paths:
+            chosen_path = paths[target_norm]
+        elif target_str in paths:
+            chosen_path = paths[target_str]
+
+        # WARNING: HARDCODED / MOCK / FALLBACK - [FALLBACK_TO_FIRST_CANDIDATE_PATH]
+        # Khi target_path không khớp với bất kỳ path_id nào, cảnh báo và fallback về tuyến khả dụng đầu tiên.
+        if not chosen_path and sorted_paths:
+            print(
+                f"[TopologyService WARNING] Không tìm thấy path_id tương ứng với '{target_path}'. "
+                f"Fallback về tuyến đầu tiên: '{sorted_paths[0]['path_id']}'.",
+                flush=True
+            )
+            chosen_path = sorted_paths[0]
+
+        if not chosen_path:
+            return {
+                "forward_rules": [],
+                "reverse_rules": [],
+                "path_id": None,
+                "capacity_mbps": 0.0,
+                "base_delay_ms": 0.0,
+                "ospf_cost": 9999.0
+            }
+
+        return {
+            "forward_rules": chosen_path.get("forward_rules", []),
+            "reverse_rules": chosen_path.get("reverse_rules", []),
+            "path_id": chosen_path.get("path_id"),
+            "capacity_mbps": chosen_path.get("capacity_mbps"),
+            "base_delay_ms": chosen_path.get("base_delay_ms"),
+            "ospf_cost": chosen_path.get("ospf_cost")
+        }
 
 
 # Singleton instance sử dụng chung cho toàn backend

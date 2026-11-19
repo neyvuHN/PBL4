@@ -65,7 +65,7 @@ case-1:
 # TH2: Điều phối chủ động với AI (Proactive AI-SDN: dự báo trước đỉnh tải T+5s)
 case-2:
 	@echo ">>> [Trường hợp 2] Khởi chạy Điều phối chủ động với AI (Strategy Pattern)..."
-	uv run ryu-manager controller/ryu_app_strategy.py $(RYU_APPS)
+	uv run ryu-manager controller/ryu_app.py $(RYU_APPS)
 
 # TH3: Mở rộng băng thông động (AI Bandwidth Scaling: nâng WAN2 lên 120M khi cả 3 WAN quá tải)
 case-3:

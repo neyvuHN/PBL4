@@ -51,6 +51,12 @@ interface HoverInfo {
   screenY: number;
 }
 
+interface LinkHoverInfo {
+  link: TopologyLink;
+  screenX: number;
+  screenY: number;
+}
+
 /**
  * Thuật toán tính toán bố cục tự động theo phân vùng (Zone-Constrained Auto-Layout Engine)
  * Thay thế hoàn toàn các mảng tĩnh cố định, tự động định vị và phân bổ các node theo:
@@ -460,6 +466,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
   );
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hoveredNode, setHoveredNode] = useState<HoverInfo | null>(null);
+  const [hoveredLink, setHoveredLink] = useState<LinkHoverInfo | null>(null);
   const [viewMode, setViewMode] = useState<'DYNAMIC' | 'SIMPLIFIED'>('DYNAMIC');
 
   // Cập nhật topology từ props nếu component cha cung cấp
@@ -777,12 +784,15 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           ctx.restore();
         }
 
-        // 3. Huy hiệu dung lượng danh định & lưu lượng thực tế (Link Capacity Badge)
+        // 3. Huy hiệu dung lượng danh định, RTT thực đo & lưu lượng thực tế (Link Capacity & RTT Badge)
         if (link.capacity && (link.capacity.includes('M') || link.capacity.includes('G'))) {
           const midX = (p1.x + p2.x) / 2;
           const midY = (p1.y + p2.y) / 2;
           const capLabel = isUnconfigured ? `⚠️ ${link.capacity}` : link.capacity;
-          const text = traffic > 0.1 ? `${traffic}M / ${capLabel}` : `${capLabel}`;
+          const rttLabel = link.rtt_ms ? `${link.rtt_ms}ms` : (link.delay || '');
+          const text = traffic > 0.1 
+            ? `${traffic}M/${capLabel}${rttLabel ? ` • ${rttLabel}` : ''}` 
+            : `${capLabel}${rttLabel ? ` • ${rttLabel}` : ''}`;
 
           ctx.font = 'bold 9px sans-serif';
           const textWidth = ctx.measureText(text).width;
@@ -1042,7 +1052,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
     isLightMode,
   ]);
 
-  // Xử lý di chuột tương tác hiển thị tooltip
+  // Xử lý di chuột tương tác hiển thị tooltip cho cả Node và Link
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -1053,6 +1063,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
     const w = rect.width;
     const h = rect.height;
 
+    // 1. Kiểm tra va chạm Node (Ưu tiên)
     const hit = positionedNodes.find(node => {
       const nx = node.x * w;
       const ny = node.y * h;
@@ -1063,11 +1074,53 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
     if (hit) {
       setHoveredNode({
         node: hit,
-        screenX: e.clientX - rect.left,
-        screenY: e.clientY - rect.top,
+        screenX: mouseX,
+        screenY: mouseY,
+      });
+      setHoveredLink(null);
+      return;
+    }
+
+    setHoveredNode(null);
+
+    // 2. Kiểm tra va chạm Link (Khoảng cách từ trỏ chuột tới đường thẳng nối 2 node)
+    let closestLink: TopologyLink | null = null;
+    let minDist = 12; // Ngưỡng nhạy 12px
+
+    currentLinks.forEach(link => {
+      const srcNode = positionedNodes.find(n => n.id === link.source);
+      const dstNode = positionedNodes.find(n => n.id === link.target);
+      if (!srcNode || !dstNode) return;
+
+      const x1 = srcNode.x * w;
+      const y1 = srcNode.y * h;
+      const x2 = dstNode.x * w;
+      const y2 = dstNode.y * h;
+
+      const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
+      let d = 999;
+      if (l2 === 0) {
+        d = Math.hypot(mouseX - x1, mouseY - y1);
+      } else {
+        let t = ((mouseX - x1) * (x2 - x1) + (mouseY - y1) * (y2 - y1)) / l2;
+        t = Math.max(0, Math.min(1, t));
+        d = Math.hypot(mouseX - (x1 + t * (x2 - x1)), mouseY - (y1 + t * (y2 - y1)));
+      }
+
+      if (d < minDist) {
+        minDist = d;
+        closestLink = link;
+      }
+    });
+
+    if (closestLink) {
+      setHoveredLink({
+        link: closestLink,
+        screenX: mouseX,
+        screenY: mouseY,
       });
     } else {
-      setHoveredNode(null);
+      setHoveredLink(null);
     }
   };
 
@@ -1089,21 +1142,21 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
         <div className="flex items-center gap-2">
           <span
             className={`w-2.5 h-2.5 rounded-full ${
-              internalTopology.is_live_connected
+              internalTopology.is_live_connected && !internalTopology.is_fallback
                 ? 'bg-emerald-500 animate-pulse'
-                : 'bg-amber-500 animate-pulse'
+                : 'bg-rose-500 animate-pulse'
             }`}
           />
           <h2 className="text-sm font-bold text-slate-900 dark:text-gray-200">
             PBL4 SDN Orchestrator Topology Canvas
           </h2>
-          {internalTopology.is_live_connected ? (
+          {internalTopology.is_live_connected && !internalTopology.is_fallback ? (
             <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/50">
               {switchCount} Switches • {hostCount} Endpoints • OpenFlow 1.3
             </span>
           ) : (
-            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/80 dark:text-amber-300 dark:border-amber-700/50 animate-pulse">
-              {switchCount} Switches • {hostCount} Endpoints • CHẾ ĐỘ DỰ PHÒNG (RYU OFFLINE)
+            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-rose-100 text-rose-900 border border-rose-300 dark:bg-rose-950/80 dark:text-rose-300 dark:border-rose-700/50 animate-pulse">
+              {switchCount} Switches • {hostCount} Endpoints • CHẾ ĐỘ NGOẠI TUYẾN DỰ PHÒNG (RYU OFFLINE)
             </span>
           )}
 
@@ -1129,29 +1182,43 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
         </div>
       </div>
 
-      {/* Warnings Banner if active */}
-      {internalTopology.warnings && internalTopology.warnings.length > 0 && (
-        <div className="mb-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 rounded-lg text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span>{internalTopology.warnings[0]}</span>
+      {/* Warnings & Offline Fallback Banner */}
+      {(!internalTopology.is_live_connected || internalTopology.is_fallback || (internalTopology.warnings && internalTopology.warnings.length > 0)) && (
+        <div className="mb-2 px-3.5 py-2 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800/70 rounded-lg text-xs text-rose-900 dark:text-rose-200 flex items-center justify-between shadow-sm">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 animate-pulse" />
+            <span className="font-medium">
+              {internalTopology.warnings && internalTopology.warnings.length > 0
+                ? internalTopology.warnings[0]
+                : 'CẢNH BÁO NGOẠI TUYẾN: Đang hiển thị Topology tĩnh dự phòng (topo_v1). Chưa kết nối Ryu Controller / Mininet để quét LLDP/ARP.'}
+            </span>
           </div>
-          <span className="text-[10px] uppercase font-bold text-amber-700 dark:text-amber-400">
-            Tự động thích ứng
+          <span className="text-[10px] uppercase font-extrabold text-rose-800 dark:text-rose-200 px-2 py-0.5 rounded bg-rose-200 dark:bg-rose-900/60 border border-rose-300 dark:border-rose-700 shrink-0">
+            OFFLINE FALLBACK
           </span>
         </div>
       )}
 
       {/* Canvas Container */}
       <div className="relative flex-1 min-h-[380px] w-full rounded-xl overflow-hidden bg-white dark:bg-slate-950/80 border border-slate-300 dark:border-slate-800/80 transition-colors shadow-inner">
+        {/* Visual Watermark Overlay when in Offline Fallback */}
+        {(!internalTopology.is_live_connected || internalTopology.is_fallback) && (
+          <div className="absolute top-3 right-3 z-10 pointer-events-none px-2.5 py-1 rounded-md bg-rose-950/85 border border-rose-500/70 text-rose-200 text-[10px] font-bold flex items-center gap-1.5 shadow-md backdrop-blur-sm">
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 animate-pulse" />
+            <span>TOPOLOGY TĨNH NGOẠI TUYẾN • CHƯA XÁC THỰC QUA OPENFLOW</span>
+          </div>
+        )}
         <canvas
           ref={canvasRef}
           onMouseMove={handleMouseMove}
-          onMouseLeave={() => setHoveredNode(null)}
+          onMouseLeave={() => {
+            setHoveredNode(null);
+            setHoveredLink(null);
+          }}
           className="w-full h-full object-contain cursor-crosshair"
         />
 
-        {/* Live Hover Tooltip Card */}
+        {/* Live Node Hover Tooltip Card */}
         {hoveredNode && (
           <div
             className="absolute z-20 pointer-events-none bg-white/95 dark:bg-slate-900/95 text-slate-900 dark:text-slate-100 p-3 rounded-lg border border-slate-300 dark:border-slate-700 shadow-2xl backdrop-blur-md text-xs min-w-[220px]"
@@ -1217,6 +1284,66 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
               {hoveredNode.node.is_unconfigured && (
                 <div className="pt-1 mt-1 border-t border-amber-200 dark:border-amber-800 text-[10px] text-amber-600 dark:text-amber-400 font-bold">
                   ⚠️ {hoveredNode.node.warning_message || 'Chưa khai báo trong topology_metadata.json (Zero-Config)'}
+                </div>
+              )}
+              {(!internalTopology.is_live_connected || internalTopology.is_fallback) && (
+                <div className="pt-1.5 mt-1.5 border-t border-rose-200 dark:border-rose-900/60 text-[10px] text-rose-600 dark:text-rose-400 font-semibold">
+                  ⚠️ Dữ liệu ngoại tuyến (Chưa kiểm chứng qua Ryu LLDP/ARP)
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Live Link Hover Tooltip Card */}
+        {hoveredLink && !hoveredNode && (
+          <div
+            className="absolute z-20 pointer-events-none bg-white/95 dark:bg-slate-900/95 text-slate-900 dark:text-slate-100 p-3 rounded-lg border border-slate-300 dark:border-slate-700 shadow-2xl backdrop-blur-md text-xs min-w-[240px]"
+            style={{
+              left: Math.min(hoveredLink.screenX + 15, (containerRef.current?.clientWidth || 600) - 260),
+              top: Math.max(hoveredLink.screenY - 90, 10),
+            }}
+          >
+            <div className="flex items-center justify-between font-bold border-b border-slate-200 dark:border-slate-700 pb-1 mb-1.5 text-blue-600 dark:text-blue-400">
+              <span className="flex items-center gap-1.5">
+                🔗 {hoveredLink.link.source} ↔ {hoveredLink.link.target}
+              </span>
+              <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase ${
+                hoveredLink.link.is_down ? 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+              }`}>
+                {hoveredLink.link.is_down ? 'DOWN' : (hoveredLink.link.role || 'LINK')}
+              </span>
+            </div>
+            <div className="space-y-1 text-[11px] text-slate-700 dark:text-gray-300">
+              <div>
+                <span className="text-slate-500 dark:text-gray-400">Dung lượng danh định:</span>{' '}
+                <span className="font-bold text-slate-800 dark:text-slate-200">
+                  {hoveredLink.link.capacity || 'N/A'}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500 dark:text-gray-400">Độ trễ RTT thực đo:</span>{' '}
+                <code className="text-emerald-700 dark:text-emerald-400 font-bold text-xs">
+                  {hoveredLink.link.rtt_ms ? `${hoveredLink.link.rtt_ms} ms (Probe RTT)` : (hoveredLink.link.delay ? `${hoveredLink.link.delay} (Danh định)` : 'Chưa đo')}
+                </code>
+              </div>
+              {hoveredLink.link.loss_pct !== undefined && hoveredLink.link.loss_pct !== null && (
+                <div>
+                  <span className="text-slate-500 dark:text-gray-400">Tỷ lệ rớt gói (Loss):</span>{' '}
+                  <span className={`font-mono font-bold ${hoveredLink.link.loss_pct > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-300'}`}>
+                    {hoveredLink.link.loss_pct}%
+                  </span>
+                </div>
+              )}
+              <div>
+                <span className="text-slate-500 dark:text-gray-400">Lưu lượng đo được:</span>{' '}
+                <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                  {hoveredLink.link.current_traffic_mbps || 0} Mbps
+                </span>
+              </div>
+              {hoveredLink.link.is_congested && (
+                <div className="pt-1 mt-1 border-t border-rose-200 dark:border-rose-800 text-[10px] text-rose-600 dark:text-rose-400 font-bold">
+                  ⚠️ Cảnh báo: Liên kết đang đạt ngưỡng nghẽn tải!
                 </div>
               )}
             </div>

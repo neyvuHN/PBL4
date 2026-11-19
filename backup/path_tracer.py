@@ -1,3 +1,5 @@
+# Không còn dùng file này nữa, chỉ để dùng để BACK UP
+
 """
 Dynamic Flow Path Tracer (Flow-rule-guided Forwarding Path Tracing)
 Xác định chính xác tuyến đường mà gói tin thực sự được chuyển tiếp trên mạng SDN:

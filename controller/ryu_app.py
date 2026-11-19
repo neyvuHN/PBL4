@@ -32,31 +32,44 @@ except Exception as e:
 from ryu.app.wsgi import ControllerBase, WSGIApplication, route, Response
 WSGI_AVAILABLE = True
 
+from controller.routing.dijkstra import DijkstraRoutingStrategy
 
-def _normalize_dpid(dpid: int) -> int:
+def _normalize_dpid(dpid) -> int:
     """
-    Chuẩn hóa DPID sang số nguyên nhận diện (1-17).
-    Đồng bộ 100% với kiến trúc topo_v1 (Switch s1..s17 có DPID số nguyên 1..17).
+    Chuẩn hóa DPID sang số nguyên dương nhận diện (Topology-Agnostic).
+    Hỗ trợ int, hex string ('000000000000000c', '0x0c'), switch name ('s12').
+    Từ chối dữ liệu không hợp lệ (Fail-Fast theo Principle VIII & XI, cấm tuyệt đối except: pass).
     """
-    if isinstance(dpid, int) and 1 <= dpid <= 17:
+    if isinstance(dpid, int) and dpid > 0:
         return dpid
-    try:
-        if isinstance(dpid, str):
-            s = dpid.strip().lower()
+
+    if isinstance(dpid, str):
+        s = dpid.strip().lower()
+        try:
             if s.startswith("s") and s[1:].isdigit():
-                return int(s[1:])
-            if s.startswith("0x"):
-                return int(s, 16)
-            if len(s) == 16:
-                return int(s, 16)
-            return int(s)
-    except Exception as e:
-        print(f"[Ryu App Warning] Lỗi normalize chuỗi dpid '{dpid}': {e}")
+                val = int(s[1:])
+            elif s.startswith("0x"):
+                val = int(s, 16)
+            elif len(s) == 16:
+                val = int(s, 16)
+            else:
+                val = int(s)
+            if val > 0:
+                return val
+            print(f"[Ryu App Warning] DPID chuỗi '{dpid}' được parse ra số không dương: {val}")
+        except ValueError as e:
+            print(f"[Ryu App Warning] Không thể parse chuỗi dpid '{dpid}' sang int: {e}")
+
     try:
-        return int(dpid)
-    except Exception as e:
-        print(f"[Ryu App Warning] Không thể ép kiểu dpid '{dpid}' sang int: {e}")
-        return dpid
+        val = int(dpid)
+        if val > 0:
+            return val
+        print(f"[Ryu App Warning] DPID ép kiểu '{dpid}' ra số không dương: {val}")
+    except (ValueError, TypeError) as e:
+        print(f"[Ryu App Warning] Lỗi ép kiểu dpid '{dpid}' sang int: {e}")
+
+    # FAIL-FAST: Ném ngoại lệ, từ chối silent fallback trả về dữ liệu rác
+    raise ValueError(f"[DPID Parse Error] Không thể chuẩn hóa DPID hợp lệ từ giá trị: {dpid!r}")
 
 
 if WSGI_AVAILABLE:
@@ -137,6 +150,9 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         self.links = {}
         self.link_costs = {}
 
+        # Strategy Pattern: Giao diện chiến lược định tuyến (Mặc định: DijkstraRoutingStrategy)
+        self.routing_strategy = kwargs.get('routing_strategy', DijkstraRoutingStrategy())
+
         self._load_topology_config()
 
         # Lưu bản sao danh sách liên kết gốc và trọng số gốc để khôi phục khi Link UP
@@ -165,6 +181,9 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         # Cửa sổ trượt lưu mẫu RTT (Sliding Window Size): Giữ lại 20 mẫu RTT gần nhất
         # Chu kỳ probe là 3s/lần -> 20 mẫu tương đương cửa sổ quan sát 60s để tính avg_rtt_ms (Moving Average)
         self.RTT_WINDOW_SIZE = 20
+
+        # Cửa sổ quan sát tỷ lệ mất gói (Sliding Loss Window): 60 giây (tương ứng 20 chu kỳ probe 3s)
+        self.LOSS_WINDOW_SECONDS = 60.0
 
         # Cấu trúc lưu trữ probe stats: {(u, v): {'sent': int, 'recv': int, 'rtt_list': [...], 'last_rtt': float, 'loss_pct': float}}
         self.probe_stats = {}
@@ -314,49 +333,24 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         print(f"[Ryu SDN Controller] -> Reference Bandwidth tự động phát hiện: {self.reference_bandwidth_mbps} Mbps")
         print(f"[Ryu SDN Controller] -> Đã nạp {len(self.links) // 2} links vật lý hai chiều (Dijkstra Weighted Graph)")
 
+    def set_routing_strategy(self, strategy):
+        """Thay đổi chiến lược định tuyến linh hoạt trong runtime (Strategy Pattern)."""
+        if strategy is None:
+            raise ValueError("[Ryu SDN Controller ERROR] Routing Strategy không được phép là None!")
+        old_name = getattr(self.routing_strategy, "name", "None")
+        self.routing_strategy = strategy
+        print(f"[Ryu SDN Controller] Đã chuyển đổi Routing Strategy: '{old_name}' -> '{strategy.name}'")
+
     def find_path(self, src_dpid, dst_dpid):
         """
-        Tìm đường đi tối ưu nhất giữa 2 switch qua giải thuật Dijkstra có trọng số băng thông.
-        Trọng số link: Cost = Ref_BW (1000M) / Link_BW.
-        - WAN2 (s16 - 50M) có Cost = 20 (Được ưu tiên chọn làm Tuyến chính Primary Path B)
-        - WAN1 (s15 - 20M) có Cost = 50 (Tuyến phụ Path A)
-        - WAN3 (s17 - 10M) có Cost = 100 (Tuyến dự phòng Backup Path)
-        Triệt tiêu 100% hiện tượng chọn nhầm WAN1 do BFS unweighted.
+        GIAO DIỆN ỦY QUYỀN (DELEGATION INTERFACE):
+        Không hardcode bất kỳ thuật toán tìm đường nào trong SDN core.
+        Ủy quyền hoàn toàn cho self.routing_strategy (chuẩn hóa tái sử dụng controller/routing/).
         """
-        if src_dpid == dst_dpid:
-            return [src_dpid]
+        if self.routing_strategy is None:
+            raise NotImplementedError("[Ryu SDN Controller CRITICAL ERROR] Chưa cài đặt Routing Strategy cho Controller!")
 
-        # Priority Queue: (cumulative_cost, hop_count, current_node, path)
-        pq = [(0, 0, src_dpid, [src_dpid])]
-        best_cost = {src_dpid: 0}
-
-        # Xây dựng danh sách kề (adjacency map) từ các link đang hoạt động
-        adj = {}
-        for (u, v) in self.links:
-            if u not in adj:
-                adj[u] = []
-            adj[u].append(v)
-
-        while pq:
-            cost, hops, curr, path = heapq.heappop(pq)
-
-            if curr == dst_dpid:
-                return path
-
-            if cost > best_cost.get(curr, float('inf')):
-                continue
-
-            for neighbor in adj.get(curr, []):
-                if (curr, neighbor) not in self.links:
-                    continue
-                edge_cost = self.link_costs.get((curr, neighbor), 1)
-                new_cost = cost + edge_cost
-
-                if new_cost < best_cost.get(neighbor, float('inf')):
-                    best_cost[neighbor] = new_cost
-                    heapq.heappush(pq, (new_cost, hops + 1, neighbor, path + [neighbor]))
-
-        return None
+        return self.routing_strategy.calculate_path(src_dpid, dst_dpid, context=self)
 
     def add_flow(self, datapath, priority, match, actions, idle_timeout=0, hard_timeout=0, buffer_id=None):
         """Đẩy Flow Entry cứng xuống OpenFlow Switch."""
@@ -400,7 +394,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 out_port = dst_port
 
             if out_port is not None:
-                match = parser.OFPMatch(eth_dst=dst_mac)
+                match = parser.OFPMatch(eth_src=src_mac, eth_dst=dst_mac)
                 actions = [parser.OFPActionOutput(out_port)]
                 self.add_flow(dp, priority=100, match=match, actions=actions, idle_timeout=300)
 
@@ -420,7 +414,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 out_port = src_port
 
             if out_port is not None:
-                match = parser.OFPMatch(eth_dst=src_mac)
+                match = parser.OFPMatch(eth_src=dst_mac, eth_dst=src_mac)
                 actions = [parser.OFPActionOutput(out_port)]
                 self.add_flow(dp, priority=100, match=match, actions=actions, idle_timeout=300)
 
@@ -455,14 +449,14 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     parser = dp.ofproto_parser
                     ofproto = dp.ofproto
                     # Xóa chiều src -> dst
-                    match_fwd = parser.OFPMatch(eth_dst=dst_mac)
+                    match_fwd = parser.OFPMatch(eth_src=src_mac, eth_dst=dst_mac)
                     mod_fwd = parser.OFPFlowMod(
                         datapath=dp, match=match_fwd, command=ofproto.OFPFC_DELETE,
                         out_port=ofproto.OFPP_ANY, out_group=ofproto.OFPG_ANY
                     )
                     dp.send_msg(mod_fwd)
                     # Xóa chiều dst -> src
-                    match_rev = parser.OFPMatch(eth_dst=src_mac)
+                    match_rev = parser.OFPMatch(eth_src=dst_mac, eth_dst=src_mac)
                     mod_rev = parser.OFPFlowMod(
                         datapath=dp, match=match_rev, command=ofproto.OFPFC_DELETE,
                         out_port=ofproto.OFPP_ANY, out_group=ofproto.OFPG_ANY
@@ -528,29 +522,40 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     dp.send_msg(out)
 
                     link_key = f"{min(u, v)}-{max(u, v)}"
+                    now_probe = time.time()
                     if link_key not in self.probe_stats:
                         self.probe_stats[link_key] = {
                             "src_dpid": min(u, v),
                             "dst_dpid": max(u, v),
                             "sent": 0,
                             "recv": 0,
+                            "sent_times": [],
+                            "recv_times": [],
                             "rtt_list": [],
                             "last_rtt_ms": 0.0,
                             "avg_rtt_ms": 0.0,
                             "loss_pct": 0.0,
-                            "last_update": time.time()
+                            "last_update": now_probe
                         }
-                    self.probe_stats[link_key]["sent"] += 1
+                    self.probe_stats[link_key].setdefault("sent_times", []).append(now_probe)
 
-                # Cập nhật tỷ lệ Loss định kỳ theo cửa sổ quan sát
+                # Cập nhật tỷ lệ Loss định kỳ theo Sliding Window 60s
                 now = time.time()
+                cutoff = now - self.LOSS_WINDOW_SECONDS
                 for k, stat in self.probe_stats.items():
-                    sent = stat.get("sent", 0)
-                    recv = stat.get("recv", 0)
-                    if sent > 0:
-                        # Loss % dựa trên số gói probe nhận lại
-                        loss = max(0.0, (sent - recv) / float(sent) * 100.0)
+                    # Lọc sliding window cho cả sent_times và recv_times trong 60 giây gần nhất
+                    stat["sent_times"] = [t for t in stat.get("sent_times", []) if t >= cutoff]
+                    stat["recv_times"] = [t for t in stat.get("recv_times", []) if t >= cutoff]
+                    recent_sent = len(stat["sent_times"])
+                    recent_recv = len(stat["recv_times"])
+                    stat["sent"] = recent_sent
+                    stat["recv"] = recent_recv
+                    if recent_sent > 0:
+                        # Loss % trong sliding window: (sent - min(sent, recv)) / sent
+                        loss = max(0.0, (recent_sent - min(recent_sent, recent_recv)) / float(recent_sent) * 100.0)
                         stat["loss_pct"] = round(loss, 2)
+                    else:
+                        stat["loss_pct"] = 0.0
                     stat["last_update"] = now
             except Exception as e:
                 print(f"[Active Probe Loop Error] {e}")
@@ -648,7 +653,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                         link_key = f"{min(src_dp, dst_dp)}-{max(src_dp, dst_dp)}"
                         if link_key in self.probe_stats:
                             stat = self.probe_stats[link_key]
-                            stat["recv"] += 1
+                            stat.setdefault("recv_times", []).append(recv_time)
                             stat["last_rtt_ms"] = rtt_ms
                             stat["rtt_list"].append(rtt_ms)
 
@@ -661,8 +666,19 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                                 stat["rtt_list"].pop(0)
 
                             stat["avg_rtt_ms"] = round(sum(stat["rtt_list"]) / float(len(stat["rtt_list"])), 2)
-                            sent = stat.get("sent", 1)
-                            stat["loss_pct"] = round(max(0.0, (sent - stat["recv"]) / float(sent) * 100.0), 2)
+
+                            # Cập nhật ngay tỷ lệ loss_pct theo sliding window thời gian thực
+                            cutoff = recv_time - self.LOSS_WINDOW_SECONDS
+                            stat["sent_times"] = [t for t in stat.get("sent_times", []) if t >= cutoff]
+                            stat["recv_times"] = [t for t in stat.get("recv_times", []) if t >= cutoff]
+                            recent_sent = len(stat["sent_times"])
+                            recent_recv = len(stat["recv_times"])
+                            stat["sent"] = recent_sent
+                            stat["recv"] = recent_recv
+                            if recent_sent > 0:
+                                stat["loss_pct"] = round(max(0.0, (recent_sent - min(recent_sent, recent_recv)) / float(recent_sent) * 100.0), 2)
+                            else:
+                                stat["loss_pct"] = 0.0
                 except Exception as ex:
                     print(f"[Ryu Active Probe Error] Lỗi xử lý gói tin probe: {ex}")
                 return
@@ -831,12 +847,12 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                                 parser = dp.ofproto_parser
                                 ofproto = dp.ofproto
                                 mod_fwd = parser.OFPFlowMod(
-                                    datapath=dp, match=parser.OFPMatch(eth_dst=dst_mac),
+                                    datapath=dp, match=parser.OFPMatch(eth_src=src_mac, eth_dst=dst_mac),
                                     command=ofproto.OFPFC_DELETE, out_port=ofproto.OFPP_ANY, out_group=ofproto.OFPG_ANY
                                 )
                                 dp.send_msg(mod_fwd)
                                 mod_rev = parser.OFPFlowMod(
-                                    datapath=dp, match=parser.OFPMatch(eth_dst=src_mac),
+                                    datapath=dp, match=parser.OFPMatch(eth_src=dst_mac, eth_dst=src_mac),
                                     command=ofproto.OFPFC_DELETE, out_port=ofproto.OFPP_ANY, out_group=ofproto.OFPG_ANY
                                 )
                                 dp.send_msg(mod_rev)

@@ -6,8 +6,9 @@ SDN Controller Flow Manager
 
 import logging
 import requests
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from controller.monitor import ControllerMonitor
+from network.config import RYU_REST_URL
 
 logger = logging.getLogger("FlowManager")
 if not logger.handlers:
@@ -16,26 +17,36 @@ if not logger.handlers:
     logger.addHandler(handler)
 logger.setLevel(logging.INFO)
 
+# Cookie OpenFlow 1.3 dùng riêng cho các Flow điều phối bẻ tuyến động
+REROUTE_COOKIE = 100
+# Mặt nạ 64-bit khớp chính xác 100% cookie (tránh xóa nhầm flow định tuyến mặc định cookie=0)
+EXACT_COOKIE_MASK = 0xFFFFFFFFFFFFFFFF
+
 
 class FlowManager:
     """Quản lý các thao tác điều phối Flow Mod và QoS xuống OpenFlow Switch qua Ryu REST API."""
 
-    def __init__(self, ryu_base_url: str = "http://localhost:8080"):
-        self.base_url = ryu_base_url.rstrip("/")
+    def __init__(self, ryu_base_url: Optional[str] = None):
+        # Nguyên tắc X (SSOT): Sử dụng RYU_REST_URL từ network.config làm nguồn chân lý mặc định
+        self.base_url = (ryu_base_url or RYU_REST_URL).rstrip("/")
         self.session = requests.Session()
         self.last_status: Dict[str, Any] = {"success": True, "message": "Initialized"}
 
     @staticmethod
     def _parse_dpid_int(dpid: Any) -> int:
-        """Chuyển đổi DPID sang số nguyên chuẩn xác phục vụ Ryu OpenFlow Datapath ID."""
-        try:
-            _, dpid_int, _ = ControllerMonitor._parse_dpid(dpid)
-            if dpid_int == 0 and str(dpid).strip() not in ("0", "0x0", "s0"):
-                logger.warning(f"DPID '{dpid}' không khớp với cấu hình topology nào, kết quả phân giải là 0.")
-            return dpid_int
-        except Exception as e:
-            logger.error(f"Không thể chuẩn hóa DPID '{dpid}': {e}. Flow Mod có thể bị hủy.")
-            return 0
+        """
+        Chuyển đổi DPID sang số nguyên chuẩn xác phục vụ Ryu OpenFlow Datapath ID.
+        Tuân thủ Nguyên tắc VIII.2 (No Silent Fallback) và IX.3 (Fail-fast on unresolvable DPID).
+        """
+        if dpid is None:
+            raise ValueError("DPID không được phép là None.")
+
+        _, dpid_int, sw_name = ControllerMonitor._parse_dpid(dpid)
+        if dpid_int <= 0:
+            msg = f"DPID '{dpid}' không hợp lệ hoặc không tồn tại trong topology metadata (phân giải ra: {dpid_int})."
+            logger.error(msg)
+            raise ValueError(msg)
+        return dpid_int
 
     def reroute_path(
         self,
@@ -43,44 +54,66 @@ class FlowManager:
         target_port: int,
         match_fields: Optional[Dict[str, Any]] = None,
         priority: int = 200,
-        idle_timeout: int = 60,
-        hard_timeout: int = 120
+        idle_timeout: int = 0,
+        hard_timeout: int = 0,
+        meter_id: Optional[int] = None
     ) -> bool:
         """
         Đẩy Flow Entry ưu tiên cao để bẻ đường truyền sang target_port.
+        - hard_timeout: Mặc định 0 (vô hạn) để tránh hiện tượng Flapping tuyến giữa chừng khi nghẽn kéo dài.
+        - idle_timeout: Mặc định 0 (vô hạn).
+        - match_fields: Bắt buộc truyền tường minh từ caller, tuyệt đối không tự tiện fallback ngầm (Principle VIII.2).
+        - meter_id: Tùy chọn gắn OpenFlow Meter Table để kích hoạt QoS Rate Limiting.
         Trả về True nếu Ryu cài đặt thành công (HTTP 200), trả về False nếu gặp lỗi hoặc mất kết nối.
         """
         if match_fields is None:
-            match_fields = {"in_port": 1}
-
-        try:
-            dpid_int = self._parse_dpid_int(dpid)
-        except Exception as e:
-            msg = f"DPID không hợp lệ '{dpid}': {e}"
+            msg = (
+                f"Thiếu match_fields khi gọi reroute_path cho dpid='{dpid}'. "
+                f"Yêu cầu match_fields tường minh (Principle VIII.2 cấm Silent Fallback sang fake defaults)."
+            )
             logger.error(msg)
             self.last_status = {"success": False, "error": msg}
             return False
 
+        if target_port <= 0:
+            msg = f"target_port không hợp lệ ({target_port}) khi cấu hình switch dpid='{dpid}'."
+            logger.error(msg)
+            self.last_status = {"success": False, "error": msg}
+            return False
+
+        try:
+            dpid_int = self._parse_dpid_int(dpid)
+        except ValueError as e:
+            self.last_status = {"success": False, "error": str(e)}
+            return False
+
         url = f"{self.base_url}/stats/flowentry/add"
-        payload = {
+        actions: List[Dict[str, Any]] = [{"type": "OUTPUT", "port": target_port}]
+
+        payload: Dict[str, Any] = {
             "dpid": dpid_int,
-            "cookie": 100,
-            "cookie_mask": 1,
+            "cookie": REROUTE_COOKIE,
+            "cookie_mask": 0,  # Với lệnh ADD, cookie_mask = 0
             "table_id": 0,
             "idle_timeout": idle_timeout,
             "hard_timeout": hard_timeout,
             "priority": priority,
             "flags": 1,
             "match": match_fields,
-            "actions": [
-                {"type": "OUTPUT", "port": target_port}
-            ]
+            "actions": actions
         }
+
+        # Nếu có meter_id, đính kèm chỉ thị METER để kích hoạt Rate Limiting QoS
+        if meter_id is not None and meter_id > 0:
+            payload["instructions"] = [
+                {"type": "APPLY_ACTIONS", "actions": actions},
+                {"type": "METER", "meter_id": meter_id}
+            ]
 
         try:
             res = self.session.post(url, json=payload, timeout=2.0)
             if res.status_code == 200:
-                logger.info(f"Đẩy FlowMod thành công: Switch dpid={dpid_int} (cổng đích {target_port}, priority {priority})")
+                logger.info(f"Đẩy FlowMod thành công: Switch dpid={dpid_int} (cổng đích {target_port}, priority {priority}, match={match_fields})")
                 self.last_status = {"success": True, "dpid": dpid_int, "target_port": target_port}
                 return True
             else:
@@ -99,17 +132,100 @@ class FlowManager:
             self.last_status = {"success": False, "error": msg}
             return False
 
+    def delete_reroute_path(
+        self,
+        dpid: Any,
+        match_fields: Optional[Dict[str, Any]] = None,
+        priority: Optional[int] = 200
+    ) -> bool:
+        """
+        Xóa Flow Entry đã bẻ tuyến (RESTORE) để trả đường truyền về tuyến mặc định.
+        Sử dụng Ryu REST API /stats/flowentry/delete với cookie=REROUTE_COOKIE (100)
+        và EXACT_COOKIE_MASK (0xFFFFFFFFFFFFFFFF) để đảm bảo KHÔNG BAO GIỜ xóa nhầm
+        các flow định tuyến mặc định (cookie=0).
+        """
+        try:
+            dpid_int = self._parse_dpid_int(dpid)
+        except ValueError as e:
+            self.last_status = {"success": False, "error": str(e)}
+            return False
+
+        url = f"{self.base_url}/stats/flowentry/delete"
+        payload: Dict[str, Any] = {
+            "dpid": dpid_int,
+            "cookie": REROUTE_COOKIE,
+            "cookie_mask": EXACT_COOKIE_MASK,
+            "table_id": 0,
+        }
+        if priority is not None:
+            payload["priority"] = priority
+        if match_fields:
+            payload["match"] = match_fields
+
+        try:
+            res = self.session.post(url, json=payload, timeout=2.0)
+            if res.status_code == 200:
+                logger.info(f"Xóa FlowMod reroute thành công: Switch dpid={dpid_int} (cookie={REROUTE_COOKIE})")
+                self.last_status = {"success": True, "dpid": dpid_int, "action": "delete_flow"}
+                return True
+            else:
+                msg = f"Ryu Controller trả về HTTP {res.status_code}: {res.text.strip()} khi xóa flow dpid={dpid_int}"
+                logger.error(msg)
+                self.last_status = {"success": False, "error": msg, "http_status": res.status_code}
+                return False
+        except requests.exceptions.RequestException as e:
+            msg = f"Không thể kết nối tới Ryu Controller tại {self.base_url} ({e.__class__.__name__}: {e}) khi xóa flow dpid={dpid_int}."
+            logger.error(msg)
+            self.last_status = {"success": False, "error": msg}
+            return False
+        except Exception as e:
+            msg = f"Lỗi không xác định khi xóa FlowMod dpid={dpid_int}: {e}"
+            logger.error(msg)
+            self.last_status = {"success": False, "error": msg}
+            return False
+
+    def clear_all_reroute_flows(self, dpids: Optional[list] = None) -> bool:
+        """
+        Fail-safe cleanup (Principle IX - Zombie State Cleanup & Crash Recovery):
+        Dọn sạch toàn bộ flow điều phối có cookie=REROUTE_COOKIE trên switch để đảm bảo
+        không bị kẹt flow rác khi Backend AI khởi động lại hoặc khi Controller reconnect sau sự cố.
+        """
+        if dpids is None:
+            from network.config import EDGE_SWITCH_A, EDGE_SWITCH_B
+            dpids = [EDGE_SWITCH_A, EDGE_SWITCH_B]
+
+        all_ok = True
+        for dp in dpids:
+            try:
+                ok = self.delete_reroute_path(dpid=dp, match_fields=None, priority=200)
+                if not ok:
+                    all_ok = False
+            except Exception as e:
+                logger.error(f"Lỗi khi clear reroute flows trên dpid={dp}: {e}")
+                all_ok = False
+        return all_ok
+
     def set_meter_qos(self, dpid: Any, meter_id: int, rate_limit_mbps: float) -> bool:
         """
         Cấu hình OpenFlow Meter Table để giới hạn tốc độ (Rate limiting).
         Trả về True nếu Ryu cài đặt thành công (HTTP 200), trả về False nếu gặp lỗi hoặc mất kết nối.
         """
-        try:
-            dpid_int = self._parse_dpid_int(dpid)
-        except Exception as e:
-            msg = f"DPID không hợp lệ '{dpid}': {e}"
+        if meter_id <= 0:
+            msg = f"meter_id không hợp lệ ({meter_id}). Phải là số nguyên dương."
             logger.error(msg)
             self.last_status = {"success": False, "error": msg}
+            return False
+
+        if rate_limit_mbps <= 0.0:
+            msg = f"rate_limit_mbps không hợp lệ ({rate_limit_mbps}). Phải lớn hơn 0."
+            logger.error(msg)
+            self.last_status = {"success": False, "error": msg}
+            return False
+
+        try:
+            dpid_int = self._parse_dpid_int(dpid)
+        except ValueError as e:
+            self.last_status = {"success": False, "error": str(e)}
             return False
 
         url = f"{self.base_url}/stats/meterentry/add"
@@ -147,6 +263,7 @@ class FlowManager:
 
 
 if __name__ == "__main__":
+    from network.config import EDGE_SWITCH_A, BACKUP_PATH_PORT
     fm = FlowManager()
-    success = fm.reroute_path(dpid="12", target_port=4)
+    success = fm.reroute_path(dpid=EDGE_SWITCH_A, target_port=BACKUP_PATH_PORT, match_fields={"in_port": 1})
     print(f"Thử nghiệm kết nối tới Ryu Controller: {'THÀNH CÔNG' if success else 'THẤT BẠI (Ryu Offline)'}")

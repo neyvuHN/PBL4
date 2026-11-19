@@ -1,16 +1,16 @@
 """
-Unit Tests for Strategy Pattern SDN Controller (ryu_app_strategy.py)
+Unit Tests for Strategy Pattern SDN Controller (ryu_app.py)
 Kiểm tra tính độc lập, khả năng hoán đổi Strategy runtime và tuân thủ Hiến pháp.
 """
 
 import unittest
-from controller.ryu_app_strategy import AutonomousSdnController
+from controller.ryu_app import AutonomousSdnController
 from controller.routing.dijkstra import DijkstraRoutingStrategy
 from controller.routing.least_loaded import LeastLoadedRoutingStrategy
 
 
 class TestRyuAppStrategyPattern(unittest.TestCase):
-    """Kiểm tra hoạt động của Strategy Pattern trên ryu_app_strategy.py."""
+    """Kiểm tra hoạt động của Strategy Pattern trên ryu_app.py."""
 
     def setUp(self):
         self.controller = AutonomousSdnController()

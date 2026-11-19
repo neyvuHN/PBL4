@@ -1,11 +1,11 @@
 <!--
 Sync Impact Report
-- Version change: 1.0.0 -> 1.1.0
-- Modified principles: None
-- Added sections:
-  - Core Principles: VIII. Absolute Prohibition of Hardcoding, Silent Fallbacks & Mock Data (NON-NEGOTIABLE)
+- Version change: 1.5.0 -> 1.6.0
+- Modified principles:
+  - Core Principles: XI. Topology-Agnostic Zero-Code-Modification Architecture (NON-NEGOTIABLE) — Expanded to strictly ban binary PRIMARY/BACKUP assumptions and mandate dynamic N-path graph discovery for any arbitrary topology.
+- Added sections: None
 - Removed sections: None
-- Follow-up TODOs: None
+- Follow-up TODOs: Refactor all 28 files across backend_ai, controller, network, frontend, and tests to eliminate PRIMARY/BACKUP hardcoding.
 -->
 # PBL4 SDN AI Network Orchestrator Constitution
 
@@ -115,6 +115,45 @@ Rationale: Guarantees clean test isolation and objective evaluation of orchestra
 Rationale: Silent fallbacks and dummy mock metrics deceive both developers and AI models, concealing
 network failures and invalidating SDN routing, telemetry fidelity, and benchmark veracity.
 
+### IX. Holistic Cross-Component Impact Analysis & Latent Bug Prevention (NON-NEGOTIABLE)
+When inspecting, reviewing, or modifying any module (such as `controller/monitor.py`, `controller/client.py`, or `backend_ai/services/topology_service.py`), developers and AI agents MUST NOT evaluate the target file in isolation. Latent bugs and system regressions frequently emerge at component boundaries, particularly when a Principle VIII compliance fix alters return contracts, error handling, or empty-state assumptions in downstream consumers.
+1. **Mandatory Architectural Touchpoint Overview**:
+   Before declaring a file as "clean" or "fully fixed", the developer/agent MUST perform a cross-file audit mapping all upstream producers and downstream consumers that invoke or depend on the module's public interfaces.
+2. **Contract & Empty-State Mutation Audit**:
+   When eliminating mock data or silent fallbacks causes an interface to return empty collections (`[]`, `{}`), `None`, or fail-fast exceptions during network disconnects or idle states (e.g., `get_switches()` returning `[]` when Ryu is down), the developer/agent MUST inspect every downstream caller to ensure it handles the empty/disconnected state gracefully without triggering secondary crashes (such as `ThreadPoolExecutor(max_workers=0)`, division by zero, unhandled indexing, or key errors).
+3. **Type & Identifier Polymorphism Normalization**:
+   All methods accepting polymorphic entity identifiers (e.g., DPIDs, switch names, port numbers) MUST normalize inputs via canonical parsers (e.g., `_parse_dpid()`, `_parse_port()`) at the method entrypoint, ensuring that varying caller representations (`"s12"`, `"12"`, `12`, `"000000000000000c"`) do not produce unhandled `ValueError`, format mismatches, or invalid REST URLs.
+4. **State Lifecycle & Zombie Cache Clearance**:
+   Any cache or stateful collection tracking live network entities (e.g., `self.active_dpids`, port maps, or socket sessions) MUST implement deterministic reset/clearance logic upon component disconnects or zero-response cycles, preventing stale or zombie entities from contaminating telemetry or subsequent scan cycles.
+Rationale: Isolated fixes within a single file often introduce cascading breakages across callers if contract changes, polymorphic inputs, and offline edge cases are not analyzed holistically across file boundaries.
+
+### X. Single Source of Truth (SSOT) Architecture Discipline (NON-NEGOTIABLE)
+Authoritative network topology specifications, device hardware capabilities, interface capacities, link profiles, zones, and addressing schemas MUST strictly reside in designated configuration authorities (`backend_ai/config/topology_metadata.json`, `network/topo_v1.py`, `network/config.py`).
+1. **Absolute Prohibition of Shadow Mappings**:
+   Controllers, AI services, monitoring daemons, and scenarios MUST NOT maintain shadow configuration dictionaries, duplicated link tables, or hardcoded port-bandwidth assumptions in Python source files.
+2. **Explicit Attribute Mandate on Entities**:
+   Every network entity declared in metadata MUST provide all attributes required by runtime systems. Specifically:
+   - **Switch Nodes**: Are multi-port forwarding fabrics whose bandwidth is defined per physical link in `"links"` and `"link_profiles"` (not as a singular flat attribute on the switch).
+   - **Endpoint Devices** (hosts, servers, cloud instances, traffic generators): Possess an explicit `"bandwidth"` string representing their dedicated NIC capacity (e.g., `"100M"`, `"1000M"`).
+3. **Fail-Fast on Missing Metadata**:
+   When runtime components ingest metadata, any entity lacking mandatory configuration attributes MUST immediately raise an explicit, descriptive `KeyError` or `ValueError`. Systems MUST NEVER implement heuristic guesses, type-based defaults, or silent inferences (e.g., guessing 1000M because an entity has `"type": "server"` or is attached to a core switch) to compensate for incomplete configuration.
+Rationale: A unified, unambiguous Single Source of Truth eliminates configuration drift, guarantees that topology modifications take effect system-wide without touching code, and prevents metric skew caused by hidden heuristic assumptions.
+
+### XI. Topology-Agnostic Zero-Code-Modification Architecture (NON-NEGOTIABLE)
+The entire system (SDN Controller, Telemetry Monitor, AI Prediction Engine, Traffic Steering, Policy Engine, REST APIs, and Frontend UI) MUST be 100% topology-agnostic. The system MUST guarantee that substituting any valid, arbitrary new network topology—supplied strictly via `network/topo_v1.py`, `network/config.py`, and `backend_ai/config/topology_metadata.json`—functions with absolute correctness without requiring modification to any application source code.
+1. **Absolute Ban on Hardcoded Node IDs, Roles, or Port Numbers in Code**:
+   Source files (including `routes.py`, `flow_manager.py`, `monitor.py`, `policy.py`, `topology_service.py`, `path_tracer.py`, `client.py`, and Frontend components) MUST NOT contain hardcoded switch names/DPIDs (`"s12"`, `"s14"`, `"s7"`, `"s16"`, `"s17"`, `12`, `14`) or fixed port numbers (`port=3`, `port=4`, `port=5`, `port=6`). All steering targets, gateway switches, egress ports, and core return ports MUST be discovered dynamically from topology metadata at runtime.
+2. **Absolute Ban on Binary `PRIMARY` / `BACKUP` Assumptions (Dynamic Multi-Path Graph Architecture)**:
+   The system MUST NOT hardcode or rely on binary `"PRIMARY"` / `"BACKUP"` path labels, role strings (`"WAN2_PRIMARY"`, `"WAN3_BACKUP"`), or 2-state toggle conditions (`if active_path == "PRIMARY": target = "BACKUP"`). Instead, all path discovery, telemetry scoping, and traffic steering MUST operate on a dynamic multi-path graph ($P_1, P_2, \dots, P_N$) derived directly from `topology_metadata.json`:
+   - **Default Path (`default_path_id`)**: MUST be determined mathematically at runtime via weighted shortest-path (Dijkstra OSPF cost) over the topology graph, without requiring any `"PRIMARY"` tag.
+   - **Candidate Alternative Paths (`candidate_paths`)**: All redundant/alternative paths between zones or endpoints MUST be discovered dynamically from the topology graph and selected via algorithmic evaluation (e.g., Least-Loaded $\arg\min U_p$ for Baseline 1, or Multi-Objective Cost $\text{Cost}(p) = \alpha U_p + \beta D_p + \gamma L_p$ for AI/Cost-Based Orchestration), seamlessly supporting any topology structure (Multi-WAN, Mesh, Leaf-Spine, Ring, or Arbitrary Graph) with any number of paths ($N \ge 1$).
+   - **Routing State Separation**: System state MUST decouple the active path identifier (`active_path_id`, e.g., transit switch/path ID) from the orchestration state (`routing_state`: `"DEFAULT"`, `"STEERED"`, or `"IDLE"`).
+3. **End-to-End Bidirectional Symmetric Steering Contract**:
+   Any path steering operation (`STEER` / `REROUTE`, `RESTORE`) MUST dynamically generate symmetric OpenFlow rules for both Forward directions (source edge switches to the selected transit path) and Reverse directions (destination core/edge switches to the selected transit path with inverted 5-tuple match fields), preventing asymmetric routing on any arbitrary network topology.
+4. **Zero-Code Topology Migration Verification**:
+   If an operator replaces the topology with any arbitrary new topology (changing switch IDs, adding/removing sites, varying the number of WAN/transit paths from 3 to $N$, or altering port allocations), the entire system MUST adapt automatically at runtime based solely on the configuration files. Requiring code changes to support a valid metadata-compliant topology constitutes an immediate critical architectural violation.
+Rationale: Eliminating both hardcoded node/port identifiers and binary `PRIMARY`/`BACKUP` state assumptions transforms the platform from a fixed-scenario prototype into a true universal SDN Orchestrator capable of operating on any network topology.
+
 ## Architectural & Scenario Suite Structure
 
 All orchestration JSON scenarios in `scenarios/` MUST organize into five focused suites:
@@ -157,11 +196,11 @@ the single source of truth for device IDs, IPs, MACs, and nominal link profiles.
 This Constitution supersedes ad-hoc simulation scripts and informal testing practices across the
 repository. All specifications, implementation plans, and code reviews touching `scenarios/`,
 `network/`, `controller/`, or `backend_ai/decision/` MUST explicitly verify compliance with
-Principles I through VIII; any temporary deviation MUST be justified in writing within the feature
+Principles I through XI; any temporary deviation MUST be justified in writing within the feature
 plan.
 
 Amendments follow semantic versioning (`MAJOR` for incompatible principle removals or
 redefinitions, `MINOR` for new principles or material expansions, `PATCH` for clarifications) and
 MUST update `Version` and `Last Amended` using `YYYY-MM-DD` dates.
 
-**Version**: 1.2.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-16
+**Version**: 1.6.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-18

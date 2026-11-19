@@ -306,3 +306,92 @@ match_kwargs = {
 
 👉 **Tóm lại:** Khi chạy `make case-2` (Thuật toán Chiến lược điều phối chủ động), Controller liên tục quét các link, hễ nghẽn là nó **tự động bắt riêng luồng voi to nhất đem đi tính Cost và bẻ sang đường mới**, giữ nguyên toàn bộ các luồng nhỏ an toàn trên đường cũ!
 
+---
+
+## CÂU HỎI 7:
+> **Công thức Cost-based $Cost(p) = \alpha U_p + \beta D_p + \gamma L_p$ chỉ đo chất lượng đường đi, vậy tại sao nói nó "bóc tách được luồng"? Nếu bỏ tính năng Flow Classifier ra khỏi Cost-based thì nó có mất giá trị không, có bị rớt gói không?**
+
+### TRẢ LỜI:
+
+#### 1. Bản chất công thức Cost-based và vai trò của Flow Classifier:
+* **Bản thân công thức $Cost(p)$ KHÔNG tự bóc tách luồng!** Công thức này là **Bộ não đánh giá chất lượng đường truyền** (Path Quality Evaluator):
+  * $U_p$: Mức sử dụng băng thông đường truyền (Utilization).
+  * $D_p$: Độ trễ đường truyền (Delay).
+  * $L_p$: Tỷ lệ rớt gói trên đường truyền (Packet Loss).
+* Để giải quyết bài toán nghẽn mạng mà không làm rớt gói, hệ thống cần một **quy trình 2 pha kết hợp chặt chẽ**:
+  $$\text{Hệ thống điều phối tối ưu} = \underbrace{\text{Flow Classifier (Bóc tách luồng)}}_{\text{Con dao mổ chính xác}} + \underbrace{\text{Hàm Cost / AI}}_{\text{Bộ não tính toán}}$$
+
+```
+[ BƯỚC 1: Bóc tách luồng (Flow Classifier) ]
+  Soi kính hiển vi vào 70 Mbps đang nghẽn:
+  - 10 Mbps: Luồng Web (Cần độ trễ thấp)
+  - 15 Mbps: Luồng ERP (Nhạy cảm độ trễ)
+  - 45 Mbps: Luồng Backup (Luồng Voi - Elephant Flow gây nghẽn)
+  ==> Chọn đối tượng cần phẫu thuật: Chỉ bẻ luồng Backup 45 Mbps!
+
+               │
+               ▼
+[ BƯỚC 2: Bộ não Cost-based đánh giá đường đi ]
+  Controller đặt bài toán: "Nếu chuyển luồng Backup 45 Mbps này sang từng đường WAN, Cost(p) sẽ là bao nhiêu?"
+  - Giả định chuyển sang WAN 3 (10 Mbps): U vọt lên 450%, Loss vọt lên 78% ==> Cost = 999 (RẤT NGUY HIỂM, KHÔNG CHUYỂN!)
+  - Giả định chuyển sang WAN 1 (20 Mbps): Không đủ dung lượng.
+  - Giả định kích hoạt AI mở rộng băng thông WAN 2 lên 120 Mbps hoặc chuyển sang Core dự phòng: Cost thấp tối ưu ==> THỰC THI!
+```
+
+#### 2. Nếu BỎ Flow Classifier ra khỏi Cost-based thì sao? Có bị rớt gói không?
+**ĐÚNG, NẾU BỎ FLOW CLASSIFIER THÌ CHẮC CHẮN VẪN BỊ RỚT GÓI!**
+
+Khi không có Flow Classifier:
+* Hệ thống chỉ có thể dùng "cái búa tạ": Hoặc giữ cả cục $70 \text{ Mbps}$ ở đường cũ, hoặc ném cả cục $70 \text{ Mbps}$ sang đường mới.
+* Khi mạng chịu tải $70 \text{ Mbps}$ mà đường chính là $50 \text{ Mbps}$, đường phụ là $10 \text{ Mbps}$:
+  * **Least-Loaded (Baseline 1 ngây thơ):** Thấy đường phụ $10\text{M}$ đang trống ($0\text{M}$), liền ném cả $70\text{M}$ sang $\rightarrow$ **Rớt tới $60 \text{ Mbps}$ (Loss $\approx 85\%$)! Tự sát!**
+  * **Cost-based (khi không bóc tách luồng):** Tính thử $Cost$ thấy sang đường $10\text{M}$ rớt tới $85\%$, còn ở lại đường $50\text{M}$ chỉ rớt $28\%$, nên nó quyết định **ở lại đường cũ**.
+  * **Hậu quả:** Dù thông minh hơn Baseline 1 ở chỗ "không tự sát", nhưng vì không bóc nhỏ luồng được, nó **vẫn bất lực để rớt gói $28\%$**!
+* 👉 **Kết luận:** Chỉ khi kết hợp **Flow Classifier (Dao mổ)** bóc tách luồng voi $45\text{M}$ và **Hàm Cost (Bộ não)** định tuyến luồng voi đó tới tài nguyên phù hợp thì mới đạt được kỳ tích **$0\%$ Packet Loss**.
+
+---
+
+## CÂU HỎI 8:
+> **Vì sao thuật toán Baseline 1 (Least-Loaded) không truyền `match_fields={"ipv4_dst": "10.0.0.1", "tcp_dst": 5001}` giống Cost-based để bẻ riêng luồng lớn? Các thuật toán không phải chỉ khác nhau ở công thức thôi sao?**
+
+### TRẢ LỜI:
+
+Có **3 lý do khoa học và kỹ thuật** giải thích vì sao Baseline 1 không thể và không được phép làm như vậy:
+
+#### 1. Sự khác biệt về tầng dữ liệu thu thập (Data Granularity):
+* **Baseline 1 chỉ đọc Port Stats (Thống kê mức Cổng):** Nó chỉ nhận được con số tổng: *"Cổng 3 đang chạy 70 Mbps / 50 Mbps"*. Nó **hoàn toàn mù tịt** về việc bên trong $70 \text{ Mbps}$ đó gồm những IP nào, chạy cổng TCP/UDP nào, luồng nào to luồng nào nhỏ.
+* Không có dữ liệu thì không thể nào tự bịa ra thông số `10.0.0.1` hay `5001` để điền vào `match_fields`.
+* Lựa chọn duy nhất theo đúng bản chất của nó là bẻ toàn bộ: `match = {"in_port": 1}`.
+
+#### 2. Định nghĩa học thuật của "Least-Loaded":
+* Trong khoa học mạng, **Least-Loaded** là thuật toán cân bằng tải mức **Đường truyền (Link-level / Path Switching)**, không phải mức **Luồng vi mô (Micro-flow)**.
+* Nếu chúng ta viết thêm code để Baseline 1 cũng bóc tách luồng, nhận diện luồng voi và bẻ riêng luồng voi $\rightarrow$ Thì nó **không còn là Least-Loaded nữa**, mà đã biến thành giải thuật **SDN Fine-grained Flow Steering** (trở thành chính giải pháp đề xuất của đồ án)!
+
+#### 3. Tính trung thực trong nghiên cứu khoa học (Tránh Cheat Benchmark / Ground Truth Leakage):
+* Lập trình viên biết `tcp_dst: 5001` là do chính lập trình viên viết script test `iperf3 -p 5001`.
+* Nhưng router / thuật toán ngoài đời thực **không được phép "biết trước đề thi"**! 
+* Giải thuật đề xuất của bạn không hề hardcode `5001`: Nó phải liên tục đo đạc bảng OpenFlow Flow Table, tự phát hiện luồng nào đang nuốt băng thông rồi mới sinh ra `match_fields` động.
+* Nếu ép gán cứng `5001` vào Baseline 1:
+  * Đó là hành vi **Hardcode vi phạm Hiến pháp đồ án (Principle VIII)**.
+  * Benchmark trở nên vô nghĩa vì đem so sánh một thuật toán cơ bản bị "gài phao thi" với giải thuật thực tế. Khi thay kịch bản test sang cổng khác (như `8080`), code sẽ lập tức gãy hoàn toàn!
+
+
+---
+
+## CÂU HỎI 9:
+> **Trong mạng doanh nghiệp thực tế có cấu hình sẵn `PRIMARY`, `SECONDARY` hay `BACKUP` không? Có phải chỉ thuật toán Cost-Based mới đáp ứng được Topology có nhiều đường Backup, còn Baseline 0 và Baseline 1 thì không? Và tại sao dự án đang kiểm tra điều kiện với `PRIMARY` / `BACKUP` ở nhiều file, muốn xóa bỏ hoàn toàn để tương thích với mọi Topology bất kỳ thì làm thế nào?**
+
+### TRẢ LỜI:
+
+#### 1. Thực tế doanh nghiệp vs Kiến trúc SDN Đa đường Động ($N$-Path):
+* Trong các giải pháp SD-WAN thương mại (Cisco SD-WAN, Fortinet) và hệ thống quản trị hạ tầng (NetBox), người ta thường gán nhãn SLA/Color (`primary`, `backup`) cho từng đường truyền theo hợp đồng dịch vụ.
+* Tuy nhiên, nếu khóa cứng mã nguồn ứng dụng vào 2 trạng thái nhị phân `"PRIMARY"` và `"BACKUP"` (`if active_path == "PRIMARY": target = "BACKUP"`), hệ thống sẽ bị giới hạn chỉ chuyển qua lại giữa 2 đường và **vi phạm Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture)** khi đưa vào một sơ đồ mạng mới có $N$ đường kết nối ($N = 3, 4, 5\dots$ hoặc cấu trúc Mesh, Leaf-Spine).
+
+#### 2. Cả 3 thuật toán đều hoạt động được trên Topology có $N$ đường:
+* **Baseline 0 (Static OSPF Dijkstra):** Tính tổng OSPF Cost tĩnh cho cả $N$ đường và luôn chọn đường có Cost tĩnh nhỏ nhất (`default_path_id`). Khi nghẽn không bẻ tuyến; khi đứt cáp vật lý thì tự chạy lại Dijkstra trên $N-1$ đường còn lại.
+* **Baseline 1 (Least-Loaded Dynamic):** Khi đường hiện tại quá tải, duyệt qua toàn bộ tập $N$ đường ứng viên (`candidate_paths`) và chọn đường có **mức sử dụng tải tại nút thắt cổ chai thấp nhất** ($\arg\min_{p} U_p$). Hạn chế của nó là chỉ xét tải $U_p$ mà mù về độ trễ $D_p$ và mất gói $L_p$.
+* **Cost-Based Smart Orchestration (Proposed):** Duyệt qua toàn bộ tập $N$ đường ứng viên và chấm điểm toàn diện 3 chiều $\text{Cost}(p) = \alpha U_p + \beta D'_p + \gamma L_p$, đồng thời bóc tách riêng luồng Elephant Flow 5-tuple để bẻ đối xứng 2 chiều sang đường có $\text{Cost}(p)$ nhỏ nhất.
+
+#### 3. Rà soát toàn bộ các file dùng `PRIMARY` / `BACKUP` và Kế hoạch tái cấu trúc 6 Phases:
+* Toàn bộ danh sách 27 files đang kiểm tra điều kiện `PRIMARY` / `BACKUP`, nguyên nhân lịch sử của từng file, và kế hoạch tái cấu trúc 6 Phases đã được lập hồ sơ chi tiết tại:
+  👉 **[`docs/TH_PRIMARY_BACKUP_TOPOLOGY_AGNOSTIC.md`](./TH_PRIMARY_BACKUP_TOPOLOGY_AGNOSTIC.md)**

@@ -8,6 +8,8 @@ Tests:
 5. FastAPI route get_network_topology() response schema validation.
 """
 
+import os
+import json
 import unittest
 from unittest.mock import MagicMock
 from backend_ai.services.topology_service import TopologyService
@@ -15,11 +17,88 @@ from backend_ai.api.routes import get_network_topology, system_state
 from backend_ai.schemas import TopologyResponse
 
 
+# WARNING: HARDCODED / MOCK / FALLBACK - [TEST_FIXTURE_TOPOLOGY]
+def _get_test_fixture_topology():
+    """Tạo dữ liệu Topology giả lập dành riêng cho môi trường unit test."""
+    switches = [{"dpid": f"{i:016x}", "dpid_int": i, "name": f"s{i}", "ports": []} for i in range(1, 18)]
+    raw_links_spec = [
+        (1, 3, 2, 1), (2, 2, 3, 1), (3, 2, 4, 1), (4, 2, 5, 1),
+        (4, 3, 7, 7), (4, 4, 8, 7),
+        (5, 2, 9, 5), (5, 3, 10, 5), (6, 4, 7, 1), (6, 5, 8, 1),
+        (7, 2, 9, 6), (7, 3, 10, 6), (8, 2, 9, 7), (8, 3, 10, 7),
+        (9, 4, 10, 4), (11, 4, 12, 1), (13, 4, 14, 1),
+        (12, 2, 15, 1), (12, 3, 16, 1), (12, 4, 17, 1),
+        (14, 2, 15, 2), (14, 3, 16, 2), (14, 4, 17, 2),
+        (15, 3, 7, 4), (15, 4, 8, 4),
+        (16, 3, 7, 5), (16, 4, 8, 5),
+        (17, 3, 7, 6), (17, 4, 8, 6),
+    ]
+    links = [{
+        "id": f"link_s{u}_p{u_port}_s{v}_p{v_port}",
+        "pair_key": f"{min(u, v)}-{max(u, v)}",
+        "source": f"s{u}", "target": f"s{v}",
+        "src_dpid": f"{u:016x}", "src_dpid_int": u, "src_port": u_port, "src_name": f"s{u}-eth{u_port}",
+        "dst_dpid": f"{v:016x}", "dst_dpid_int": v, "dst_port": v_port, "dst_name": f"s{v}-eth{v_port}",
+        "is_bidirectional": True, "discovery_status": "EXPECTED"
+    } for u, u_port, v, v_port in raw_links_spec]
+    hosts_spec = [
+        ("00:00:00:00:01:10", ["10.0.1.10"], 1, 1),
+        ("00:00:00:00:01:20", ["10.0.1.20"], 1, 2),
+        ("00:00:00:00:01:30", ["10.0.1.30"], 1, 4),
+        ("00:00:00:00:03:10", ["10.0.3.10"], 6, 1),
+        ("00:00:00:00:03:20", ["10.0.3.20"], 6, 2),
+        ("00:00:00:00:03:30", ["10.0.3.30"], 6, 3),
+        ("00:00:00:00:04:11", ["10.0.4.11"], 9, 1),
+        ("00:00:00:00:04:12", ["10.0.4.12"], 9, 2),
+        ("00:00:00:00:04:13", ["10.0.4.13"], 9, 3),
+        ("00:00:00:00:04:21", ["10.0.4.21"], 10, 1),
+        ("00:00:00:00:04:22", ["10.0.4.22"], 10, 2),
+        ("00:00:00:00:04:23", ["10.0.4.23"], 10, 3),
+        ("00:00:00:00:05:10", ["10.0.5.10"], 11, 1),
+        ("00:00:00:00:05:20", ["10.0.5.20"], 11, 2),
+        ("00:00:00:00:05:30", ["10.0.5.30"], 11, 3),
+        ("00:00:00:00:06:10", ["10.0.6.10"], 13, 1),
+        ("00:00:00:00:06:20", ["10.0.6.20"], 13, 2),
+        ("00:00:00:00:06:30", ["10.0.6.30"], 13, 3),
+    ]
+    hosts = [{
+        "mac": mac, "ipv4": ips,
+        "attached_switch": f"s{dp_int}", "attached_dpid": f"{dp_int:016x}",
+        "attached_dpid_int": dp_int, "attached_port": port_no
+    } for mac, ips, dp_int, port_no in hosts_spec]
+    return {
+        "timestamp": 123456.0,
+        "is_live_connected": True,
+        "is_stale": False,
+        "switches": switches,
+        "links": links,
+        "hosts": hosts,
+        "raw_switches_count": len(switches),
+        "raw_links_count": len(links),
+        "raw_hosts_count": len(hosts)
+    }
+
+
 class TestTopologyService(unittest.TestCase):
 
     def setUp(self):
         self.service = TopologyService()
-        self.service.monitor.base_url = "http://127.0.0.1:59999"
+        self.service.monitor.get_raw_topology = MagicMock(return_value=_get_test_fixture_topology())
+        self.service.monitor.is_connected = True
+        self.service.monitor.get_active_routes = MagicMock(return_value=[
+            {"src_mac": "00:00:00:00:05:30", "dst_mac": "00:00:00:00:04:11", "path_dpids": [11, 12, 16, 7, 9]}
+        ])
+        from backend_ai.services.topology_service import topology_service as global_topology_service
+        self.orig_global_get_raw = getattr(global_topology_service.monitor, "get_raw_topology", None)
+        self.orig_global_is_connected = getattr(global_topology_service.monitor, "is_connected", False)
+        global_topology_service.monitor.get_raw_topology = MagicMock(return_value=_get_test_fixture_topology())
+        global_topology_service.monitor.is_connected = True
+
+    def tearDown(self):
+        from backend_ai.services.topology_service import topology_service as global_topology_service
+        if self.orig_global_get_raw:
+            global_topology_service.monitor.get_raw_topology = self.orig_global_get_raw
+        global_topology_service.monitor.is_connected = self.orig_global_is_connected
 
     def test_metadata_loaded(self):
         """Kiểm tra tệp topology_metadata.json được nạp đầy đủ."""
@@ -132,11 +211,14 @@ class TestTopologyService(unittest.TestCase):
 
     def test_active_flow_paths_rerouting(self):
         """Kiểm tra thay đổi luồng chuyển động khi AI chuyển sang tuyến BACKUP."""
-        # Chế độ BACKUP
+        # Chế độ BACKUP: SDN Controller chuyển luồng qua switch s17 (WAN3 Backup)
+        self.service.monitor.get_active_routes = MagicMock(return_value=[
+            {"src_mac": "00:00:00:00:05:30", "dst_mac": "00:00:00:00:04:11", "path_dpids": [11, 12, 17, 7, 9]}
+        ])
         topo_backup = self.service.get_unified_topology(active_path="BACKUP", force_refresh=True)
         flow_backup = topo_backup["active_flow_paths"][0]
         self.assertEqual(flow_backup["state"], "REROUTED_BACKUP")
-        self.assertEqual(flow_backup["highlight_color"], "#f59e0b")
+        self.assertEqual(flow_backup["highlight_color"], "#f97316")
         path_switches = [step["to"] for step in flow_backup["links"]]
         self.assertIn("s17", path_switches)  # Qua WAN3 Backup
 
@@ -154,9 +236,13 @@ class TestTopologyService(unittest.TestCase):
 
     def test_multi_flow_path_tracing_when_remote_site_b_active(self):
         """Kiểm tra khi có lưu lượng thực tế tại Remote Site B (h_b1 -> s13), hệ thống tự động sinh active_flow_b màu tím."""
-        # Giả lập monitor đo được traffic trên port của switch s13
+        # Giả lập monitor đo được traffic trên port của switch s13 và controller ghi nhận 2 route
         mock_monitor = MagicMock()
-        mock_monitor.get_raw_topology.return_value = self.service.monitor.get_default_fallback_topology()
+        mock_monitor.get_raw_topology.return_value = _get_test_fixture_topology()
+        mock_monitor.get_active_routes.return_value = [
+            {"src_mac": "00:00:00:00:05:30", "dst_mac": "00:00:00:00:04:11", "path_dpids": [11, 12, 16, 7, 9]},
+            {"src_mac": "00:00:00:00:06:10", "dst_mac": "00:00:00:00:04:11", "path_dpids": [13, 14, 16, 7, 9]}
+        ]
         mock_monitor.get_network_telemetry.return_value = {
             "max_bandwidth_mbps": 40.0,
             "active_switches": 17,
@@ -173,7 +259,7 @@ class TestTopologyService(unittest.TestCase):
         custom_service = TopologyService(monitor=mock_monitor)
         topo = custom_service.get_unified_topology(force_refresh=True)
 
-        # Kiểm tra có 2 active flow: Site A (mặc định) và Site B (do có traffic 40M)
+        # Kiểm tra có 2 active flow: Site A và Site B
         self.assertEqual(len(topo["active_flow_paths"]), 2)
         flow_ids = [f["flow_id"] for f in topo["active_flow_paths"]]
         self.assertIn("flow_h_traf_a_to_h_web1", flow_ids)
@@ -181,6 +267,222 @@ class TestTopologyService(unittest.TestCase):
 
         flow_b = next(f for f in topo["active_flow_paths"] if f["source"] == "h_b1")
         self.assertEqual(flow_b["highlight_color"], "#a855f7")  # Màu tím của Remote Site B
+
+    def test_dynamic_transit_path_discovery(self):
+        """Phase 2: Kiểm tra discover_transit_paths() tự động tìm ra 3 tuyến WAN và default_path_id từ đồ thị."""
+        discovery = self.service.discover_transit_paths()
+        paths = discovery["paths"]
+        sorted_paths = discovery["sorted_paths"]
+        default_path_id = discovery["default_path_id"]
+
+        # Kiểm tra tìm thấy 3 transit switch (15, 16, 17)
+        self.assertEqual(len(paths), 3)
+        self.assertIn("15", paths)
+        self.assertIn("16", paths)
+        self.assertIn("17", paths)
+
+        # Kiểm tra default_path_id tự động được chọn là tuyến có OSPF cost thấp nhất (switch 16: 50M, 10ms)
+        self.assertEqual(default_path_id, "16")
+        self.assertEqual(sorted_paths[0]["path_id"], "16")
+        self.assertLess(paths["16"]["ospf_cost"], paths["15"]["ospf_cost"])
+        self.assertLess(paths["15"]["ospf_cost"], paths["17"]["ospf_cost"])
+
+        # Kiểm tra get_path_steering_plan trả về rules đối xứng 2 chiều
+        # (1 forward rule tại Edge SW A s12, 2 reverse rules tại Core s7 và s8)
+        plan_default = self.service.get_path_steering_plan("DEFAULT")
+        self.assertEqual(plan_default["path_id"], "16")
+        self.assertEqual(len(plan_default["forward_rules"]), 1)
+        self.assertEqual(plan_default["forward_rules"][0]["dpid"], "12")
+        self.assertEqual(len(plan_default["reverse_rules"]), 2)
+        rev_dpids = {r["dpid"] for r in plan_default["reverse_rules"]}
+        self.assertEqual(rev_dpids, {"7", "8"})
+
+        plan_backup = self.service.get_path_steering_plan("BACKUP")
+        self.assertEqual(plan_backup["path_id"], "17")
+        self.assertEqual(len(plan_backup["forward_rules"]), 1)
+        self.assertEqual(plan_backup["forward_rules"][0]["dpid"], "12")
+        self.assertEqual(len(plan_backup["reverse_rules"]), 2)
+
+        plan_15 = self.service.get_path_steering_plan("15")
+        self.assertEqual(plan_15["path_id"], "15")
+
+    def test_arbitrary_topology_dynamic_discovery_zero_hardcoding(self):
+        """
+        Principle XI & Phase 2: Kiểm chứng tính tổng quát trên Topology tùy ý (Zero-Code-Modification).
+        Tạo một topology mới hoàn toàn với các switch mang ID lạ (s50, s60, s101, s102, s103)
+        và chứng minh hệ thống tự động tìm đúng default_path_id và steering rules mà không cần sửa code.
+        """
+        import tempfile
+        arbitrary_metadata = {
+            "devices": {
+                "50": {"dpid": "0000000000000032", "label": "Edge SW Alpha", "type": "switch", "zone": "BRANCH"},
+                "60": {"dpid": "000000000000003c", "label": "Core SW Beta", "type": "core", "zone": "HQ"},
+                "101": {"dpid": "0000000000000065", "label": "WAN HighSpeed", "type": "wan", "zone": "WAN"},
+                "102": {"dpid": "0000000000000066", "label": "WAN Standard", "type": "wan", "zone": "WAN"},
+                "103": {"dpid": "0000000000000067", "label": "WAN Slow", "type": "wan", "zone": "WAN"}
+            },
+            "link_profiles": {
+                "50-101": {"bandwidth": "100M", "delay": "5ms"},
+                "60-101": {"bandwidth": "100M", "delay": "5ms"},
+                "50-102": {"bandwidth": "40M", "delay": "10ms"},
+                "60-102": {"bandwidth": "40M", "delay": "10ms"},
+                "50-103": {"bandwidth": "10M", "delay": "50ms"},
+                "60-103": {"bandwidth": "10M", "delay": "50ms"}
+            },
+            "links": [
+                {"src": 50, "src_port": 1, "dst": 101, "dst_port": 1},
+                {"src": 101, "src_port": 2, "dst": 60, "dst_port": 1},
+                {"src": 50, "src_port": 2, "dst": 102, "dst_port": 1},
+                {"src": 102, "src_port": 2, "dst": 60, "dst_port": 2},
+                {"src": 50, "src_port": 3, "dst": 103, "dst_port": 1},
+                {"src": 103, "src_port": 2, "dst": 60, "dst_port": 3}
+            ],
+            "zones": {}
+        }
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tf:
+            json.dump(arbitrary_metadata, tf)
+            temp_path = tf.name
+
+        try:
+            arb_service = TopologyService(metadata_path=temp_path)
+            discovery = arb_service.discover_transit_paths()
+
+            # Phải tự động tìm ra 3 transit switches (101, 102, 103)
+            self.assertEqual(len(discovery["paths"]), 3)
+            self.assertIn("101", discovery["paths"])
+            self.assertIn("102", discovery["paths"])
+            self.assertIn("103", discovery["paths"])
+
+            # Tuyến default_path_id BẮT BUỘC phải là switch 101 (100M, 5ms -> OSPF cost thấp nhất)
+            self.assertEqual(discovery["default_path_id"], "101")
+
+            # Tuyến nắn luồng sang 102 giữa Edge SW 50 và Core SW 60:
+            # forward_rules phải ra switch 50 port 2, reverse_rules ra switch 60 port 2
+            plan_102 = arb_service.get_path_steering_plan("102", source_id="50", target_id="60")
+            self.assertEqual(plan_102["path_id"], "102")
+            self.assertEqual(plan_102["forward_rules"][0]["dpid"], "50")
+            self.assertEqual(plan_102["forward_rules"][0]["target_port"], 2)
+            self.assertEqual(plan_102["reverse_rules"][0]["dpid"], "60")
+            self.assertEqual(plan_102["reverse_rules"][0]["target_port"], 2)
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
+    def test_downstream_and_interbranch_steering_rules(self):
+        """
+        Principle XI & Phase 2: Kiểm chứng luồng đi ngược chiều (Downstream: DC -> Branch)
+        và luồng đi ngang (Inter-branch: Branch A -> Branch B).
+        Chứng minh:
+        - Downstream (DC -> Branch): Forward rules tự động ở Core, Reverse rules tự động ở Edge.
+        - Inter-branch (Branch A -> Branch B): Forward rules ở Edge A, Reverse rules ở Edge B (không qua Core).
+        """
+        # 1. Downstream (DC h_web1 -> Branch h_traf_a)
+        plan_downstream = self.service.get_path_steering_plan(
+            target_path="17",
+            source_id="h_web1",
+            target_id="h_traf_a"
+        )
+        forward_dpids = {r["dpid"] for r in plan_downstream["forward_rules"]}
+        reverse_dpids = {r["dpid"] for r in plan_downstream["reverse_rules"]}
+
+        # Chiều đi xuất phát từ DC: forward rules BẮT BUỘC nằm ở Core (7 hoặc 8)
+        self.assertTrue(any(dp in ("7", "8") for dp in forward_dpids))
+        # Chiều về đích đến là Branch: reverse rules BẮT BUỘC nằm ở Edge (12 hoặc 11)
+        self.assertTrue(any(dp in ("12", "11") for dp in reverse_dpids))
+
+        # 2. Inter-branch (Branch A h_traf_a -> Branch B h_b1)
+        plan_interbranch = self.service.get_path_steering_plan(
+            target_path="17",
+            source_id="h_traf_a",
+            target_id="h_b1"
+        )
+        fwd_branch_dpids = {r["dpid"] for r in plan_interbranch["forward_rules"]}
+        rev_branch_dpids = {r["dpid"] for r in plan_interbranch["reverse_rules"]}
+
+        # Chiều đi từ Branch A: forward rules nằm ở Edge A (12)
+        self.assertIn("12", fwd_branch_dpids)
+        # Chiều về từ Branch B: reverse rules nằm ở Edge B (14)
+        self.assertIn("14", rev_branch_dpids)
+        # Core (7, 8) TUYỆT ĐỐI không bị gán nhầm vào inter-branch
+        self.assertNotIn("7", fwd_branch_dpids)
+        self.assertNotIn("7", rev_branch_dpids)
+
+    def test_ecmp_deterministic_tie_breaker(self):
+        """
+        Nguy cơ 1: Kiểm chứng cơ chế phá vỡ thế hòa (Tie-breaker) tất định khi 2 path
+        có cùng OSPF cost và cùng capacity, tránh hiện tượng route flapping.
+        """
+        import tempfile
+        ecmp_metadata = {
+            "devices": {
+                "1": {"dpid": "0000000000000001", "label": "Edge SW", "type": "switch"},
+                "2": {"dpid": "0000000000000002", "label": "Core SW", "type": "core"},
+                "20": {"dpid": "0000000000000014", "label": "WAN Path Z", "type": "wan"},
+                "10": {"dpid": "000000000000000a", "label": "WAN Path A", "type": "wan"}
+            },
+            "link_profiles": {
+                "1-10": {"bandwidth": "50M", "delay": "10ms"},
+                "2-10": {"bandwidth": "50M", "delay": "10ms"},
+                "1-20": {"bandwidth": "50M", "delay": "10ms"},
+                "2-20": {"bandwidth": "50M", "delay": "10ms"}
+            },
+            "links": [
+                {"src": 1, "src_port": 1, "dst": 10, "dst_port": 1},
+                {"src": 10, "src_port": 2, "dst": 2, "dst_port": 1},
+                {"src": 1, "src_port": 2, "dst": 20, "dst_port": 1},
+                {"src": 20, "src_port": 2, "dst": 2, "dst_port": 2}
+            ],
+            "zones": {}
+        }
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tf:
+            json.dump(ecmp_metadata, tf)
+            temp_path = tf.name
+
+        try:
+            ecmp_service = TopologyService(metadata_path=temp_path)
+            disc = ecmp_service.discover_transit_paths(source_id="1", target_id="2")
+            # Cả 2 path 10 và 20 có cost và capacity y hệt nhau -> Tie-breaker theo str(path_id)
+            # '10' < '20' theo thứ tự từ điển chuỗi
+            self.assertEqual(disc["default_path_id"], "10")
+            self.assertEqual(disc["sorted_paths"][0]["path_id"], "10")
+            self.assertEqual(disc["sorted_paths"][1]["path_id"], "20")
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
+    def test_network_partition_guard(self):
+        """
+        Nguy cơ 3: Kiểm chứng xử lý an toàn khi đồ thị bị phân mảnh/chia cắt (Network Partition).
+        Không tìm thấy đường đi giữa src và dst, default_path_id phải là None và không gây crash.
+        """
+        import tempfile
+        partition_metadata = {
+            "devices": {
+                "1": {"dpid": "0000000000000001", "label": "Island SW A", "type": "switch"},
+                "2": {"dpid": "0000000000000002", "label": "Island SW B", "type": "switch"}
+            },
+            "link_profiles": {},
+            "links": [],  # Không có liên kết nào giữa 1 và 2
+            "zones": {}
+        }
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tf:
+            json.dump(partition_metadata, tf)
+            temp_path = tf.name
+
+        try:
+            part_service = TopologyService(metadata_path=temp_path)
+            disc = part_service.discover_transit_paths(source_id="1", target_id="2")
+            self.assertIsNone(disc["default_path_id"])
+            self.assertEqual(len(disc["sorted_paths"]), 0)
+
+            plan = part_service.get_path_steering_plan(target_path="10", source_id="1", target_id="2")
+            self.assertEqual(plan["forward_rules"], [])
+            self.assertEqual(plan["reverse_rules"], [])
+            self.assertIsNone(plan["path_id"])
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
 
 
 if __name__ == "__main__":
