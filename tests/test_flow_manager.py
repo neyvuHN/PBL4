@@ -107,16 +107,16 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         mock_reroute.return_value = True
         mock_delete.return_value = True
 
-        # BACKUP (Đối xứng 2 chiều: Forward Edge -> WAN + Reverse Core -> WAN = 4 switches)
+        # BACKUP (Đối xứng 2 chiều theo flow: Forward Edge A s12 -> WAN + Reverse Core s7, s8 -> WAN = 3 switches)
         match = {"in_port": 1, "ipv4_src": "10.0.1.1", "ipv4_dst": "10.0.0.1"}
         ok_backup = apply_path_steering("BACKUP", match_fields=match)
         self.assertTrue(ok_backup)
-        self.assertEqual(mock_reroute.call_count, 4)
+        self.assertEqual(mock_reroute.call_count, 3)
 
-        # PRIMARY (Xóa toàn bộ rule reroute đối xứng ở 4 switches)
+        # PRIMARY (Xóa toàn bộ rule reroute đối xứng ở 3 switches)
         ok_primary = apply_path_steering("PRIMARY", match_fields=match)
         self.assertTrue(ok_primary)
-        self.assertEqual(mock_delete.call_count, 4)
+        self.assertEqual(mock_delete.call_count, 3)
 
     def test_07_invalid_dpid_fails_fast(self):
         """Principle VIII.2 & IX.3: DPID không hợp lệ phải fail-fast, không gửi dpid: 0 sang Ryu."""

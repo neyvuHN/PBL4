@@ -123,10 +123,12 @@ SURGE_TRAFFIC_RATE_MBPS = 65.0   # Tải đột biến (vượt ngưỡng 50M đ
 # Cổng trên SDN Edge Switch A (s12) nối sang các tuyến WAN
 EDGE_A_INTERNAL_PORT = 1   # Nối Access Switch s11
 EDGE_A_WAN1_PORT = 2       # Nối WAN1 s15 (Path A: 20M)
-EDGE_A_WAN2_PORT = 3       # Nối WAN2 s16 (Path B: 50M - Primary)
-EDGE_A_WAN3_PORT = 4       # Nối WAN3 s17 (Backup: 10M - Backup)
+EDGE_A_WAN2_PORT = 3       # Nối WAN2 s16 (Path B: 50M)
+EDGE_A_WAN3_PORT = 4       # Nối WAN3 s17 (Path C: 10M)
 
-# Alias cổng điều phối tuyến
+# WARNING: DEPRECATED ALIASES - Tuân thủ Principle XI: Cấm hardcode cổng/tuyến trong logic điều phối.
+# Các hằng số dưới đây chỉ được giữ tạm để tương thích ngược cho các đoạn mã legacy.
+# Mọi logic điều phối mới BẮT BUỘC khám phá cổng động từ topology_metadata.json (Zero Hardcoding).
 PRIMARY_PATH_PORT = EDGE_A_WAN2_PORT  # Cổng 3 (WAN2 s16)
 BACKUP_PATH_PORT = EDGE_A_WAN3_PORT   # Cổng 4 (WAN3 s17)
 
@@ -134,6 +136,7 @@ BACKUP_PATH_PORT = EDGE_A_WAN3_PORT   # Cổng 4 (WAN3 s17)
 # 6. ĐỊNH DANH THIẾT BỊ VÀ PHÂN VÙNG MẠNG (TOPOLOGY TRUTHFULNESS & ZONE MAPPING)
 # ==============================================================================
 # Tên thiết bị Switch theo topo_v1.py và topology_metadata.json
+# WARNING: DEPRECATED ALIASES - Không dùng để phân biệt nhị phân PRIMARY/BACKUP trong logic điều phối.
 PRIMARY_WAN_SWITCH = "s16"    # WAN2 (50 Mbps)
 BACKUP_WAN_SWITCH = "s17"     # WAN3 (10 Mbps)
 PATH_A_WAN_SWITCH = "s15"     # WAN1 (20 Mbps)

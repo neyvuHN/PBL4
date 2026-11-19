@@ -105,7 +105,7 @@
     "7": {
       "dpid": "0000000000000007",
       "label": "Core SDN SW1",
-      "sublabel": "Master Core",
+      "sublabel": "Core Switch 1",
       "type": "core",
       "zone": "MAIN_OFFICE",
       "tier": 3,
@@ -114,7 +114,7 @@
     "8": {
       "dpid": "0000000000000008",
       "label": "Core SDN SW2",
-      "sublabel": "Backup Core",
+      "sublabel": "Core Switch 2",
       "type": "core",
       "zone": "MAIN_OFFICE",
       "tier": 3,
@@ -188,7 +188,7 @@
     },
     "17": {
       "dpid": "0000000000000011",
-      "label": "WAN3 (Backup)",
+      "label": "WAN3 (Path C)",
       "sublabel": "10Mbps • 30ms",
       "type": "wan",
       "zone": "WAN",
@@ -397,32 +397,32 @@
     "12-15": {
       "bandwidth": "20M",
       "delay": "20ms",
-      "role": "WAN_PRIMARY_A"
+      "role": "WAN_TRANSIT_15"
     },
     "12-16": {
       "bandwidth": "50M",
       "delay": "10ms",
-      "role": "WAN_PRIMARY_B"
+      "role": "WAN_TRANSIT_16"
     },
     "12-17": {
       "bandwidth": "10M",
       "delay": "30ms",
-      "role": "WAN_BACKUP"
+      "role": "WAN_TRANSIT_17"
     },
     "14-15": {
       "bandwidth": "20M",
       "delay": "20ms",
-      "role": "WAN_BRANCH_B_A"
+      "role": "WAN_TRANSIT_15"
     },
     "14-16": {
       "bandwidth": "50M",
       "delay": "10ms",
-      "role": "WAN_BRANCH_B_B"
+      "role": "WAN_TRANSIT_16"
     },
     "14-17": {
       "bandwidth": "10M",
       "delay": "30ms",
-      "role": "WAN_BRANCH_B_BACKUP"
+      "role": "WAN_TRANSIT_17"
     },
     "7-15": {
       "bandwidth": "20M",
@@ -690,84 +690,84 @@
       "src_port": 3,
       "dst": 16,
       "dst_port": 1,
-      "role": "WAN2_PRIMARY"
+      "role": "WAN_TRANSIT_16"
     },
     {
       "src": 12,
       "src_port": 2,
       "dst": 15,
       "dst_port": 1,
-      "role": "WAN1_PATH_A"
+      "role": "WAN_TRANSIT_15"
     },
     {
       "src": 12,
       "src_port": 4,
       "dst": 17,
       "dst_port": 1,
-      "role": "WAN3_BACKUP"
+      "role": "WAN_TRANSIT_17"
     },
     {
       "src": 14,
       "src_port": 3,
       "dst": 16,
       "dst_port": 2,
-      "role": "WAN2_PRIMARY"
+      "role": "WAN_TRANSIT_16"
     },
     {
       "src": 14,
       "src_port": 2,
       "dst": 15,
       "dst_port": 2,
-      "role": "WAN1_PATH_A"
+      "role": "WAN_TRANSIT_15"
     },
     {
       "src": 14,
       "src_port": 4,
       "dst": 17,
       "dst_port": 2,
-      "role": "WAN3_BACKUP"
+      "role": "WAN_TRANSIT_17"
     },
     {
       "src": 15,
       "src_port": 3,
       "dst": 7,
       "dst_port": 4,
-      "role": "WAN1_PATH_A"
+      "role": "WAN_TRANSIT_15"
     },
     {
       "src": 15,
       "src_port": 4,
       "dst": 8,
       "dst_port": 4,
-      "role": "WAN1_PATH_A"
+      "role": "WAN_TRANSIT_15"
     },
     {
       "src": 16,
       "src_port": 3,
       "dst": 7,
       "dst_port": 5,
-      "role": "WAN2_PRIMARY"
+      "role": "WAN_TRANSIT_16"
     },
     {
       "src": 16,
       "src_port": 4,
       "dst": 8,
       "dst_port": 5,
-      "role": "WAN2_PRIMARY"
+      "role": "WAN_TRANSIT_16"
     },
     {
       "src": 17,
       "src_port": 3,
       "dst": 7,
       "dst_port": 6,
-      "role": "WAN3_BACKUP"
+      "role": "WAN_TRANSIT_17"
     },
     {
       "src": 17,
       "src_port": 4,
       "dst": 8,
       "dst_port": 6,
-      "role": "WAN3_BACKUP"
+      "role": "WAN_TRANSIT_17"
     }
   ]
 }

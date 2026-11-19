@@ -118,32 +118,64 @@ flowchart TD
 ### Phase 1: Chuẩn Hóa Cấu Hình & Metadata (`topology_metadata.json`, `network/config.py`)
 **Mục tiêu:** Loại bỏ các nhãn và hằng số gắn cứng với mô hình 2 đường Primary/Backup.
 1. **[`backend_ai/config/topology_metadata.json`](../backend_ai/config/topology_metadata.json)**:
-   - Thay các nhãn `"WAN2_PRIMARY"`, `"WAN3_BACKUP"` bằng định danh trung tính mô tả đúng liên kết vật lý hoặc phân đoạn trung chuyển (ví dụ `"role": "WAN_TRANSIT"` hoặc lấy trực tiếp từ `type: "wan"` của switch kết nối), dựa hoàn toàn vào thuộc tính vật lý `bandwidth` và `delay` trong `link_profiles`.
+   - Thay các nhãn `"WAN2_PRIMARY"`, `"WAN3_BACKUP"`, `"WAN1_PATH_A"`, `"WAN_BRANCH_B_BACKUP"` bằng định danh trung tính mô tả đúng liên kết vật lý (ví dụ `"role": "WAN_TRANSIT_15"`, `"role": "WAN_TRANSIT_16"`, `"role": "WAN_TRANSIT_17"`), phân biệt tuyến dựa hoàn toàn vào thuộc tính vật lý `bandwidth` và `delay` trong `link_profiles`.
+   - Chuẩn hóa nhãn node từ `"WAN3 (Backup)"` thành `"WAN3 (Path C)"`, Core switches từ `"Master Core"` / `"Backup Core"` thành `"Core Switch 1"` / `"Core Switch 2"`.
 2. **[`network/config.py`](../network/config.py)**:
-   - Loại bỏ sự phụ thuộc vào `PRIMARY_PATH_PORT`, `BACKUP_PATH_PORT`, `PRIMARY_WAN_SWITCH`, `BACKUP_WAN_SWITCH` trong logic điều phối.
+   - Đánh dấu deprecated các hằng số `PRIMARY_PATH_PORT`, `BACKUP_PATH_PORT`, `PRIMARY_WAN_SWITCH`, `BACKUP_WAN_SWITCH` và cấm sử dụng trong bất kỳ logic điều phối mạng mới nào.
+3. **Phân tích tác động liên hoàn (Touchpoint Audit - Principle IX & XI)**:
+   - *Tác động:* Khi xóa chuỗi `"PRIMARY"` và `"BACKUP"` khỏi `topology_metadata.json`, các hàm ở Phase 2 (`topology_service.py`) và Phase 4 (`client.py`) nếu còn tìm chuỗi `"BACKUP"` trong `role` sẽ không tìm thấy liên kết.
+   - *Cấm tuyệt đối vi phạm Hiến pháp:* Không được "chữa cháy" tạm thời bằng cách hardcode ID switch (như kiểm tra `"17"` hay `"16"`). Thay vào đó, phải triển khai ngay Phase 2 để chuyển đổi toàn diện sang cơ chế khám phá đồ thị động (Dynamic Graph Discovery).
 
 ---
 
-### Phase 2: Nâng Cấp Engine Đồ Thị Đa Đường Động (`topology_service.py`)
-**Mục tiêu:** Tự động khám phá mọi tuyến đường trung chuyển từ đồ thị mà không cần sửa code khi thay đổi topology.
-1. **Hàm `discover_transit_paths()` trong [`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py)**:
-   - Tự động quét đồ thị liên kết từ `topology_metadata.json` để tìm toàn bộ các tuyến trung chuyển khả dụng ($P_1, P_2, \dots, P_N$). Mỗi tuyến được định danh bởi `path_id` (ví dụ ID của switch trung chuyển: `"s15"`, `"s16"`, `"s17"`, hoặc bất kỳ switch nào trong topology mới) kèm theo:
-     - `capacity_mbps`: Băng thông thắt cổ chai của tuyến.
-     - `base_delay_ms`: Tổng độ trễ danh định của tuyến.
-     - `ospf_cost`: Tổng chi phí OSPF tĩnh của tuyến.
-     - `forward_rules`: Danh sách các cặp `(edge_dpid, target_port)` ở chiều đi.
-     - `reverse_rules`: Danh sách các cặp `(core_dpid, target_port)` ở chiều về.
+### Phase 2: Nâng Cấp Engine Đồ Thị Đa Đường Động Thuần Túy (`topology_service.py`)
+**Mục tiêu:** Tự động khám phá mọi tuyến đường song song/trung chuyển bằng thuật toán duyệt đồ thị (Graph Simple Paths) giữa Source và Destination.
+- **Triệt tiêu 100% định kiến ngữ nghĩa (Zero Semantic Hardcoding)**: Không phụ thuộc vào các nhãn `"core"`, `"switch"` hay `"wan"`.
+- **Hỗ trợ mọi chiều luồng (Full Directional Agnostic)**: Luồng xuôi (Branch $\to$ DC), luồng ngược (DC $\to$ Branch - Group 4), hay luồng ngang (Branch $\leftrightarrow$ Branch) đều tự động tìm đúng điểm phân kỳ chiều đi (Forward Divergence Point) và điểm phân kỳ chiều về (Reverse Divergence Point).
+- **Hỗ trợ mọi cấu trúc Topology**: Mesh, Ring, Leaf-Spine, Fat-Tree, Multi-WAN.
+- **Cơ chế An Toàn Toán Học**:
+  - *ECMP Deterministic Tie-Breaker (Nguy cơ 1)*: Sắp xếp các tuyến theo `(ospf_cost, -capacity_mbps, str(path_id))` nhằm đảm bảo thứ tự chọn tuyến 100% tất định và chống hiện tượng Route Flapping khi có 2 tuyến bằng điểm.
+  - *Separation of Concerns (Nguy cơ 2)*: `topology_service.py` chỉ phụ trách tầng hiện trạng đồ thị vật lý tĩnh (Dijkstra SPF danh định). Tải động thực tế ($U_p$) và dự báo AI thuộc trách nhiệm độc quyền của Tầng Quyết Định Chính Sách (Phase 3 trong `backend_ai/decision/policy.py`).
+  - *Network Partition Guard (Nguy cơ 3)*: Khi mạng bị phân mảnh/chia cắt không tìm thấy đường đi giữa Source và Destination, hệ thống phát cảnh báo `[TopologyService ERROR]`, gán `default_path_id = None` và trả về tập luật rỗng `{}` an toàn, tuyệt đối không văng ngoại lệ `IndexError` hay `KeyError`.
+
+1. **Hàm `discover_transit_paths(source_id=None, target_id=None)` trong [`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py)**:
+   - Xây dựng đồ thị có hướng $G = (V, E)$ từ danh sách liên kết vật lý `links` và `link_profiles`:
+     - Mỗi liên kết có trọng số: Băng thông (`bandwidth`), Độ trễ (`delay`), Chi phí OSPF tĩnh: $\text{ospf\_cost} = \frac{1000.0}{\text{bandwidth}} + \text{delay}$.
+   - **Chế độ 1 - Flow-Specific (Khi có cặp `source_id` và `target_id`)**:
+     - Xác định switch gắn với Nguồn ($S_{\text{src}}$) và switch gắn với Đích ($S_{\text{dst}}$) từ `source_id` / `target_id` hoặc trích xuất từ luồng hoạt động thực tế do Ryu Controller giám sát (`active_routes`).
+     - Dùng thuật toán tìm tất cả các đường đi đơn không chu trình (All Simple Loop-Free Paths qua DFS) từ $S_{\text{src}}$ đến $S_{\text{dst}}$:
+       $$P_1 = [S_{\text{src}}, v_{1,1}, \dots, S_{\text{dst}}], \quad P_2 = [S_{\text{src}}, v_{2,1}, \dots, S_{\text{dst}}], \quad \dots, \quad P_N = [S_{\text{src}}, v_{N,1}, \dots, S_{\text{dst}}]$$
+     - Với mỗi đường đi $P_k$:
+       - `capacity_mbps` = $\min_{(u, v) \in P_k} \text{bandwidth}(u, v)$ (băng thông thắt cổ chai).
+       - `base_delay_ms` = $\sum_{(u, v) \in P_k} \text{delay}(u, v)$ (tổng độ trễ tích lũy).
+       - `ospf_cost` = $\sum_{(u, v) \in P_k} \text{ospf\_cost}(u, v)$ (tổng chi phí OSPF tĩnh).
+       - **Forward Rules (Chiều đi):** Trên đường đi $P_k$, sinh FlowMod tại switch phân kỳ hướng về đích $S_{\text{dst}}$.
+       - **Reverse Rules (Chiều về):** Trên đường về đảo ngược $P_k^{\text{rev}}$, sinh FlowMod tại switch phân kỳ hướng về nguồn $S_{\text{src}}$ (kèm match fields đảo ngược `src <-> dst`).
+   - **Chế độ 2 - Fabric Topology Discovery (Khi caller không truyền `source_id`/`target_id`)**:
+     - Tuyệt đối KHÔNG đoán mò endpoint theo đường kính đồ thị (Graph Diameter) hay fallback ngầm sang IP mặc định của `network/config.py`.
+     - Thay vào đó, hệ thống khám phá cấu trúc vật lý các switch trung chuyển (WAN/Transit Nodes) trực tiếp từ đồ thị liên kết.
+     - Tính toán `capacity_mbps`, `base_delay_ms`, `ospf_cost` của từng tuyến trung chuyển độc lập với luồng, gán `forward_rules = []` và `reverse_rules = []` (quy tắc nắn luồng chỉ được sinh khi có luồng lưu lượng cụ thể).
 2. **Tự động xác định `default_path_id`**:
-   - Tuyến có `ospf_cost` nhỏ nhất (hoặc `capacity_mbps` lớn nhất khi hòa) được tự động chọn làm `default_path_id` (thay thế hoàn toàn cho nhãn `"PRIMARY"` thủ công).
-3. **Cập nhật `get_path_steering_plan(target_path_id)`**:
-   - Nhận vào một `target_path_id` bất kỳ trong tập `candidate_paths`, trả về `forward_rules` và `reverse_rules` tương ứng của tuyến đó.
-4. **Trạng thái hiển thị luồng (`active_flow_paths`)**:
-   - So sánh đường đi thực tế của luồng với `default_path_id`: nếu trùng với `default_path_id` thì gán trạng thái `"DEFAULT_PATH"`, nếu đã được bẻ sang tuyến khác thì gán `"STEERED_PATH"`.
+   - Tuyến có `ospf_cost` nhỏ nhất (hoặc `capacity_mbps` lớn nhất khi hòa, và `str(path_id)` nhỏ nhất khi hòa hoàn toàn) được tự động chọn làm `default_path_id` (chính là Shortest Path theo Dijkstra OSPF).
+3. **Cập nhật `get_path_steering_plan(target_path, source_id=None, target_id=None)`**:
+   - Nếu `target_path` là `"PRIMARY"` hoặc `"DEFAULT"`: Trả về quy tắc của `default_path_id`.
+   - Nếu `target_path` là `"BACKUP"` (tương thích ngược tạm thời cho các caller cũ trước khi chuyển sang Phase 3): Chọn tuyến thay thế tốt nhất từ danh sách các tuyến khác `default_path_id`. Gắn thẻ `# WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_BACKUP_PATH_ALIAS]`.
+   - Nếu `target_path` là một `path_id` cụ thể (ví dụ hop trung chuyển hoặc hash của đường đi): Trả về quy tắc tương ứng của tuyến đó.
+4. **Trạng thái hiển thị luồng (`active_flow_paths`) trong `get_unified_topology()`**:
+   - Đối chiếu đường đi thực tế do Controller báo cáo với `default_path_id`:
+     - Nếu đường đi trùng với `default_path_id`: gán `state = "NORMAL_PRIMARY"` (hoặc `"DEFAULT_PATH"`), màu sắc zone chuẩn (`zone_color`).
+     - Nếu đường đi trùng với một tuyến thay thế: gán `state = "REROUTED_BACKUP"` (hoặc `"STEERED_PATH"`), màu sắc cảnh báo (`#f97316`).
 
 ---
 
 ### Phase 3: Nâng Cấp Bộ Chọn Đường Đa Tuyến & API Điều Phối (`policy.py`, `routes.py`, `schemas.py`)
 **Mục tiêu:** Thay thế máy trạng thái 2 nấc (`PRIMARY`/`BACKUP`) bằng bộ chọn đường đa mục tiêu trên $N$ đường.
+> [!IMPORTANT]
+> **Checklist Dọn Dẹp Kế Thừa (Touchpoint Clean-up Checklist)**:
+> Khi triển khai Phase 3, các module sau bắt buộc phải xóa bỏ toàn bộ chuỗi hardcode tương thích ngược ở Phase 2:
+> 1. Trong [`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py): Xóa bỏ nhánh fallback chuỗi `"PRIMARY"` và `"BACKUP"` (`# WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_BACKUP_PATH_ALIAS]`) trong `get_path_steering_plan()`. Hàm này sẽ chỉ chấp nhận `target_path_id` hợp lệ và bắt buộc truyền `source_id`/`target_id`.
+> 2. Trong [`backend_ai/decision/policy.py`](../backend_ai/decision/policy.py) & [`backend_ai/api/routes.py`](../backend_ai/api/routes.py): Thay thế toàn bộ tham số chuỗi `"PRIMARY"` / `"BACKUP"` bằng `target_path_id: str` động.
+
 1. **[`backend_ai/decision/policy.py`](../backend_ai/decision/policy.py)**:
    - Tách rõ trạng thái:
      - `active_path_id`: Định danh tuyến hiện tại (mặc định khởi tạo bằng `default_path_id`).
@@ -157,6 +189,7 @@ flowchart TD
      - Trả về hành động `"RESTORE"` về `target_path_id = default_path_id`.
 2. **[`backend_ai/api/routes.py`](../backend_ai/api/routes.py) & [`backend_ai/schemas.py`](../backend_ai/schemas.py)**:
    - Cập nhật `system_state` lưu `active_path` theo `path_id` động và bổ sung `routing_state` (`"DEFAULT"` | `"STEERED"` | `"IDLE"`), `available_paths` (danh sách toàn bộ các tuyến khám phá được từ đồ thị cùng thông số `capacity_mbps`, `delay_ms`).
+   - Cập nhật hàm `apply_path_steering(target_path_id, source_id=None, target_id=None, match_fields=None)` để truyền rõ ngữ cảnh luồng.
 
 ---
 
@@ -170,6 +203,11 @@ flowchart TD
 ---
 
 ### Phase 5: Đồng Bộ Frontend Dashboard Động (`frontend/src/...`)
+> [!IMPORTANT]
+> **Checklist Dọn Dẹp Kế Thừa (Touchpoint Clean-up Checklist)**:
+> 1. Khi Frontend được nâng cấp để hiển thị trạng thái theo `routing_state: "DEFAULT" | "STEERED"` và `active_path_id: str`, xóa bỏ hoàn toàn giá trị trạng thái cũ `"NORMAL_PRIMARY"` và `"REROUTED_BACKUP"` trong `get_unified_topology()` của [`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py).
+> 2. Đổi chuẩn trạng thái luồng sang: `state: "DEFAULT_PATH" | "STEERED_PATH"`.
+
 1. Thay thế các phép kiểm tra cứng `activePath === 'PRIMARY'` / `'BACKUP'` hoặc `node.id.includes('17')` trong các component Frontend bằng dữ liệu động từ API:
    - Sử dụng `routing_state === 'STEERED'` (hoặc `flow.state === 'STEERED_PATH'`) để hiển thị màu cam cảnh báo khi bẻ tuyến và màu xanh khi ở tuyến mặc định (`'DEFAULT'`).
    - Lấy dung lượng đường truyền (`active_path_capacity_mbps`) và danh sách thiết bị/đường truyền trực tiếp từ phản hồi của Backend API.

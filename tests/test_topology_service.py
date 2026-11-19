@@ -8,6 +8,8 @@ Tests:
 5. FastAPI route get_network_topology() response schema validation.
 """
 
+import os
+import json
 import unittest
 from unittest.mock import MagicMock
 from backend_ai.services.topology_service import TopologyService
@@ -265,6 +267,222 @@ class TestTopologyService(unittest.TestCase):
 
         flow_b = next(f for f in topo["active_flow_paths"] if f["source"] == "h_b1")
         self.assertEqual(flow_b["highlight_color"], "#a855f7")  # Màu tím của Remote Site B
+
+    def test_dynamic_transit_path_discovery(self):
+        """Phase 2: Kiểm tra discover_transit_paths() tự động tìm ra 3 tuyến WAN và default_path_id từ đồ thị."""
+        discovery = self.service.discover_transit_paths()
+        paths = discovery["paths"]
+        sorted_paths = discovery["sorted_paths"]
+        default_path_id = discovery["default_path_id"]
+
+        # Kiểm tra tìm thấy 3 transit switch (15, 16, 17)
+        self.assertEqual(len(paths), 3)
+        self.assertIn("15", paths)
+        self.assertIn("16", paths)
+        self.assertIn("17", paths)
+
+        # Kiểm tra default_path_id tự động được chọn là tuyến có OSPF cost thấp nhất (switch 16: 50M, 10ms)
+        self.assertEqual(default_path_id, "16")
+        self.assertEqual(sorted_paths[0]["path_id"], "16")
+        self.assertLess(paths["16"]["ospf_cost"], paths["15"]["ospf_cost"])
+        self.assertLess(paths["15"]["ospf_cost"], paths["17"]["ospf_cost"])
+
+        # Kiểm tra get_path_steering_plan trả về rules đối xứng 2 chiều
+        # (1 forward rule tại Edge SW A s12, 2 reverse rules tại Core s7 và s8)
+        plan_default = self.service.get_path_steering_plan("DEFAULT")
+        self.assertEqual(plan_default["path_id"], "16")
+        self.assertEqual(len(plan_default["forward_rules"]), 1)
+        self.assertEqual(plan_default["forward_rules"][0]["dpid"], "12")
+        self.assertEqual(len(plan_default["reverse_rules"]), 2)
+        rev_dpids = {r["dpid"] for r in plan_default["reverse_rules"]}
+        self.assertEqual(rev_dpids, {"7", "8"})
+
+        plan_backup = self.service.get_path_steering_plan("BACKUP")
+        self.assertEqual(plan_backup["path_id"], "17")
+        self.assertEqual(len(plan_backup["forward_rules"]), 1)
+        self.assertEqual(plan_backup["forward_rules"][0]["dpid"], "12")
+        self.assertEqual(len(plan_backup["reverse_rules"]), 2)
+
+        plan_15 = self.service.get_path_steering_plan("15")
+        self.assertEqual(plan_15["path_id"], "15")
+
+    def test_arbitrary_topology_dynamic_discovery_zero_hardcoding(self):
+        """
+        Principle XI & Phase 2: Kiểm chứng tính tổng quát trên Topology tùy ý (Zero-Code-Modification).
+        Tạo một topology mới hoàn toàn với các switch mang ID lạ (s50, s60, s101, s102, s103)
+        và chứng minh hệ thống tự động tìm đúng default_path_id và steering rules mà không cần sửa code.
+        """
+        import tempfile
+        arbitrary_metadata = {
+            "devices": {
+                "50": {"dpid": "0000000000000032", "label": "Edge SW Alpha", "type": "switch", "zone": "BRANCH"},
+                "60": {"dpid": "000000000000003c", "label": "Core SW Beta", "type": "core", "zone": "HQ"},
+                "101": {"dpid": "0000000000000065", "label": "WAN HighSpeed", "type": "wan", "zone": "WAN"},
+                "102": {"dpid": "0000000000000066", "label": "WAN Standard", "type": "wan", "zone": "WAN"},
+                "103": {"dpid": "0000000000000067", "label": "WAN Slow", "type": "wan", "zone": "WAN"}
+            },
+            "link_profiles": {
+                "50-101": {"bandwidth": "100M", "delay": "5ms"},
+                "60-101": {"bandwidth": "100M", "delay": "5ms"},
+                "50-102": {"bandwidth": "40M", "delay": "10ms"},
+                "60-102": {"bandwidth": "40M", "delay": "10ms"},
+                "50-103": {"bandwidth": "10M", "delay": "50ms"},
+                "60-103": {"bandwidth": "10M", "delay": "50ms"}
+            },
+            "links": [
+                {"src": 50, "src_port": 1, "dst": 101, "dst_port": 1},
+                {"src": 101, "src_port": 2, "dst": 60, "dst_port": 1},
+                {"src": 50, "src_port": 2, "dst": 102, "dst_port": 1},
+                {"src": 102, "src_port": 2, "dst": 60, "dst_port": 2},
+                {"src": 50, "src_port": 3, "dst": 103, "dst_port": 1},
+                {"src": 103, "src_port": 2, "dst": 60, "dst_port": 3}
+            ],
+            "zones": {}
+        }
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tf:
+            json.dump(arbitrary_metadata, tf)
+            temp_path = tf.name
+
+        try:
+            arb_service = TopologyService(metadata_path=temp_path)
+            discovery = arb_service.discover_transit_paths()
+
+            # Phải tự động tìm ra 3 transit switches (101, 102, 103)
+            self.assertEqual(len(discovery["paths"]), 3)
+            self.assertIn("101", discovery["paths"])
+            self.assertIn("102", discovery["paths"])
+            self.assertIn("103", discovery["paths"])
+
+            # Tuyến default_path_id BẮT BUỘC phải là switch 101 (100M, 5ms -> OSPF cost thấp nhất)
+            self.assertEqual(discovery["default_path_id"], "101")
+
+            # Tuyến nắn luồng sang 102 giữa Edge SW 50 và Core SW 60:
+            # forward_rules phải ra switch 50 port 2, reverse_rules ra switch 60 port 2
+            plan_102 = arb_service.get_path_steering_plan("102", source_id="50", target_id="60")
+            self.assertEqual(plan_102["path_id"], "102")
+            self.assertEqual(plan_102["forward_rules"][0]["dpid"], "50")
+            self.assertEqual(plan_102["forward_rules"][0]["target_port"], 2)
+            self.assertEqual(plan_102["reverse_rules"][0]["dpid"], "60")
+            self.assertEqual(plan_102["reverse_rules"][0]["target_port"], 2)
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
+    def test_downstream_and_interbranch_steering_rules(self):
+        """
+        Principle XI & Phase 2: Kiểm chứng luồng đi ngược chiều (Downstream: DC -> Branch)
+        và luồng đi ngang (Inter-branch: Branch A -> Branch B).
+        Chứng minh:
+        - Downstream (DC -> Branch): Forward rules tự động ở Core, Reverse rules tự động ở Edge.
+        - Inter-branch (Branch A -> Branch B): Forward rules ở Edge A, Reverse rules ở Edge B (không qua Core).
+        """
+        # 1. Downstream (DC h_web1 -> Branch h_traf_a)
+        plan_downstream = self.service.get_path_steering_plan(
+            target_path="17",
+            source_id="h_web1",
+            target_id="h_traf_a"
+        )
+        forward_dpids = {r["dpid"] for r in plan_downstream["forward_rules"]}
+        reverse_dpids = {r["dpid"] for r in plan_downstream["reverse_rules"]}
+
+        # Chiều đi xuất phát từ DC: forward rules BẮT BUỘC nằm ở Core (7 hoặc 8)
+        self.assertTrue(any(dp in ("7", "8") for dp in forward_dpids))
+        # Chiều về đích đến là Branch: reverse rules BẮT BUỘC nằm ở Edge (12 hoặc 11)
+        self.assertTrue(any(dp in ("12", "11") for dp in reverse_dpids))
+
+        # 2. Inter-branch (Branch A h_traf_a -> Branch B h_b1)
+        plan_interbranch = self.service.get_path_steering_plan(
+            target_path="17",
+            source_id="h_traf_a",
+            target_id="h_b1"
+        )
+        fwd_branch_dpids = {r["dpid"] for r in plan_interbranch["forward_rules"]}
+        rev_branch_dpids = {r["dpid"] for r in plan_interbranch["reverse_rules"]}
+
+        # Chiều đi từ Branch A: forward rules nằm ở Edge A (12)
+        self.assertIn("12", fwd_branch_dpids)
+        # Chiều về từ Branch B: reverse rules nằm ở Edge B (14)
+        self.assertIn("14", rev_branch_dpids)
+        # Core (7, 8) TUYỆT ĐỐI không bị gán nhầm vào inter-branch
+        self.assertNotIn("7", fwd_branch_dpids)
+        self.assertNotIn("7", rev_branch_dpids)
+
+    def test_ecmp_deterministic_tie_breaker(self):
+        """
+        Nguy cơ 1: Kiểm chứng cơ chế phá vỡ thế hòa (Tie-breaker) tất định khi 2 path
+        có cùng OSPF cost và cùng capacity, tránh hiện tượng route flapping.
+        """
+        import tempfile
+        ecmp_metadata = {
+            "devices": {
+                "1": {"dpid": "0000000000000001", "label": "Edge SW", "type": "switch"},
+                "2": {"dpid": "0000000000000002", "label": "Core SW", "type": "core"},
+                "20": {"dpid": "0000000000000014", "label": "WAN Path Z", "type": "wan"},
+                "10": {"dpid": "000000000000000a", "label": "WAN Path A", "type": "wan"}
+            },
+            "link_profiles": {
+                "1-10": {"bandwidth": "50M", "delay": "10ms"},
+                "2-10": {"bandwidth": "50M", "delay": "10ms"},
+                "1-20": {"bandwidth": "50M", "delay": "10ms"},
+                "2-20": {"bandwidth": "50M", "delay": "10ms"}
+            },
+            "links": [
+                {"src": 1, "src_port": 1, "dst": 10, "dst_port": 1},
+                {"src": 10, "src_port": 2, "dst": 2, "dst_port": 1},
+                {"src": 1, "src_port": 2, "dst": 20, "dst_port": 1},
+                {"src": 20, "src_port": 2, "dst": 2, "dst_port": 2}
+            ],
+            "zones": {}
+        }
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tf:
+            json.dump(ecmp_metadata, tf)
+            temp_path = tf.name
+
+        try:
+            ecmp_service = TopologyService(metadata_path=temp_path)
+            disc = ecmp_service.discover_transit_paths(source_id="1", target_id="2")
+            # Cả 2 path 10 và 20 có cost và capacity y hệt nhau -> Tie-breaker theo str(path_id)
+            # '10' < '20' theo thứ tự từ điển chuỗi
+            self.assertEqual(disc["default_path_id"], "10")
+            self.assertEqual(disc["sorted_paths"][0]["path_id"], "10")
+            self.assertEqual(disc["sorted_paths"][1]["path_id"], "20")
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
+    def test_network_partition_guard(self):
+        """
+        Nguy cơ 3: Kiểm chứng xử lý an toàn khi đồ thị bị phân mảnh/chia cắt (Network Partition).
+        Không tìm thấy đường đi giữa src và dst, default_path_id phải là None và không gây crash.
+        """
+        import tempfile
+        partition_metadata = {
+            "devices": {
+                "1": {"dpid": "0000000000000001", "label": "Island SW A", "type": "switch"},
+                "2": {"dpid": "0000000000000002", "label": "Island SW B", "type": "switch"}
+            },
+            "link_profiles": {},
+            "links": [],  # Không có liên kết nào giữa 1 và 2
+            "zones": {}
+        }
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tf:
+            json.dump(partition_metadata, tf)
+            temp_path = tf.name
+
+        try:
+            part_service = TopologyService(metadata_path=temp_path)
+            disc = part_service.discover_transit_paths(source_id="1", target_id="2")
+            self.assertIsNone(disc["default_path_id"])
+            self.assertEqual(len(disc["sorted_paths"]), 0)
+
+            plan = part_service.get_path_steering_plan(target_path="10", source_id="1", target_id="2")
+            self.assertEqual(plan["forward_rules"], [])
+            self.assertEqual(plan["reverse_rules"], [])
+            self.assertIsNone(plan["path_id"])
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
 
 
 if __name__ == "__main__":
