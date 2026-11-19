@@ -452,7 +452,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 
 ---
 
-#### 4. [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py) (Đã hợp nhất duy nhất, loại bỏ trùng lặp từ ryu_app_strategy.py)
+#### 4. [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py) (Đã hợp nhất duy nhất, loại bỏ trùng lặp từ ryu_app_strategy.py) (DONE)
 
 > **GHI CHÚ HỢP NHẤT KIẾN TRÚC (SSOT - NGUYÊN TẮC X):**
 > Toàn bộ logic Controller và Strategy Pattern đã được hợp nhất duy nhất vào `controller/ryu_app.py`. Tệp `ryu_app_strategy.py` đóng vai trò wrapper alias tương thích ngược, triệt tiêu 100% tình trạng phân mảnh và trùng lặp mã.
@@ -521,9 +521,9 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 
 ---
 
-#### 5. [network/config.py](file:///home/pbl4/PBL4/network/config.py)
+#### 5. [network/config.py](file:///home/pbl4/PBL4/network/config.py) (DONE)
 
-##### 5.1. Vi phạm Principle II & VIII.1: Khai Báo Sai Switch Biên Site B (Xung Đột Với topo_v1.py)
+##### 5.1. Vi phạm Principle II & VIII.1: Khai Báo Sai Switch Biên Site B (Xung Đột Với topo_v1.py) (done)
 * **Vị trí vi phạm:** [config.py#L141](file:///home/pbl4/PBL4/network/config.py#L141) đối chiếu với [topo_v1.py#L149-L150](file:///home/pbl4/PBL4/network/topo_v1.py#L149-L150)
 * **Đoạn mã vi phạm:**
   ```python

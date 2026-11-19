@@ -19,7 +19,6 @@ import os
 import time
 from typing import Dict, Tuple, Set, List, Optional
 
-from controller.ryu_app_strategy import AutonomousSdnController, _normalize_dpid
 from controller.routing.least_loaded import LeastLoadedRoutingStrategy
 
 from controller.ryu_app import AutonomousSdnController, _normalize_dpid

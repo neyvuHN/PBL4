@@ -138,7 +138,7 @@ PRIMARY_WAN_SWITCH = "s16"    # WAN2 (50 Mbps)
 BACKUP_WAN_SWITCH = "s17"     # WAN3 (10 Mbps)
 PATH_A_WAN_SWITCH = "s15"     # WAN1 (20 Mbps)
 EDGE_SWITCH_A = "s12"         # Edge Switch A (Remote Site A Gateway)
-EDGE_SWITCH_B = "s13"         # Edge Switch B (Remote Site B Gateway)
+EDGE_SWITCH_B = "s14"         # Edge Switch B (Remote Site B Gateway)
 
 # URL kết nối Backend AI Service (cho phép ghi đè qua biến môi trường)
 BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000")
