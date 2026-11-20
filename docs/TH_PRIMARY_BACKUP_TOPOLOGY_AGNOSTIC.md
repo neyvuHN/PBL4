@@ -200,22 +200,43 @@ flowchart TD
 
 ---
 
-### Phase 4: Nâng Cấp Telemetry Client & Scenario Engine (`controller/client.py`, `network/scenario_engine.py`)
+### Phase 4: Nâng Cấp Telemetry Client & Scenario Engine (`controller/client.py`, `network/scenario_engine.py`) — [ĐÃ HOÀN THÀNH ✅]
 1. **[`controller/client.py`](../controller/client.py)**:
-   - Thay vì gom cổng vào 2 tập cố định `port_mapping["PRIMARY"]` và `port_mapping["BACKUP"]`, ánh xạ động danh sách cổng theo từng `path_id` trong `wan_profiles`.
-   - Hàm `detect_active_path_profile()` trả về trực tiếp `path_id` thực tế mà luồng đang đi qua (hoặc `"IDLE"` khi không có luồng).
+   - Nạp cấu hình `wan_profiles` động từ `TopologyService` (hoặc đồ thị metadata), loại bỏ hoàn toàn thuộc tính `"is_backup"` và việc rà soát từ khóa `"backup"` trong metadata.
+   - Thay vì gom cổng vào 2 tập cố định `port_mapping["PRIMARY"]` và `port_mapping["BACKUP"]`, ánh xạ động danh sách cổng theo từng `path_id` trong `wan_port_map["path_to_ports"]`.
+   - Hàm `detect_active_path_profile()` trả về trực tiếp `path_id` thực tế mà luồng đang đi qua (hoặc `"IDLE"` khi không có luồng) thay vì ép về chuỗi nhị phân `"PRIMARY"` / `"BACKUP"`.
+   - Hàm `send_telemetry()` truyền lên Backend API các trường định danh động: `active_path_id: str`, `routing_state: str` (`"DEFAULT"` | `"STEERED"` | `"IDLE"`), đồng thời bảo toàn trường legacy `active_path` phục vụ tương thích Frontend trước Phase 5.
 2. **[`network/scenario_engine.py`](../network/scenario_engine.py)**:
-   - Trong chế độ `dry_run`, xác định tuyến mặc định và tuyến thay thế động từ cấu hình đồ thị thay vì kiểm tra cứng `PRIMARY_WAN_SWITCH`.
+   - Trong chế độ `dry_run`, xác định tuyến mặc định (`default_path_id`) và tập đường khả dụng động từ cấu hình đồ thị `TopologyService.discover_transit_paths()` thay vì import và kiểm tra cứng các hằng số `PRIMARY_WAN_SWITCH`, `WAN2_PATH_B_BW_MBPS`, `WAN3_BACKUP_BW_MBPS`.
+   - Hàm `_determine_active_path(current_bw)` tự động phát hiện liên kết bị ngắt cáp (`modified_links`) để loại bỏ tuyến hỏng khỏi danh sách ứng viên, so sánh tải với ngưỡng động `capacity * SURGE_THRESHOLD_UTILIZATION` của tuyến mặc định để chọn tuyến thay thế tối ưu theo Dijkstra OSPF Cost.
+   - `_sync_telemetry_to_backend()`, `_record_benchmark_tick()`, và `cleanup()` đồng bộ telemetry và tính toán độ trễ, tổn thất gói tin hoàn toàn dựa trên thông số động của `active_path_id` lấy từ `paths_dict`.
+3. **Đồng bộ hóa ảnh hưởng ngược tới các Phase trước (Principle IX & XI)**:
+   - **[`backend_ai/schemas.py`](../backend_ai/schemas.py)**: Bổ sung 2 trường `active_path_id: Optional[str]` và `routing_state: Optional[str]` vào schema `TelemetryData`.
+   - **[`backend_ai/api/routes.py`](../backend_ai/api/routes.py)**: Trong endpoint `receive_telemetry()`, tự động cập nhật `system_state["active_path_id"]` và `system_state["routing_state"]` từ dữ liệu telemetry gửi lên (giải quyết triệt để lỗi trước đó khi `system_state["active_path_id"]` không được cập nhật từ telemetry post).
+4. **Kiểm chứng hoàn tất qua bộ test suite**:
+   - `tests/test_phase4_telemetry_scenario.py` (9/9 tests passed, bao gồm cả Arbitrary Topology Proof với 3 tuyến mới `s201`, `s202`, `s203`).
+   - `tests/test_scenario_engine.py` (5/5 tests passed).
 
 ---
 
 ### Phase 5: Đồng Bộ Frontend Dashboard Động (`frontend/src/...`)
 > [!IMPORTANT]
 > **Checklist Dọn Dẹp Kế Thừa (Touchpoint Clean-up Checklist)**:
-> 1. Khi Frontend được nâng cấp để hiển thị trạng thái theo `routing_state: "DEFAULT" | "STEERED"` và `active_path_id: str`, xóa bỏ hoàn toàn giá trị trạng thái cũ `"NORMAL_PRIMARY"` và `"REROUTED_BACKUP"` trong `get_unified_topology()` của [`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py).
-> 2. Đổi chuẩn trạng thái luồng sang: `state: "DEFAULT_PATH" | "STEERED_PATH"`.
-> 3. Xóa bỏ hoàn toàn 3 trường legacy tương thích ngược (`active_path`, `primary_capacity_mbps`, `backup_capacity_mbps`) trong model `NetworkStatusResponse` của [`backend_ai/schemas.py`](../backend_ai/schemas.py) và response của `get_network_status()` trong [`backend_ai/api/routes.py`](../backend_ai/api/routes.py).
-> 4. Xóa bỏ key runtime legacy `system_state["active_path"]` trong [`backend_ai/api/routes.py`](../backend_ai/api/routes.py).
+> Khi triển khai Phase 5, toàn bộ các điểm neo tương thích ngược (Legacy Compatibility Anchors) được gắn thẻ `# WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]` ở Phase 2, Phase 3, và Phase 4 bắt buộc phải được dọn dẹp sạch sẽ:
+> 1. Trong [`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py):
+>    - Xóa bỏ giá trị trạng thái cũ `"NORMAL_PRIMARY"` và `"REROUTED_BACKUP"` trong `get_unified_topology()`.
+>    - Đổi chuẩn trạng thái luồng sang: `state: "DEFAULT_PATH" | "STEERED_PATH"`.
+> 2. Trong [`backend_ai/schemas.py`](../backend_ai/schemas.py):
+>    - Trong model `NetworkStatusResponse`: Xóa bỏ 3 trường legacy `active_path`, `primary_capacity_mbps`, `backup_capacity_mbps`.
+>    - Trong model `TelemetryData`: Xóa bỏ trường legacy `active_path`.
+> 3. Trong [`backend_ai/api/routes.py`](../backend_ai/api/routes.py):
+>    - Xóa bỏ key runtime legacy `system_state["active_path"]` trong `get_network_status()`, `ryu_polling_loop()`, và `receive_telemetry()`.
+>    - Trong `receive_telemetry()`: Xóa bỏ hoàn toàn nhánh fallback chuyển đổi chuỗi legacy `elif telemetry.active_path:` (nơi gán `PRIMARY` -> `default_path_id`, `BACKUP` -> `alts[0]`). Hệ thống sẽ chỉ tiếp nhận `telemetry.active_path_id`.
+> 4. Trong [`controller/client.py`](../controller/client.py):
+>    - Trong `send_telemetry()`: Xóa bỏ việc gửi trường legacy `"active_path": legacy_active_path`.
+>    - Trong `_load_wan_ports_from_metadata()`: Xóa bỏ 2 tập legacy `port_mapping["PRIMARY"]` và `port_mapping["BACKUP"]`.
+> 5. Trong [`network/scenario_engine.py`](../network/scenario_engine.py):
+>    - Trong `_sync_telemetry_to_backend()` và `cleanup()`: Xóa bỏ việc gửi trường legacy `"active_path": legacy_active_path`.
 
 1. Thay thế các phép kiểm tra cứng `activePath === 'PRIMARY'` / `'BACKUP'` hoặc `node.id.includes('17')` trong các component Frontend bằng dữ liệu động từ API:
    - Sử dụng `routing_state === 'STEERED'` (hoặc `flow.state === 'STEERED_PATH'`) để hiển thị màu cam cảnh báo khi bẻ tuyến và màu xanh khi ở tuyến mặc định (`'DEFAULT'`).

@@ -13,7 +13,11 @@ class TelemetryData(BaseModel):
     bandwidth_mbps: float = Field(..., description="Băng thông tức thời hiện tại (Mbps)")
     latency_ms: float = Field(default=12.0, description="Độ trễ phản hồi (ms)")
     packet_loss: float = Field(default=0.01, description="Tỷ lệ mất gói (0.0 - 1.0)")
-    active_path: str = Field(default="PRIMARY", description="Tuyến đường đang dùng (PRIMARY/BACKUP)")
+    active_path_id: Optional[str] = Field(default=None, description="ID tuyến đường trung chuyển đang hoạt động")
+    routing_state: Optional[str] = Field(default=None, description="Trạng thái định tuyến: 'DEFAULT' | 'STEERED' | 'IDLE'")
+    # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
+    # Trường này chỉ giữ tạm để phục vụ Dashboard Web NOC Frontend (Phase 5 sẽ xóa bỏ hoàn toàn).
+    active_path: Optional[str] = Field(default="PRIMARY", description="Legacy UI compat: Tuyến đường đang dùng (PRIMARY/BACKUP)")
     active_flows: Optional[List[Dict[str, Any]]] = Field(default=None, description="Danh sách các luồng đang hoạt động danh định")
     down_links: Optional[List[List[str]]] = Field(default=None, description="Danh sách các liên kết bị ngắt kết nối vật lý (Link Down)")
     timestamp: Optional[float] = Field(default=None, description="Unix timestamp đo đạc")

@@ -41,12 +41,7 @@ import yaml
 from urllib.parse import urlparse
 from network.traffic_generator import TrafficGenerator, FlowRecord
 from network.config import (
-    WAN2_PATH_B_BW_MBPS,
-    WAN3_BACKUP_BW_MBPS,
     SURGE_THRESHOLD_UTILIZATION,
-    PRIMARY_WAN_SWITCH,
-    BACKUP_WAN_SWITCH,
-    EDGE_SWITCH_A,
     BACKEND_URL,
     HOST_ZONE_MAP,
     SUBNET_ZONE_MAP,
@@ -104,6 +99,21 @@ class ScenarioEngine:
             "reroute_reaction_sec": None,  # Thời gian phản ứng bẻ tuyến từ lúc bắt đầu nghẽn
             "first_congestion_sec": None,  # Mốc giây đầu tiên phát hiện nghẽn
         }
+
+        # 6. Khám phá đồ thị và các tuyến trung chuyển động (Principle XI - Topology-Agnostic)
+        self.available_paths: List[Dict[str, Any]] = []
+        self.default_path_id: str = ""
+        self.paths_dict: Dict[str, Dict[str, Any]] = {}
+        try:
+            from backend_ai.services.topology_service import TopologyService
+            self.topo_service = TopologyService()
+            transit_disc = self.topo_service.discover_transit_paths()
+            self.available_paths = transit_disc.get("sorted_paths", [])
+            self.default_path_id = str(transit_disc.get("default_path_id", ""))
+            self.paths_dict = transit_disc.get("paths", {})
+        except Exception as e:
+            print(f"[Scenario Engine Warning] Không thể nạp TopologyService: {e}")
+            self.topo_service = None
 
 
     @staticmethod
@@ -327,23 +337,60 @@ class ScenarioEngine:
 
     def _determine_active_path(self, current_bw: float) -> str:
         """
-        Xác định tuyến đường hoạt động động (PRIMARY hoặc BACKUP):
-        - Chuyển sang BACKUP nếu:
-          1. Tuyến chính WAN2 (s16) hoặc switch biên Edge A (s12) bị ngắt cáp vật lý (fault injection).
-          2. Lưu lượng vượt ngưỡng nghẽn bẻ tuyến tự động của tuyến chính.
-        - Ngược lại duy trì tuyến PRIMARY.
+        Xác định tuyến đường hoạt động động (path_id) trên đồ thị:
+        Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture):
+        1. Tuyến mặc định (default_path_id) được tính toán tự động qua Dijkstra OSPF.
+        2. Nếu một tuyến bị đứt cáp vật lý (modified_links chứa switch hoặc link của tuyến đó),
+           loại bỏ tuyến đó khỏi danh sách khả dụng và chuyển sang tuyến thay thế tốt nhất tiếp theo.
+        3. Nếu lưu lượng trên tuyến hiện tại vượt ngưỡng quá tải (capacity * SURGE_THRESHOLD_UTILIZATION),
+           tự động chọn tuyến thay thế có cost nhỏ nhất và còn khả dụng trong sorted_paths.
         """
-        # 1. Kiểm tra sự cố đứt cáp vật lý trên tuyến chính (đọc switch ID từ network/config.py)
-        primary_link_cut = any(
-            (PRIMARY_WAN_SWITCH in link or EDGE_SWITCH_A in link) for link in self.modified_links
-        ) if self.modified_links else False
+        if not self.available_paths or not self.paths_dict:
+            return "IDLE" if current_bw <= 0 else "UNKNOWN"
 
-        # 2. Kiểm tra quá tải kích hoạt bẻ tuyến tự động
-        primary_threshold = WAN2_PATH_B_BW_MBPS * SURGE_THRESHOLD_UTILIZATION
-        if primary_link_cut or current_bw >= primary_threshold:
-            return "BACKUP"
+        # Lọc danh sách các tuyến còn sống (không bị ảnh hưởng bởi modified_links)
+        surviving_paths = []
+        for p in self.available_paths:
+            p_id = str(p.get("path_id", ""))
+            is_cut = False
+            for u, v in self.modified_links:
+                u_str, v_str = str(u).lstrip("s"), str(v).lstrip("s")
+                if u_str == p_id or v_str == p_id:
+                    is_cut = True
+                    break
+            if not is_cut:
+                surviving_paths.append(p)
 
-        return "PRIMARY"
+        if not surviving_paths:
+            return "DISCONNECTED"
+
+        # Tuyến mặc định tối ưu theo Dijkstra OSPF (tuyến đầu tiên trong sorted_paths còn sống)
+        default_candidate = next(
+            (p for p in surviving_paths if str(p.get("path_id", "")) == self.default_path_id),
+            surviving_paths[0]
+        )
+        if "capacity_mbps" not in default_candidate:
+            raise KeyError(
+                f"[Scenario Engine ERROR] Tuyến '{default_candidate.get('path_id')}' thiếu thuộc tính 'capacity_mbps'! "
+                f"Fail-fast theo Principle VIII & X."
+            )
+        default_cap = float(default_candidate["capacity_mbps"])
+        default_threshold = default_cap * SURGE_THRESHOLD_UTILIZATION
+
+        # Nếu tuyến mặc định không bị nghẽn: đi trên tuyến mặc định
+        if current_bw < default_threshold:
+            return str(default_candidate.get("path_id", ""))
+
+        # Nếu tuyến mặc định bị nghẽn: chọn tuyến thay thế tốt nhất còn sống
+        alternatives = [
+            p for p in surviving_paths
+            if str(p.get("path_id", "")) != str(default_candidate.get("path_id", ""))
+        ]
+        if alternatives:
+            best_alt = alternatives[0]
+            return str(best_alt.get("path_id", ""))
+
+        return str(default_candidate.get("path_id", ""))
 
     def _sync_telemetry_to_backend(self, current_sec: int, active_path: Optional[str] = None):
         """
@@ -381,15 +428,31 @@ class ScenarioEngine:
 
         # Xác định tuyến đường động nếu chưa chỉ định rõ
         if not active_path:
-            active_path = self._determine_active_path(current_bw)
+            active_path_id = self._determine_active_path(current_bw)
+        elif active_path in ("PRIMARY", "DEFAULT"):
+            active_path_id = self.default_path_id
+        elif active_path == "BACKUP":
+            # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_BACKUP_PATH_ALIAS]
+            alts = [str(p["path_id"]) for p in self.available_paths if str(p.get("path_id")) != self.default_path_id]
+            active_path_id = alts[0] if alts else self.default_path_id
+        else:
+            active_path_id = str(active_path)
 
         # 1. Xác định dung lượng (capacity) và độ trễ vật lý danh định (base latency) theo tuyến đang chạy
-        if active_path == "BACKUP":
-            path_capacity = WAN3_BACKUP_BW_MBPS  # 10.0 Mbps
-            base_latency = 30.0                  # WAN3 Backup: 30ms
-        else:
-            path_capacity = WAN2_PATH_B_BW_MBPS  # 50.0 Mbps
-            base_latency = 10.0                  # WAN2 Primary: 10ms
+        default_info = self.paths_dict.get(self.default_path_id)
+        if not default_info or "capacity_mbps" not in default_info:
+            raise KeyError(
+                f"[Scenario Engine ERROR] Không tìm thấy dung lượng của tuyến mặc định '{self.default_path_id}'! "
+                f"Cấm fallback hardcode dung lượng theo Principle VIII & X."
+            )
+        path_info = self.paths_dict.get(active_path_id, default_info)
+        if "capacity_mbps" not in path_info:
+            raise KeyError(
+                f"[Scenario Engine ERROR] Tuyến '{active_path_id}' thiếu thuộc tính 'capacity_mbps' trong metadata! "
+                f"Fail-fast theo Principle X."
+            )
+        path_capacity = float(path_info["capacity_mbps"])
+        base_latency = float(path_info.get("base_delay_ms", 0.0))
 
         # 2. Kiểm tra trạng thái nghẽn theo ngưỡng động của tuyến đó
         congestion_threshold_mbps = path_capacity * SURGE_THRESHOLD_UTILIZATION
@@ -408,6 +471,11 @@ class ScenarioEngine:
 
         down_links = [[u, v] for u, v in self.modified_links]
 
+        # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
+        is_default_path = (active_path_id == self.default_path_id)
+        legacy_active_path = "IDLE" if active_path_id == "IDLE" else ("PRIMARY" if is_default_path else "BACKUP")
+        routing_state = "IDLE" if active_path_id == "IDLE" else ("DEFAULT" if is_default_path else "STEERED")
+
         try:
             import urllib.request
             import json
@@ -415,7 +483,9 @@ class ScenarioEngine:
                 "bandwidth_mbps": current_bw,
                 "latency_ms": latency,
                 "packet_loss": loss,
-                "active_path": active_path,
+                "active_path_id": active_path_id,
+                "routing_state": routing_state,
+                "active_path": legacy_active_path,
                 "active_flows": active_flows,
                 "down_links": down_links
             }).encode('utf-8')
@@ -433,34 +503,43 @@ class ScenarioEngine:
     def _record_benchmark_tick(self, current_sec: int):
         """Ghi nhận chỉ số định lượng tại mỗi giây phục vụ xuất báo cáo Benchmark (Principle VII)."""
         bw = self._calculate_active_bandwidth_at_second(current_sec)
-        active_path = self._determine_active_path(bw)
+        active_path_id = self._determine_active_path(bw)
 
         # 1. Phát hiện chuyển tuyến (Route Flapping check)
         if self.benchmark_stats["path_history"]:
             prev_path = self.benchmark_stats["path_history"][-1][1]
-            if active_path != prev_path:
+            if active_path_id != prev_path:
                 self.benchmark_stats["path_switches"] += 1
                 if (self.benchmark_stats["first_congestion_sec"] is not None and
                         self.benchmark_stats["reroute_reaction_sec"] is None):
                     self.benchmark_stats["reroute_reaction_sec"] = current_sec - self.benchmark_stats["first_congestion_sec"]
 
-        self.benchmark_stats["path_history"].append((current_sec, active_path))
+        self.benchmark_stats["path_history"].append((current_sec, active_path_id))
         self.benchmark_stats["bw_history"].append(bw)
 
-        # 2. Kiểm tra nghẽn mạng (>= 85% dung lượng tuyến chính)
-        primary_threshold = WAN2_PATH_B_BW_MBPS * SURGE_THRESHOLD_UTILIZATION
+        # 2. Kiểm tra nghẽn mạng (>= 85% dung lượng tuyến mặc định)
+        default_path_info = self.paths_dict.get(self.default_path_id)
+        if not default_path_info or "capacity_mbps" not in default_path_info:
+            raise KeyError(
+                f"[Scenario Engine ERROR] Tuyến mặc định '{self.default_path_id}' thiếu thuộc tính 'capacity_mbps'! "
+                f"Fail-fast theo Principle VIII & X."
+            )
+        default_capacity = float(default_path_info["capacity_mbps"])
+        primary_threshold = default_capacity * SURGE_THRESHOLD_UTILIZATION
         if bw >= primary_threshold:
             self.benchmark_stats["congested_seconds"] += 1
             if self.benchmark_stats["first_congestion_sec"] is None:
                 self.benchmark_stats["first_congestion_sec"] = current_sec
 
-        # 3. Tính độ trễ và mất gói để theo dõi phân phối
-        if active_path == "BACKUP":
-            path_capacity = WAN3_BACKUP_BW_MBPS
-            base_latency = 30.0
-        else:
-            path_capacity = WAN2_PATH_B_BW_MBPS
-            base_latency = 10.0
+        # 3. Tính độ trễ và mất gói để theo dõi phân phối theo profile tuyến động
+        path_info = self.paths_dict.get(active_path_id, default_path_info)
+        if "capacity_mbps" not in path_info:
+            raise KeyError(
+                f"[Scenario Engine ERROR] Tuyến '{active_path_id}' thiếu thuộc tính 'capacity_mbps'! "
+                f"Fail-fast theo Principle X."
+            )
+        path_capacity = float(path_info["capacity_mbps"])
+        base_latency = float(path_info.get("base_delay_ms", 0.0))
 
         if bw <= 0:
             lat = base_latency
@@ -625,6 +704,9 @@ class ScenarioEngine:
                     "bandwidth_mbps": 0.0,
                     "latency_ms": 10.0,
                     "packet_loss": 0.0,
+                    "active_path_id": self.default_path_id or "NONE",
+                    "routing_state": "DEFAULT",
+                    # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
                     "active_path": "PRIMARY",
                     "active_flows": [],
                     "down_links": []

@@ -493,8 +493,45 @@ def receive_telemetry(telemetry: TelemetryData):
     system_state["current_bandwidth"] = telemetry.bandwidth_mbps
     system_state["latency_ms"] = telemetry.latency_ms
     system_state["packet_loss"] = telemetry.packet_loss
-    if telemetry.active_path:
+
+    transit_disc = topology_service.discover_transit_paths()
+    available_paths = transit_disc.get("sorted_paths", [])
+    default_path_id = str(transit_disc.get("default_path_id", ""))
+    system_state["available_paths"] = available_paths
+
+    if telemetry.active_path_id:
+        system_state["active_path_id"] = telemetry.active_path_id
+        if telemetry.routing_state:
+            system_state["routing_state"] = telemetry.routing_state
+        else:
+            system_state["routing_state"] = (
+                "IDLE" if telemetry.active_path_id == "IDLE"
+                else ("DEFAULT" if telemetry.active_path_id == default_path_id else "STEERED")
+            )
+        # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
+        system_state["active_path"] = (
+            "IDLE" if telemetry.active_path_id == "IDLE"
+            else ("PRIMARY" if telemetry.active_path_id == default_path_id else "BACKUP")
+        )
+    # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
+    # Nhánh này chỉ chạy khi caller cũ không gửi active_path_id mà chỉ gửi active_path ('PRIMARY'/'BACKUP').
+    # Sẽ được xóa bỏ hoàn toàn ở Phase 5 khi Frontend chuyển sang gửi active_path_id.
+    elif telemetry.active_path:
         system_state["active_path"] = telemetry.active_path
+        if telemetry.active_path in ("PRIMARY", "DEFAULT"):
+            system_state["active_path_id"] = default_path_id
+            system_state["routing_state"] = "DEFAULT"
+        elif telemetry.active_path == "BACKUP":
+            alts = [p["path_id"] for p in available_paths if str(p["path_id"]) != default_path_id]
+            system_state["active_path_id"] = alts[0] if alts else default_path_id
+            system_state["routing_state"] = "STEERED"
+        elif telemetry.active_path == "IDLE":
+            system_state["active_path_id"] = "IDLE"
+            system_state["routing_state"] = "IDLE"
+        else:
+            system_state["active_path_id"] = telemetry.active_path
+            system_state["routing_state"] = "DEFAULT" if telemetry.active_path == default_path_id else "STEERED"
+
     if telemetry.active_flows is not None:
         system_state["active_flows"] = telemetry.active_flows
     if telemetry.down_links is not None:
@@ -512,11 +549,6 @@ def receive_telemetry(telemetry: TelemetryData):
     # Đánh giá Policy nếu đang ở chế độ AUTO_AI
     action, decision_meta = "NONE", {}
     if system_state["mode"] == "AUTO_AI":
-        transit_disc = topology_service.discover_transit_paths()
-        available_paths = transit_disc.get("sorted_paths", [])
-        default_path_id = str(transit_disc.get("default_path_id", ""))
-        system_state["available_paths"] = available_paths
-
         curr_path_id = system_state.get("active_path_id") or default_path_id
 
         action, decision_meta = policy_engine.evaluate(
