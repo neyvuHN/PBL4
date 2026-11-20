@@ -98,6 +98,50 @@ Hiện tại trong dự án có **27 files đang hoạt động** sử dụng tr
 11. **3 files trong `tests/`** (`test_topology_service.py`, `test_flow_manager.py`, và file cũ `test_path_tracer.py`):
     - **Đang làm gì:** Kiểm tra assert với các giá trị `"PRIMARY"`, `"BACKUP"`, `"NORMAL_PRIMARY"`, `"REROUTED_BACKUP"`.
 
+### 3.6. Các Lỗ Hổng & Điểm Nghẽn Mới Phát Hiện Sau Kiểm Tra Đa Đường (Touchpoint Audit — Principle VIII, IX, X, XI)
+
+Rà soát chuyên sâu ở các phase còn lại phát hiện thêm **10 điểm vi phạm tiềm ẩn** trong tầng Backend AI, Routing và Graph Services nếu nạp một topology mới:
+
+1. **[`backend_ai/api/routes.py`](../backend_ai/api/routes.py) (dòng 179–180 & 196–200)**:
+   - **Lỗi:** Fallback ngầm `fwd_match = match_fields or {"in_port": 1}` cho chiều đi khi `match_fields` là `None`, và **bỏ qua hoàn toàn việc cài đặt chiều về** (`reverse_rules`) vì `invert_match_fields(None)` trả về `None`.
+   - **Tác động:** Trên topology mới, cổng vào có thể là port 2, 3, 4 $\implies$ OpenFlow switch không khớp gói tin; đồng thời gây hiện tượng **Định tuyến bất đối xứng (Asymmetric Routing / One-way FlowMod)**, vi phạm nghiêm trọng **Principle XI.3 (Bidirectional Symmetric Steering)**.
+
+2. **[`backend_ai/api/routes.py`](../backend_ai/api/routes.py) (dòng 362–372 - Chế độ `BASELINE_1`)**:
+   - **Lỗi:** Code gán cứng `alt_target = str(alt_cands[0]["path_id"])` và `match_fields={"in_port": 1}` cả khi REROUTE và RESTORE.
+   - **Tác động:** Mang tư duy nhị phân ngầm (coi `alt_cands[0]` là đường backup duy nhất), không đánh giá tải thắt cổ chai giữa các đường ứng viên $P_1, \dots, P_N$ theo đúng bản chất của thuật toán Least-Loaded, đồng thời fix cứng cổng vào `in_port: 1`.
+
+3. **[`backend_ai/api/routes.py`](../backend_ai/api/routes.py) (dòng 574–576 & 584 - Endpoint `/control`)**:
+   - **Lỗi:** Khi caller không truyền `target_path_id`, code tự ý fallback chọn `alt_cands[0]`; khi không có elephant flow, lại fallback ngầm `{"in_port": 1}`.
+   - **Tác động:** Bỏ qua thuật toán chấm điểm đa mục tiêu, cưỡng ép bẻ thô toàn bộ cổng 1 sang tuyến thay thế đầu tiên.
+
+4. **[`backend_ai/api/routes.py`](../backend_ai/api/routes.py) (dòng 278–279, 412, 596)**:
+   - **Lỗi:** Fallback `path_capacity = policy_engine.capacity_mbps` (vốn là `None`) khi không lấy được dung lượng của tuyến.
+   - **Tác động:** Tại dòng 312 (`if bw > path_capacity:`) và dòng 606 (`round(curr_cap * ...)`), tiến trình FastAPI sẽ crash ngay lập tức với lỗi `TypeError: '>' not supported between instances of 'float' and 'NoneType'`.
+
+5. **[`backend_ai/api/websocket.py`](../backend_ai/api/websocket.py) (dòng 65)**:
+   - **Lỗi:** Đọc khóa cũ `"active_path": system_state["active_path"]`.
+   - **Tác động:** Khóa `active_path` đã bị xóa khỏi `system_state` và thay bằng `active_path_id` cùng `routing_state`. Khi client kết nối WebSocket `/ws/telemetry`, tiến trình sẽ ném `KeyError: 'active_path'` và ngắt kết nối.
+
+6. **[`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py) (dòng 1267–1281)**:
+   - **Lỗi:** Phân loại quy tắc nắn luồng trong Fabric Discovery dựa trên việc kiểm tra cứng nhãn `if str(n_info.get("type", "")).lower() == "core": rev_rules.append(rule) else: fwd_rules.append(rule)`.
+   - **Tác động:** Trên mọi topology mới không gắn nhãn type `"core"` (như Leaf-Spine, Mesh, Ring, hoặc mạng mang type `"spine"`, `"aggregation"`), toàn bộ switch láng giềng bị đẩy vào `fwd_rules`, còn `reverse_rules` bị rỗng (`[]`). Hệ thống mất hoàn toàn khả năng nắn luồng chiều về.
+
+7. **[`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py) (dòng 468–475 & 492–498)**:
+   - **Lỗi:** Dùng string heuristic quét từ khóa `"core"` trong tên/nhãn switch để fallback gán profile `default_core` (1000M) hoặc `default_access` (100M).
+   - **Tác động:** Tự bịa thông số băng thông thay vì fail-fast cảnh báo thiếu dữ liệu theo Principle VIII.1 & X.
+
+8. **[`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py) (dòng 1121–1123)**:
+   - **Lỗi:** Điều kiện `if len(p) < 3: continue` trong `discover_transit_paths()`.
+   - **Tác động:** Loại bỏ hoàn toàn các tuyến nối trực tiếp 1-hop ($S_{\text{src}} \leftrightarrow S_{\text{dst}}$, đường đi có 2 hop: `[src, dst]`), chỉ tìm các đường vòng qua switch thứ 3.
+
+9. **[`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py) (dòng 1129–1166)**:
+   - **Lỗi:** Khóa cứng mô hình bẻ tuyến cho cấu trúc 3-Switch (`Edge -> WAN -> Core`): chỉ sinh rule cho switch kề trước (`p[idx-1]`) và kề sau (`p[idx+1]`) của `transit_node`.
+   - **Tác động:** Nếu đường đi có từ 4 hop trở lên, các switch trung gian còn lại dọc theo tuyến đường không được cài FlowMod, làm đứt gãy luồng chuyển tiếp.
+
+10. **[`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py) (dòng 874–875)** & **[`policy.py`](../backend_ai/decision/policy.py) (dòng 150–151)**:
+    - **Lỗi:** `get_active_path_metrics()` nuốt lỗi trả về `(0.0, 0.0)` khi không tìm thấy tuyến; trong `policy.py`, code tự ý silent fallback mượn dung lượng của `candidate_paths[0]["capacity_mbps"]` khi `curr_path` không tồn tại trong danh sách ứng viên.
+    - **Tác động:** Che giấu lỗi sai lệch ID tuyến, tính sai ngưỡng kích hoạt quá tải và gây sập server dây chuyền.
+
 ---
 
 ## 4. Kế Hoạch Chỉnh Sửa Toàn Bộ Dự Án (6 Phases)

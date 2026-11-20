@@ -351,6 +351,41 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Yêu cầu bắt buộc 100% thiết bị endpoint phải khai báo trường `bandwidth` tường minh trong `topology_metadata.json` theo **Principle X (Single Source of Truth - SSOT)**.
   * Xóa bỏ hoàn toàn nhánh suy đoán `if dev_type ... or sw_type ...` trong `monitor.py`. Nếu một thiết bị thiếu trường `bandwidth`, hàm fail-fast ném ngay ngoại lệ `KeyError` và ghi log `ERROR`, triệt tiêu hoàn toàn mọi logic phỏng đoán còn sót lại.
 
+##### 1.12. Vi phạm Principle IX.3 & XI: Ép Kiểu `int(lk.get('src'))` Gây Crash `ValueError` Với Định Danh Switch Dạng Chuỗi [NEW]
+* **Vị trí vi phạm:** [monitor.py#L94-L97](file:///home/pbl4/PBL4/controller/monitor.py#L94-L97)
+* **Đoạn mã vi phạm:**
+  ```python
+  u = int(lk.get("src", 0))
+  u_port = int(lk.get("src_port", 0))
+  v = int(lk.get("dst", 0))
+  v_port = int(lk.get("dst_port", 0))
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Khi nạp cấu hình liên kết từ `topology_metadata.json`, code trực tiếp gọi `int(lk.get("src", 0))` và `int(lk.get("dst", 0))`.
+  * Nếu Topology mới sử dụng định danh switch dạng chuỗi ký tự (ví dụ `"leaf1"`, `"spineA"`, `"s101"`), lệnh `int()` sẽ lập tức ném ngoại lệ `ValueError: invalid literal for int() with base 10: 'leaf1'`.
+  * Vi phạm trực tiếp **Principle IX.3 (Type & DPID Polymorphism Normalization)** và **Principle XI (Topology-Agnostic Zero-Code-Modification)**.
+* **Phương án khắc phục:** Chuẩn hóa toàn bộ DPID nguồn và đích qua hàm chuẩn hóa đa hình `ControllerMonitor._parse_dpid()` thay vì ép kiểu `int()` trực tiếp.
+
+##### 1.13. Vi phạm Principle VIII.1 & II: Vòng Lặp Đọc Đĩa Vô Hạn Do Điều Kiện Cache Phụ Thuộc Cứng Vào `_WAN_DPIDS` [NEW]
+* **Vị trí vi phạm:** [monitor.py#L63-L89](file:///home/pbl4/PBL4/controller/monitor.py#L63-L89)
+* **Đoạn mã vi phạm:**
+  ```python
+  global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME, _PORT_CAPACITY_MAP, _WAN_DPIDS, _WAN_PORT_KEYS
+  if _DPID_BY_HEX and _PORT_CAPACITY_MAP and _WAN_DPIDS:
+      return
+  ...
+  if dev_v.get("type") == "wan":
+      sw_clean = str(dev_k).strip().lower().replace("s", "")
+      if sw_clean.isdigit():
+          _WAN_DPIDS.add(int(sw_clean))
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Hàm `_load_dpid_metadata()` kiểm tra điều kiện bỏ qua nạp lại: `if _DPID_BY_HEX and _PORT_CAPACITY_MAP and _WAN_DPIDS: return`.
+  * Nếu một Topology hoàn toàn mới không định nghĩa switch nào có thuộc tính `type == "wan"` (ví dụ mạng Data Center Leaf-Spine hoặc Enterprise Campus):
+    `_WAN_DPIDS` sẽ vĩnh viễn rỗng (`set()`).
+  * Hậu quả: Điều kiện cache luôn trả về `False`, khiến `ControllerMonitor` phải **đọc và parse lại toàn bộ file JSON từ đĩa cứng ở mỗi chu kỳ gọi hàm**, gây nghẽn I/O và suy giảm hiệu năng nghiêm trọng.
+* **Phương án khắc phục:** Tách cờ `_METADATA_LOADED: bool` riêng biệt để xác nhận trạng thái nạp metadata thành công, không phụ thuộc vào việc topology có switch mang nhãn `"wan"` hay không.
+
 ---
 
 #### 2. [controller/client.py](file:///home/pbl4/PBL4/controller/client.py) (DONE)
@@ -407,6 +442,28 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Sau đó, nó đưa thông lượng 200 Mbps này vào hàm `calculate_latency_ms()` với dung lượng đường WAN `path_cap = 50.0 Mbps`.
   * Kết quả: Công thức hàng đợi M/M/1 tính ra `utilization = 0.98`, đẩy độ trễ đường WAN vọt lên `98 ms + 14 ms = 112 ms` hoàn toàn giả mạo, trong khi đường WAN thực tế đang rảnh rỗi!
 * **Phương án khắc phục:** Chỉ tìm `bottleneck_dpid` và tính toán độ trễ hàng đợi cho các cổng WAN thuộc switch biên (`s12` và `s14`).
+
+##### 2.4. Vi phạm Principle XI: Ép Buộc Phải Có `wan_profiles` Nếu Không Báo Lỗi `UNKNOWN` Và Làm Tê Liệt Đo Đạc [NEW]
+* **Vị trí vi phạm:** [client.py#L98-L106, L207-L209](file:///home/pbl4/PBL4/controller/client.py#L98-L106)
+* **Đoạn mã vi phạm:**
+  ```python
+  # Trong _load_wan_ports_from_metadata():
+  if (u_dev.get("type") in ("wan", "transit") or v_dev.get("type") in ("wan", "transit")):
+      wan_id = u if u_dev.get("type") in ("wan", "transit") else v
+  if not wan_id:
+      continue
+  ...
+  # Trong detect_active_path_profile():
+  if not self.wan_profiles:
+      print("[Controller Client ERROR] Không tìm thấy WAN profile hợp lệ trong metadata!")
+      return "UNKNOWN", 0.0, 0.0, []
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Client lọc cổng và nạp cấu hình đo đạc dựa trên giả định đồ thị mạng bắt buộc phải có phân đoạn switch mang nhãn `type == "wan"` hoặc `"transit"`.
+  * Nếu nạp một Topology mới dạng Mesh, Fat-Tree hoặc Data Center không gán nhãn `wan`/`transit` cho các node:
+    `self.wan_profiles` và `self.wan_port_map` sẽ hoàn toàn rỗng.
+  * Hậu quả: Hàm `detect_active_path_profile()` luôn trả về trạng thái `"UNKNOWN"`, `effective_bw = 0.0 Mbps`, và Client không thể thu thập được thông lượng của tuyến luồng đang chạy.
+* **Phương án khắc phục:** Khám phá danh sách liên kết và cổng cần đo đạc dựa trên toàn bộ các simple path kết nối giữa các switch biên (Edge/Gateway switches) hoặc dựa trên đường đi thực tế của các luồng từ `get_active_routes()`, độc lập 100% với nhãn ngữ nghĩa `"wan"`.
 
 ---
 
@@ -660,6 +717,53 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 * **Phương án khắc phục:**
   Ghi nhận lỗi chi tiết kèm ngữ cảnh `(u, v)`, thời điểm và kiểu ngoại lệ để phục vụ audit.
 
+##### 4.9. Vi phạm Principle II & VIII.2: Thất Thoát `link_capacities` Khi Sự Cố Cáp Xảy Ra Và Khôi Phục Trong Ryu Controller [NEW]
+* **Vị trí vi phạm:** [ryu_app.py#L840-L858](file:///home/pbl4/PBL4/controller/ryu_app.py#L840-L858)
+* **Đoạn mã vi phạm:**
+  ```python
+  elif link_status == "DOWN":
+      for (u, v) in affected_links:
+          self.links.pop((u, v), None)
+          self.links.pop((v, u), None)
+          self.link_costs.pop((u, v), None)
+          self.link_costs.pop((v, u), None)
+          # THIẾU: self.link_capacities.pop((u, v), None)
+  elif link_status == "UP":
+      for (u, v) in affected_links:
+          if (u, v) in self.original_links:
+              self.links[(u, v)] = self.original_links[(u, v)]
+          if (u, v) in self.original_link_costs:
+              self.link_costs[(u, v)] = self.original_link_costs[(u, v)]
+          # THIẾU: self.link_capacities phục hồi từ self.original_link_capacities
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Khi sự cố đứt cáp (Link DOWN), `self.links` và `self.link_costs` được xóa, nhưng `self.link_capacities` lại không được xóa tương ứng.
+  * Khi khôi phục cáp (Link UP), controller phục hồi `self.links` và `self.link_costs`, nhưng lại thiếu dictionary `self.original_link_capacities` để phục hồi dung lượng liên kết.
+  * Hậu quả: Sau sự cố đứt nối cáp, các chiến lược định tuyến động (`LeastLoadedRoutingStrategy`, `CostBasedRoutingStrategy`) sẽ đọc sai hoặc thiếu dung lượng liên kết, dẫn tới tính toán sai mức tải thắt cổ chai của tuyến.
+* **Phương án khắc phục:** Bổ sung `self.original_link_capacities` trong `__init__()`, thực hiện xóa và phục hồi song song `link_capacities` đồng bộ với `links` và `link_costs`.
+
+##### 4.10. Vi phạm Principle IX.3 & XI: Thiếu Chuẩn Hóa Đa Hình DPID Khi Nạp `self.links` Từ Metadata [NEW]
+* **Vị trí vi phạm:** [ryu_app.py#L246-L253](file:///home/pbl4/PBL4/controller/ryu_app.py#L246-L253)
+* **Đoạn mã vi phạm:**
+  ```python
+  raw_links = metadata.get("links", [])
+  for lk in raw_links:
+      u = lk.get("src")
+      u_port = lk.get("src_port")
+      v = lk.get("dst")
+      v_port = lk.get("dst_port")
+      if u and v and u_port and v_port:
+          self.links[(u, v)] = u_port
+          self.links[(v, u)] = v_port
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Hàm `_load_topology_config()` đọc trực tiếp `u = lk.get("src")` và `v = lk.get("dst")` mà không chuẩn hóa qua `_normalize_dpid()`.
+  * Nếu một file topology metadata mới viết `"src": "s1"` hoặc `"src": "1"` (chuỗi string):
+    `self.links` sẽ lưu khóa tuple dạng chuỗi: `("s1", "s2")` hoặc `("1", "2")`.
+  * Trong khi đó, các sự kiện OpenFlow của Ryu (`dp.id`, `packet_in`) luôn có kiểu số nguyên `int(1)`.
+    👉 Khi Ryu tra cứu `self.links.get((dp.id, neighbor))`, Python kiểm tra `(1, 2) in self.links` và trả về `None`! Toàn bộ bảng liên kết bị tê liệt và Ryu không thể tìm thấy đường đi cho bất kỳ switch nào.
+* **Phương án khắc phục:** Bắt buộc chuẩn hóa `u_int = _normalize_dpid(u)` và `v_int = _normalize_dpid(v)` trước khi nạp vào `self.links`, `self.link_costs`, và `self.link_capacities`.
+
 ---
 
 #### 4.B. [controller/baseline_controller.py & baseline_least_loaded_controller.py]
@@ -673,6 +777,40 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 * **Phương án khắc phục:**
   1. Giữ nguyên mô hình Strategy Pattern: Mọi logic toán học nằm trọn vẹn trong `controller/routing/`, lớp con không override `find_path()` thừa thãi.
   2. Bổ sung `_port_stats_reply_handler` trong `baseline_least_loaded_controller.py` để tính delta bytes qua thời gian và nạp đúng thông số tức thời vào `self.port_bandwidth_map`.
+
+##### 4.B.2. Vi phạm Principle XI: `Baseline1LeastLoadedController` Ép Buộc Metadata Phải Có Thiết Bị `"WAN"` Gây Crash Controller [NEW]
+* **Vị trí vi phạm:** [baseline_least_loaded_controller.py#L98-L111](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L98-L111)
+* **Đoạn mã vi phạm:**
+  ```python
+  for dev_k, dev_v in devices.items():
+      zone = str(dev_v.get("zone", "")).upper()
+      dev_type = str(dev_v.get("type", "")).lower()
+      if zone == "WAN" or dev_type == "wan":
+          ...
+  if not self.wan_switches:
+      err_msg = f"[Baseline 1 CRITICAL ERROR] Không tìm thấy Switch WAN nào trong {loaded_path}!"
+      raise ValueError(err_msg)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Controller Baseline 1 kiểm tra cưỡng bức: nếu không tìm thấy switch nào có `zone == "WAN"` hoặc `type == "wan"` thì quăng lỗi `ValueError` làm sập tiến trình controller.
+  * Nghịch lý: Tập `self.wan_switches` này sau đó **hoàn toàn không được sử dụng ở bất kỳ hàm tìm đường nào** (vốn đã ủy quyền trực tiếp cho `LeastLoadedRoutingStrategy` duyệt trên toàn bộ đồ thị `self.links`).
+  * Hậu quả: Khi áp dụng topology mới như Data Center Fabric hay mạng Enterprise Campus không sử dụng nhãn WAN, controller đối chứng Baseline 1 sẽ không thể khởi động được.
+* **Phương án khắc phục:** Loại bỏ hoàn toàn khối kiểm tra cưỡng bức `if not self.wan_switches: raise ValueError`.
+
+##### 4.B.3. Vi phạm Principle VIII.2 & X: Silent Fallback Độ Trễ `delay_ms = 1.0` Trong `controller/routing/cost_based.py` [NEW]
+* **Vị trí vi phạm:** [cost_based.py#L126](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L126) đối chiếu với [ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py)
+* **Đoạn mã vi phạm:**
+  ```python
+  # Trong CostBasedRoutingStrategy.evaluate_path():
+  delay_ms = link_delays.get((u, v), 1.0)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Trong `controller/ryu_app.py`, thuộc tính `self.link_delays` **chưa từng được khởi tạo và nạp từ `metadata["link_profiles"]`**.
+  * Khi giải thuật đề xuất `CostBasedRoutingStrategy` chạy trên Ryu Controller, toàn bộ các liên kết trong mạng đều bị **silent fallback về độ trễ `1.0 ms`**.
+  * Hậu quả: Thành phần độ trễ $\beta D'_p$ trong hàm mục tiêu $\text{Cost}(p) = \alpha U_p + \beta D'_p + \gamma L_p$ bị vô hiệu hóa hoàn toàn (mọi tuyến đường đều coi như có độ trễ 1.0 ms), làm sai lệch kết quả tối ưu hóa khi chạy trên topology mới.
+* **Phương án khắc phục:**
+  1. Trong `AutonomousSdnController._load_topology_config()`, nạp đầy đủ `self.link_delays[(u, v)] = delay_val` từ `link_profiles`.
+  2. Trong `cost_based.py`, nếu một liên kết thiếu thông số độ trễ trong metadata, ném `KeyError` rõ ràng thay vì gán ngầm `1.0`.
 
 
 ---
@@ -746,5 +884,43 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
     1. **Xung đột luồng dữ liệu (Race Condition / Telemetry Collisions):** Khi cả Controller thật và Scenario Engine cùng chạy, cả 2 tiến trình cùng POST lên `/api/network/telemetry`, khiến Backend bị giằng co giữa số đo thực và số lý thuyết, làm `system_state` nhảy loạn xạ!
     2. **Nuôi dưỡng trạng thái giả (Fake Health State):** Khi tắt hoàn toàn Ryu Controller, hàm này vẫn tiếp tục POST dữ liệu, kích hoạt cờ `has_recent_simulation = True` trong `routes.py`, khiến Backend tiếp tục báo Controller `online` và `active_switches = 17` giả mạo!
 * **Phương án khắc phục:** Triệt tiêu hoàn toàn hàm `_sync_telemetry_to_backend()` trong `scenario_engine.py`. Scenario Engine chỉ tập trung sinh tải thực nghiệm iperf3; toàn bộ telemetry phải do `controller/client.py` thu thập trung thực từ OpenFlow Switch và đẩy lên Backend.
+
+##### 7.2. Vi phạm Principle VIII.1 & XI: Hardcode Danh Sách Zone Chi Nhánh `branch_zones = {"REMOTE_A", "REMOTE_B"}` [NEW]
+* **Vị trí vi phạm:** [scenario_engine.py#L266](file:///home/pbl4/PBL4/network/scenario_engine.py#L266)
+* **Đoạn mã vi phạm:**
+  ```python
+  @classmethod
+  def _is_wan_flow(cls, src: str, dst_ip: str) -> bool:
+      src_zone = cls._resolve_zone(src)
+      dst_zone = cls._resolve_zone(dst_ip)
+      branch_zones = {"REMOTE_A", "REMOTE_B"}
+      if src_zone in branch_zones and dst_zone != src_zone:
+          return True
+      if dst_zone in branch_zones and src_zone != dst_zone:
+          return True
+      return False
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Hàm xác định luồng WAN `_is_wan_flow` bị gán cứng danh sách tên zone của topology cũ là `{"REMOTE_A", "REMOTE_B"}`.
+  * Nếu đưa vào Topology mới sử dụng các tên zone khác (như `"BRANCH_1"`, `"BRANCH_2"`, `"SITE_HN"`, `"EDGE_ZONE"`), hàm luôn trả về `False` cho **100% các luồng**.
+  * Hậu quả: Biến `total_bw` trong kịch bản luôn bằng `0.0 Mbps`. Engine kịch bản ở chế độ `dry_run` sẽ không bao giờ phát hiện quá tải hay kích hoạt failover/reroute.
+* **Phương án khắc phục:** Xác định luồng đi qua WAN động: Luồng được coi là đi qua WAN/Transit nếu đường đi Dijkstra trên đồ thị giữa `src` và `dst_ip` đi qua ít nhất một liên kết hoặc switch thuộc tập `available_paths`, hoặc kiểm tra `src_zone != dst_zone` với bất kỳ cặp zone khác nhau nào định nghĩa trong metadata.
+
+##### 7.3. Vi phạm Principle XI: Mặc Định Chọn `alternatives[0]` Khi Tuyến Mặc Định Bị Nghẽn Trong `dry_run` [NEW]
+* **Vị trí vi phạm:** [scenario_engine.py#L379-L387](file:///home/pbl4/PBL4/network/scenario_engine.py#L379-L387)
+* **Đoạn mã vi phạm:**
+  ```python
+  alternatives = [
+      p for p in surviving_paths
+      if str(p.get("path_id", "")) != str(default_candidate.get("path_id", ""))
+  ]
+  if alternatives:
+      best_alt = alternatives[0]
+      return str(best_alt.get("path_id", ""))
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Trong chế độ mô phỏng `dry_run`, khi tuyến mặc định bị quá tải, code lấy ngay phần tử đầu tiên `alternatives[0]` từ danh sách các tuyến còn sống.
+  * Khi mạng có $N$ tuyến thay thế ($N \ge 3$), việc này bỏ qua hoàn toàn việc chấm điểm đa mục tiêu giữa các tuyến dự phòng còn lại theo lưu lượng thực tế và độ trễ.
+* **Phương án khắc phục:** Gọi trực tiếp `policy_engine.evaluate()` hoặc chấm điểm hàm chi phí đa mục tiêu $\text{Cost}(p)$ trên toàn bộ `alternatives` để chọn tuyến thay thế tối ưu nhất thay vì mặc định lấy phần tử `0`.
 
 
