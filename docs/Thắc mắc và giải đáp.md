@@ -9,7 +9,7 @@ Tài liệu này tổng hợp nguyên văn chuỗi câu hỏi và giải đáp c
 
 ### TRẢ LỜI:
 
-Lập luận của bạn chuẩn xác 100% về mặt lý thuyết dữ liệu: Nếu gom lẫn lộn số liệu của luồng này với luồng khác vào cùng một chuỗi thời gian, mô hình Time-Series (như GRU/LSTM) chắc chắn sẽ bị "loạn não" (Confused) vì chuỗi số bị nhảy giật cục vô lý.
+Lập luận của bạn chuẩn xác 100% về mặt lý thuyết dữ liệu: Nếu gom lẫn lộn số liệu của luồng này với luồng khác vào cùng một chuỗi thời gian, mô hình Time-Series (như GRU/Deep Learning) chắc chắn sẽ bị "loạn não" (Confused) vì chuỗi số bị nhảy giật cục vô lý.
 
 **TUY NHIÊN, trong hệ thống thực tế của bạn, ĐIỀU ĐÓ HOÀN TOÀN KHÔNG XẢY RA!**
 

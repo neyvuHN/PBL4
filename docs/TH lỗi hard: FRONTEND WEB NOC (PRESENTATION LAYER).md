@@ -93,7 +93,7 @@ Nhóm **3.1. Mock Simulator & Dữ Liệu Tĩnh Fallback** gồm 3 tệp trung t
   }
   const actualBandwidth = Number((lastMetric.actualBandwidth * 0.4 + targetTraffic * 0.6).toFixed(1));
 
-  // 2. Tự bịa thuật toán dự báo AI (không dùng GRU/LSTM từ backend)
+  // 2. Tự bịa thuật toán dự báo AI (không dùng model AI từ backend)
   let predicted = actualBandwidth + (trend * 3.5);
   if (this.isSpikeActive && actualBandwidth > 50) predicted += 15;
   const predictedBandwidth = Number(Math.max(0, predicted).toFixed(1));

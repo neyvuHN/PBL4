@@ -36,7 +36,7 @@ export const AiPredictionView: React.FC<AiPredictionViewProps> = ({
             </h2>
             {hasAiCheckpoint ? (
               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-900 border border-purple-300 dark:bg-purple-500/20 dark:text-purple-300 dark:border-purple-500/30">
-                LSTM Neural Model v2.4 (Checkpoint Loaded)
+                AI Neural Model (Checkpoint Loaded)
               </span>
             ) : (
               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/30">
@@ -46,7 +46,7 @@ export const AiPredictionView: React.FC<AiPredictionViewProps> = ({
           </div>
           <p className="text-xs text-slate-600 dark:text-gray-400 mt-1 font-medium">
             {hasAiCheckpoint
-              ? 'Mô hình PyTorch LSTM đang suy luận dự báo chuỗi thời gian time-series lưu lượng mạng'
+              ? 'Mô hình AI đang suy luận dự báo chuỗi thời gian time-series lưu lượng mạng'
               : 'Checkpoint mô hình PyTorch chưa được nạp. Đang chạy chế độ ước lượng Heuristic nội suy.'}
           </p>
         </div>
@@ -136,7 +136,7 @@ export const AiPredictionView: React.FC<AiPredictionViewProps> = ({
                 <strong className="text-purple-700 dark:text-purple-300">Xu hướng dòng tải:</strong> Băng thông trên tuyến <code className="text-cyan-700 dark:text-cyan-300 font-bold">S12 &rarr; S16</code> tăng liên tục trong 5 cửa sổ đo gần nhất (+4.2 Mbps/s).
               </p>
               <p>
-                <strong className="text-amber-700 dark:text-amber-300">Phân tích chuỗi thời gian:</strong> Mô hình LSTM nhận diện mẫu lưu lượng có biên độ tương tự sự kiện Traffic Surge lịch sử.
+                <strong className="text-amber-700 dark:text-amber-300">Phân tích chuỗi thời gian:</strong> Mô hình AI nhận diện mẫu lưu lượng có biên độ tương tự sự kiện Traffic Surge lịch sử.
               </p>
               <p>
                 <strong className="text-rose-700 dark:text-rose-400">Khuyến nghị hành động:</strong> Kích hoạt tự động chính sách <code className="text-amber-700 dark:text-amber-300 font-bold">AUTO-REROUTE</code> chuyển hướng luồng sang đường dự phòng WAN3 (S17) để ngăn chặn rơi gói packet loss.

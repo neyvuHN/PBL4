@@ -152,7 +152,7 @@ Tầng trung tâm nhận số liệu telemetry từ SDN Controller, xử lý AI 
   * **Vai trò:** Dự báo lưu lượng T+5s bằng mô hình PyTorch.
   * **Dạng rủi ro:** Kiểm tra khi thiếu checkpoint hoặc thiếu dữ liệu lịch sử có fallback tạo số dự báo giả định hay không.
 * [backend_ai/ai/model.py](file:///home/pbl4/PBL4/backend_ai/ai/model.py) & [backend_ai/ai/train.py](file:///home/pbl4/PBL4/backend_ai/ai/train.py)  
-  * **Vai trò:** Kiến trúc mạng LSTM/GNN và script huấn luyện.
+  * **Vai trò:** Kiến trúc mạng AI và script huấn luyện.
 * [backend_ai/config/topology_metadata.json](file:///home/pbl4/PBL4/backend_ai/config/topology_metadata.json)  
   * **Vai trò:** Nguồn sự thật định danh thông số toạ độ, băng thông danh định, độ trễ và vai trò của 17 Switch / 17 Host.
 

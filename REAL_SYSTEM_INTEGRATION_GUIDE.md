@@ -17,7 +17,7 @@ Tài liệu này hướng dẫn chi tiết cách kết nối bản **Prototype N
 +-------------------------------------------------------------------------+
 |                       PYTHON CENTRAL MIDDLEWARE                         |
 |  - API Fetcher: Gọi Ryu REST API lấy chỉ số Băng thông/Packet (mỗi 1s)   |
-|  - AI Predictor Server: Chạy mô hình LSTM dự báo lưu lượng T+5s         |
+|  - AI Predictor Server: Chạy mô hình AI Time-Series dự báo lưu lượng T+5s   |
 |  - Orchestrator Engine: Ra quyết định & gửi lệnh OpenFlow               |
 +-------------------------------------------------------------------------+
          |                                                 |
@@ -25,7 +25,7 @@ Tài liệu này hướng dẫn chi tiết cách kết nối bản **Prototype N
          v                                                 v
 +------------------------------------+    +-------------------------------+
 |         RYU SDN CONTROLLER         |    |    AI MODEL SERVER (PyTorch)  |
-|     (OpenFlow 1.3 REST Engine)     |    |   (LSTM / GRU / XGBoost)      |
+|     (OpenFlow 1.3 REST Engine)     |    |   (GRU / XGBoost / Time-Series)|
 +------------------------------------+    +-------------------------------+
                  ^
                  | OpenFlow 1.3 Protocol
@@ -47,7 +47,7 @@ Tài liệu này hướng dẫn chi tiết cách kết nối bản **Prototype N
 | **Môi trường mạng** | Class `NetworkSimulator` (mô phỏng toán học dữ liệu băng thông) | **Mininet** (chạy trên Ubuntu/WSL2) với **Open vSwitch (OVS)** |
 | **Sinh lưu lượng** | Hàm `setSpike(true)` tạo dữ liệu ~100Mbps | **iPerf3** hoặc **Scapy / hping3** sinh gói tin thực giữa các Host `h1, h2 -> h3` |
 | **Giám sát mạng** | Tự cập nhật mảng `history` trong RAM Node.js | **Ryu REST API** (`/stats/flow/<dpid>`) đọc `byte_count`, `packet_count` từ Switch |
-| **Mô hình AI** | Thuật toán Holt-Winters / Trend Extrapolation | Mô hình **LSTM / GRU (PyTorch/TensorFlow)** train trên dữ liệu iPerf3 |
+| **Mô hình AI** | Thuật toán Holt-Winters / Trend Extrapolation | Mô hình **Time-Series / GRU (PyTorch/TensorFlow)** train trên dữ liệu iPerf3 |
 | **Thao tác Điều phối** | Đổi cờ `activePath = 'BACKUP'` trên Canvas | Gửi lệnh **FlowMod REST API** tới Ryu Controller để sửa bảng chuyển tiếp (Flow Table) |
 | **Dashboard UI** | **Next.js Dashboard** (Đã tạo sẵn ở code này) | **Giữ nguyên 100% Next.js Dashboard**, chỉ cần sửa đường dẫn API từ `/api/network` tới Python Middleware |
 
@@ -111,22 +111,22 @@ Thu thập chỉ số lưu lượng thực tế qua HTTP API của Ryu (Port 808
 
 ---
 
-### 🔹 BƯỚC 3: Train Mô Hình AI Dự Đoán (PyTorch LSTM)
+### 🔹 BƯỚC 3: Train Mô Hình AI Dự Đoán (PyTorch)
 
-Ví dụ Script Python cho mô hình LSTM dự báo băng thông:
+Mô hình học máy chuỗi thời gian (như GRUForecaster) quan sát băng thông để dự báo trước $T+5s$:
 
 ```python
 import torch
 import torch.nn as nn
 
-class LSTMForecaster(nn.Module):
+class GRUForecaster(nn.Module):
     def __init__(self, input_size=1, hidden_size=64, num_layers=2):
-        super(LSTMForecaster, self).__init__()
-        self.lstm = nn.LSTM(input_size, hidden_size, num_layers, batch_first=True)
+        super(GRUForecaster, self).__init__()
+        self.gru = nn.GRU(input_size, hidden_size, num_layers, batch_first=True)
         self.fc = nn.Linear(hidden_size, 1)
 
     def forward(self, x):
-        out, _ = self.lstm(x)
+        out, _ = self.gru(x)
         return self.fc(out[:, -1, :])
 
 # Load model weights & return prediction for next T+5 seconds

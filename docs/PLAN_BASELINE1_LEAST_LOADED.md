@@ -22,7 +22,7 @@ Trong nghiên cứu Traffic Engineering và SDN Resource Orchestration, hệ th�
    * Khi thiết lập luồng mới, tự động đánh giá các tuyến đường ứng viên (Candidate Paths) và chọn tuyến có **mức tải thắt cổ chai thấp nhất (Lowest Bottleneck Utilization)** hoặc **dung lượng khả dụng lớn nhất (Maximum Residual Bandwidth)**.
    * Không sử dụng mô hình học máy hay dự đoán tương lai (Pure Heuristic, không Predictive AI).
 3. **Giải pháp đề xuất (Chủ động dự báo - Adaptive MARL AI Orchestrator):**
-   * Dự báo lưu lượng tương lai ($T+5s$) bằng Deep Learning (LSTM/GRU/Transformer).
+   * Dự báo lưu lượng tương lai ($T+5s$) bằng Deep Learning (GRU/Time-Series).
    * Điều phối chủ động (Proactive Steering) kết hợp nhận diện mức độ ưu tiên QoS 4 lớp, tối ưu đa mục tiêu (RTT, Packet Loss, Throughput, SLA).
 
 ```

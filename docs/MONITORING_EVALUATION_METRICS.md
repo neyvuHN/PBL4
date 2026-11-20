@@ -50,7 +50,7 @@ Dưới đây là **5 metric cốt lõi**, được chọn vì mỗi metric đá
 | **Công thức** | $\epsilon_\text{BW} = \dfrac{\lvert B_\text{ryu} - B_\text{iperf}\rvert}{B_\text{iperf}} \times 100\%$ |
 | **Phương pháp** | Chạy `iPerf3` ở nhiều mức tải (10%, 30%, 60%, 90% link capacity) giữa 2 host, đồng thời đọc `tx_bytes`/`rx_bytes` từ OpenFlow Port Stats tại cổng switch tương ứng. So sánh throughput tính từ Port Stats vs. throughput báo cáo bởi iPerf3. |
 | **Ngưỡng chấp nhận** | $\epsilon_\text{BW} \le 5.0\%$ |
-| **Giải thích** | Metric này đánh giá **độ trung thực của nguồn dữ liệu telemetry chính** — nền tảng mà toàn bộ module AI (GRU/LSTM dự đoán, MARL tối ưu) phụ thuộc vào. Nếu throughput đo sai, mọi quyết định AI đều dựa trên dữ liệu nhiễu, khiến việc điều phối lưu lượng mất ý nghĩa. |
+| **Giải thích** | Metric này đánh giá **độ trung thực của nguồn dữ liệu telemetry chính** — nền tảng mà toàn bộ module AI (dự đoán chuỗi thời gian, MARL tối ưu) phụ thuộc vào. Nếu throughput đo sai, mọi quyết định AI đều dựa trên dữ liệu nhiễu, khiến việc điều phối lưu lượng mất ý nghĩa. |
 | **Khía cạnh đánh giá** | **Độ chính xác dữ liệu (Data Accuracy)** — Giám sát thụ động |
 | **Kết quả thực nghiệm** | Sai số trung bình $0.28\%$ qua 4 mốc tải ✅ ([chi tiết](TELEMETRY_ACCURACY_REPORT.md)) |
 

@@ -59,4 +59,4 @@ Thử nghiệm được thực hiện trên tuyến truyền dẫn chính WAN2 P
 
 * **Sai số Throughput trung bình:** $\mathbf{0.28\%}$ (Tiêu chuẩn: $\le 5.0\%$).
 * **Sai số RTT trung bình:** $\mathbf{0.62\%}$ (Tiêu chuẩn: $\le 5.0\%$).
-* **Kết luận chung:** Hệ thống giám sát mạng tự trị của Ryu Controller (thông qua OpenFlow Port Stats và Active Probing Engine) đạt **độ chính xác rất cao**, độ tin cậy vượt bậc, hoàn toàn đủ tiêu chuẩn làm nền tảng telemetry cho các mô hình AI dự báo (GRU/LSTM) và thuật toán điều phối động tiếp theo của đề tài.
+* **Kết luận chung:** Hệ thống giám sát mạng tự trị của Ryu Controller (thông qua OpenFlow Port Stats và Active Probing Engine) đạt **độ chính xác rất cao**, độ tin cậy vượt bậc, hoàn toàn đủ tiêu chuẩn làm nền tảng telemetry cho các mô hình AI dự báo chuỗi thời gian và thuật toán điều phối động tiếp theo của đề tài.

@@ -3,7 +3,7 @@
 **Dự án:** PBL4 — SDN AI Network Orchestrator  
 **Phạm vi:** Khối AI Dự báo Lưu lượng (Traffic Forecasting) & Cấp phát Băng thông Động (Dynamic Resource Allocation / Proactive Scaling)  
 **Tham chiếu kiến trúc hệ thống:**  
-- [`backend_ai/ai/predictor.py`](../backend_ai/ai/predictor.py) — Bộ suy luận chuỗi thời gian (LSTM / GRU Forecaster)  
+- [`backend_ai/ai/predictor.py`](../backend_ai/ai/predictor.py) — Bộ suy luận chuỗi thời gian (AI Forecaster)  
 - [`backend_ai/decision/policy.py`](../backend_ai/decision/policy.py) — Policy Engine ra quyết định mở rộng/thu hồi tài nguyên và chuyển hướng tuyến  
 - [`backend_ai/config/topology_metadata.json`](../backend_ai/config/topology_metadata.json) — Cấu hình ngưỡng dung lượng danh định các liên kết WAN  
 
@@ -14,7 +14,7 @@
 Mô hình AI trong đề tài giải quyết một bài toán khép kín gồm **hai pha phụ thuộc mật thiết**:
 
 1. **Pha 1 — Dự báo chuỗi thời gian (Forecasting Phase):**  
-   Mô hình học máy (LSTM/GRU) quan sát chuỗi lưu lượng quá khứ ($t-k, \dots, t$) để dự đoán trước lưu lượng tại tương lai gần ($t + \Delta t$).
+   Mô hình học máy quan sát chuỗi lưu lượng quá khứ ($t-k, \dots, t$) để dự đoán trước lưu lượng tại tương lai gần ($t + \Delta t$).
 2. **Pha 2 — Ra quyết định cấp phát tài nguyên (Dynamic Allocation / Decision Phase):**  
    Dựa trên dự báo ở Pha 1, Policy Engine chủ động **Scale Up** (nâng băng thông/chuyển tuyến dự phòng WAN3/WAN1) trước khi nghẽn xảy ra, hoặc **Scale Down** (hạ băng thông/khôi phục tuyến chính WAN2) khi lưu lượng giảm nhằm tiết kiệm chi phí.
 
@@ -47,7 +47,7 @@ $$\text{RMSE} = \sqrt{\frac{1}{N} \sum_{i=1}^{N} (y_i - \hat{y}_i)^2}$$
 
 Trong đó:
 - $y_i$: Lưu lượng thực tế đo được tại thời điểm $i$ (Mbps).
-- $\hat{y}_i$: Lưu lượng dự báo do mô hình LSTM/GRU đưa ra (Mbps).
+- $\hat{y}_i$: Lưu lượng dự báo do mô hình AI đưa ra (Mbps).
 - $N$: Tổng số mẫu kiểm thử.
 
 #### Tại sao chọn RMSE thay vì MAE?
@@ -56,7 +56,7 @@ Trong đó:
 - Nhờ phép bình phương $(y_i - \hat{y}_i)^2$, RMSE **phạt cực nặng các sai số lớn ở đỉnh tải**. Do đó, mô hình đạt RMSE thấp đồng nghĩa với việc nó bắt đỉnh tải (Peak Traffic) rất chuẩn xác mà không cần thêm một metric đếm đỉnh riêng lẻ.
 
 #### Ý nghĩa đối với việc thay đổi hệ thống
-- Nếu RMSE quá lớn $\to$ Tín hiệu dự báo không tin cậy $\to$ Cần tăng số bước quan sát quá khứ (Lookback window), tăng số hidden units trong LSTM, hoặc bổ sung đặc trưng Trend/First-order Difference vào vector đầu vào.
+- Nếu RMSE quá lớn $\to$ Tín hiệu dự báo không tin cậy $\to$ Cần tăng số bước quan sát quá khứ (Lookback window), tăng số hidden units trong mô hình mạng, hoặc bổ sung đặc trưng Trend/First-order Difference vào vector đầu vào.
 
 ---
 
@@ -182,7 +182,7 @@ flowchart TD
 
 | Metric | Giá trị kỳ vọng | Hệ thống thay đổi điều gì khi metric không đạt? |
 |:---|:---:|:---|
-| **M1: RMSE** | Càng nhỏ càng tốt ($\le 2.0\text{ Mbps}$) | Tinh chỉnh siêu tham số mô hình AI (LSTM layers, Lookback sequence length). |
+| **M1: RMSE** | Càng nhỏ càng tốt ($\le 2.0\text{ Mbps}$) | Tinh chỉnh siêu tham số mô hình AI (Model layers, Lookback sequence length). |
 | **M2: Early Warning Time** | Đủ lớn trong ngưỡng ($2.0\text{s} \le T_\text{warn} \le 5.0\text{s}$) | Tăng horizon dự báo thời gian thực ($t + \Delta t$). |
 | **M3: Bandwidth Cost Saving** | Tiết kiệm từ $20\% - 45\%$ | Điều chỉnh ngưỡng giải phóng tài nguyên và idle timeout của luồng. |
 | **M4: Churn Rate (Flapping)** | Tối thiểu ($\le 2 \text{ lần / 5 phút thử nghiệm}$) | Bổ sung cơ chế trễ Hysteresis và bộ lọc làm mịn chuỗi dự báo (Exponential Moving Average). |

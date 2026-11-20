@@ -6,7 +6,7 @@
 ### TỔNG QUAN TẦNG 2 & DANH MỤC TẬP TRUNG
 Căn cứ theo [Các file liên quan đến: data_flow_review_inventory (nhằm fix lỗi hard).md](file:///home/pbl4/PBL4/docs/Các%20file%20liên%20quan%20đến:%20data_flow_review_inventory%20(nhằm%20fix%20lỗi%20hard).md#L127-L158) và Hiến pháp dự án [constitution.md](file:///home/pbl4/PBL4/.specify/memory/constitution.md#L23-L117), Tầng 2 (Backend AI & Orchestration Services) đóng vai trò trung gian cốt lõi (Middleware):
 * Tiếp nhận và phân tích số liệu OpenFlow Telemetry từ Ryu SDN Controller.
-* Chạy mô hình dự báo lưu lượng AI (LSTM Traffic Predictor).
+* Chạy mô hình dự báo lưu lượng AI (Traffic Predictor).
 * Đánh giá chính sách tự trị (Autonomous Policy Engine) để phát lệnh điều phối nắn luồng (Traffic Steering / Reroute).
 * Hợp nhất đồ thị khám phá LLDP với metadata thành đồ thị mạng động thống nhất (Unified Dynamic Topology Graph).
 * Cung cấp RESTful API và luồng WebSocket thời gian thực cho Tầng 3 (Frontend Web NOC).

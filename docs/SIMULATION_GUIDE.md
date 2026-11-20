@@ -20,7 +20,7 @@ Hệ thống được chia thành 4 phân hệ chính chạy trên 4 Terminal ri
 ┌─────────────────────────────────────────┐      ┌─────────────────────────────────────────┐
 │       TERMINAL 3: BACKEND AI ENGINE     │      │        TERMINAL 4: FRONTEND NOC         │
 │  - FastAPI REST API & WebSocket Feed    │      │  - Giao diện Dashboard Next.js          │
-│  - PyTorch LSTM Predictor & Policy Engine│     │  - Giám sát luồng mạng & bẻ tuyến Realtime│
+│  - PyTorch AI Predictor & Policy Engine │     │  - Giám sát luồng mạng & bẻ tuyến Realtime│
 └─────────────────────────────────────────┘      └─────────────────────────────────────────┘
 ```
 
@@ -83,7 +83,7 @@ Topology nâng cao chính thức của dự án gồm 17 OpenFlow Switches, 14 H
 ---
 
 ### 3️⃣ Terminal 3: Khởi Chạy Backend AI & Telemetry Collector
-* **Mục đích**: Chạy server FastAPI, thu thập số liệu telemetry thời gian thực (1s/lần), thực thi mô hình PyTorch LSTM để dự báo lưu lượng và ra quyết định chuyển tuyến tự động.
+* **Mục đích**: Chạy server FastAPI, thu thập số liệu telemetry thời gian thực (1s/lần), thực thi mô hình PyTorch AI để dự báo lưu lượng và ra quyết định chuyển tuyến tự động.
 * **Thực thi**:
   ```bash
   # Kích hoạt venv Backend AI
@@ -138,7 +138,7 @@ mininet> h_traf_a iperf3 -c 10.0.4.11 -u -b 65M -t 60
 1. **Terminal 2 (Mininet)**: Luồng iPerf3 65M vượt ngưỡng 20M của Path A gây ra mất gói và tăng latency.
 2. **Terminal 3 (Backend AI)**:
    - Telemetry Collector ghi nhận throughput chạm ngưỡng 65.00 Mbps.
-   - PyTorch LSTM Predictor cảnh báo quá tải trong $T+5s$.
+   - PyTorch AI Predictor cảnh báo quá tải trong $T+5s$.
    - Decision Engine gửi lệnh OpenFlow `FlowMod` tới Ryu Controller.
 3. **Terminal 1 (Ryu Controller)**: Gửi thông điệp Flow Entry xuống OVS Switch để điều hướng luồng dữ liệu từ `s15` (Path A) sang `s16` (Path B - 50 Mbps).
 4. **Terminal 4 (Dashboard Web)**:

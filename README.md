@@ -35,7 +35,7 @@ Dự án được chuẩn hóa và phân chia thành **5 phân hệ chức năng
 │   │   ├── routes.py             # Endpoints REST: nhận telemetry, lấy trạng thái, manual override
 │   │   └── websocket.py          # WebSocket server đẩy luồng telemetry 1Hz lên Dashboard
 │   ├── ai/
-│   │   ├── model.py              # Định nghĩa kiến trúc mạng thần kinh (PyTorch LSTM/GRU)
+│   │   ├── model.py              # Định nghĩa kiến trúc mạng thần kinh (PyTorch Time-Series Forecaster)
 │   │   ├── predictor.py          # Nạp model từ checkpoints và thực thi suy luận real-time
 │   │   └── train.py              # Script tiền xử lý dữ liệu và huấn luyện mô hình
 │   ├── decision/

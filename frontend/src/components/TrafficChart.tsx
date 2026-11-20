@@ -130,7 +130,7 @@ export const TrafficChart: React.FC<TrafficChartProps> = ({
           <span className="w-2.5 h-2.5 rounded-full bg-purple-500 animate-pulse" />
           Real-Time Traffic vs AI Forecasting (T+5s)
         </h2>
-        <span className="text-xs text-purple-700 dark:text-purple-400 font-bold">LSTM / Time-Series Predictor</span>
+        <span className="text-xs text-purple-700 dark:text-purple-400 font-bold">AI / Time-Series Predictor</span>
       </div>
 
       <div className="flex-1 min-h-[280px] w-full">
