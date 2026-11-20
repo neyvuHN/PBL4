@@ -768,7 +768,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 
 #### 4.B. [controller/baseline_controller.py & baseline_least_loaded_controller.py]
 
-##### 4.B.1. Vi phạm Principle I & Clean Architecture (Strategy Pattern): Xung Đột Tổ Chức Giữa Baseline Controller và `controller/routing/`
+##### 4.B.1. Vi phạm Principle I & Clean Architecture (Strategy Pattern): Xung Đột Tổ Chức Giữa Baseline Controller và `controller/routing/` (SỬA SAU ĐI - REFACTOR)
 * **Vị trí vi phạm:** [baseline_least_loaded_controller.py#L63-L96](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L63-L96) và [baseline_controller.py#L40-L53](file:///home/pbl4/PBL4/controller/baseline_controller.py#L40-L53)
 * **Phân tích kỹ thuật & Hậu quả:**
   * **Sự phân chia mục đích:** Thư mục `controller/routing/` (`base.py`, `dijkstra.py`, `least_loaded.py`, `cost_based.py`) là nơi chứa thuần túy các giải thuật toán học tìm đường theo **Strategy Pattern** (độc lập, dễ unit-test mà không cần Ryu runtime). Trong khi các file `baseline_*.py` là các file thực thi (executable entrypoints) kế thừa `AutonomousSdnController` để chạy độc lập qua lệnh `ryu-manager` trong các bài benchmark so sánh đối chứng.
@@ -850,9 +850,9 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 
 ---
 
-#### 7. [network/scenario_engine.py](file:///home/pbl4/PBL4/network/scenario_engine.py)
+#### 7. [network/scenario_engine.py](file:///home/pbl4/PBL4/network/scenario_engine.py) (DONE)
 
-##### 7.1. Vi phạm Principle I, II & VIII.3: `_sync_telemetry_to_backend()` Tự Chế Số Liệu Lý Thuyết M/M/1 & Loss Rồi Bắn Trực Tiếp Vào Backend
+##### 7.1. Vi phạm Principle I, II & VIII.3: `_sync_telemetry_to_backend()` Tự Chế Số Liệu Lý Thuyết M/M/1 & Loss Rồi Bắn Trực Tiếp Vào Backend (done)
 * **Vị trí vi phạm:** [scenario_engine.py#L380-L432](file:///home/pbl4/PBL4/network/scenario_engine.py#L380-L432)
 * **Đoạn mã vi phạm:**
   ```python
@@ -883,9 +883,80 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Hậu quả đặc biệt nghiêm trọng:
     1. **Xung đột luồng dữ liệu (Race Condition / Telemetry Collisions):** Khi cả Controller thật và Scenario Engine cùng chạy, cả 2 tiến trình cùng POST lên `/api/network/telemetry`, khiến Backend bị giằng co giữa số đo thực và số lý thuyết, làm `system_state` nhảy loạn xạ!
     2. **Nuôi dưỡng trạng thái giả (Fake Health State):** Khi tắt hoàn toàn Ryu Controller, hàm này vẫn tiếp tục POST dữ liệu, kích hoạt cờ `has_recent_simulation = True` trong `routes.py`, khiến Backend tiếp tục báo Controller `online` và `active_switches = 17` giả mạo!
-* **Phương án khắc phục:** Triệt tiêu hoàn toàn hàm `_sync_telemetry_to_backend()` trong `scenario_engine.py`. Scenario Engine chỉ tập trung sinh tải thực nghiệm iperf3; toàn bộ telemetry phải do `controller/client.py` thu thập trung thực từ OpenFlow Switch và đẩy lên Backend.
+* **Phương án khắc phục (ĐÃ THỰC HIỆN):** Xóa bỏ hoàn toàn hàm `_sync_telemetry_to_backend()` và các đoạn code POST telemetry giả lập trong `cleanup()` của `scenario_engine.py`. Scenario Engine chỉ tập trung sinh tải thực nghiệm iperf3; toàn bộ telemetry phải do `controller/client.py` thu thập trung thực từ OpenFlow Switch và đẩy lên Backend.
 
-##### 7.2. Vi phạm Principle VIII.1 & XI: Hardcode Danh Sách Zone Chi Nhánh `branch_zones = {"REMOTE_A", "REMOTE_B"}` [NEW]
+##### 7.2. Vi phạm Principle II & VIII.3: Tính Băng Thông Bằng Cách Cộng Dồn Thông Số Cấu Hình YAML Thay Vì Đo Đạc Thực Tế (done)
+* **Vị trí vi phạm:** [scenario_engine.py#L282-L305](file:///home/pbl4/PBL4/network/scenario_engine.py#L282-L305)
+* **Đoạn mã vi phạm:**
+  ```python
+  # Trong _calculate_active_bandwidth_at_second():
+  for ev in self.events_cfg:
+      if ev.get("type") == "traffic_burst":
+          if self._is_wan_flow(ev.get("src", ""), ev.get("dst_ip", "")):
+              start_t = int(ev.get("time_sec", -1))
+              duration = int(ev.get("duration_sec", 30))
+              if start_t <= current_sec < (start_t + duration):
+                  total_bw += float(ev.get("rate_mbps", 50.0))
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Hàm tính toán băng thông tức thời bằng cách duyệt qua cấu hình YAML và cộng dồn các giá trị danh định (`rate_mbps: 50.0`).
+  * Thực tế khi mạng nghẽn hoặc packet loss cao, throughput thực sự đo được từ iPerf3 hoặc OpenFlow Port Stats sẽ bị suy giảm (ví dụ chỉ đạt 35-40 Mbps), nhưng hàm này luôn giả định cứng đạt 100% tốc độ cấu hình.
+  * Việc dùng số cộng dồn danh định làm đầu vào để đánh giá nghẽn khiến báo cáo benchmark bị sai lệch với hiện trạng thực nghiệm.
+* **Phương án khắc phục (ĐÃ THỰC HIỆN):** Đã đổi tên hàm thành `_get_nominal_target_bandwidth_at_second()` và quy định rõ ràng: Hàm này chỉ tính toán mức tải kế hoạch danh định (Nominal Target Load) của kịch bản phát tải iPerf3; xóa bỏ toàn bộ công thức tính độ trễ M/M/1 và loss giả mạo trong `_record_benchmark_tick()`; chuyển đổi báo cáo kết thúc kịch bản thành `Scenario Dispatch Summary` trung thực. Mọi số đo chất lượng mạng được trả về cho Ryu SDN Controller.
+
+##### 7.3. Vi phạm Principle I, II & XI: Tự "Diễn" Quyết Định Bẻ Tuyến Của AI Trong `_determine_active_path` (done)
+* **Vị trí vi phạm:** [scenario_engine.py#L330-L385](file:///home/pbl4/PBL4/network/scenario_engine.py#L330-L385)
+* **Đoạn mã vi phạm:**
+  ```python
+  # Trong _determine_active_path():
+  default_threshold = default_cap * SURGE_THRESHOLD_UTILIZATION
+  if current_bw < default_threshold:
+      return str(default_candidate.get("path_id", ""))
+  
+  # Tự ý bẻ sang tuyến thay thế:
+  alternatives = [p for p in surviving_paths if str(p.get("path_id", "")) != str(default_candidate.get("path_id", ""))]
+  if alternatives:
+      return str(alternatives[0].get("path_id", ""))
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Trách nhiệm bẻ tuyến (Traffic Steering / Rerouting) thuộc về **Backend AI Policy Engine** và **Ryu SDN Controller**.
+  * `scenario_engine.py` tự cài đặt logic `if/else` để tự chuyển tuyến khi `current_bw >= 85%`, rồi dùng đường đi tự diễn này để ghi nhận số lần chuyển tuyến (`path_switches`) và tính thời gian phản ứng (`reroute_reaction_sec`).
+  * Hậu quả: Báo cáo benchmark của Scenario Engine in ra kết quả dựa trên hành vi tự diễn nội bộ của chính nó, hoàn toàn không phản ánh quyết định bẻ tuyến thực tế của AI Policy Engine hay Ryu OpenFlow Flows!
+* **Phương án khắc phục (ĐÃ THỰC HIỆN):** Xóa bỏ hoàn toàn hàm `_determine_active_path()` và các biến giả lập chuyển tuyến (`path_history`, `path_switches`, `reroute_reaction_sec`) khỏi `scenario_engine.py`. Scenario Engine chỉ tập trung ghi nhận tiến trình phát tải danh định; mọi việc đánh giá chuyển tuyến và đo lường thời gian phản ứng thực tế thuộc về Ryu SDN Controller và Benchmark Suite chuyên trách dựa trên FlowMod OpenFlow thật.
+
+
+##### 7.4. Vi phạm Principle VIII.3: Tính Toán Độ Trễ Hàng Đợi (Queueing Delay) Bằng Mô Hình Lý Thuyết M/M/1 (done)
+* **Vị trí vi phạm:** [scenario_engine.py#L428-L433](file:///home/pbl4/PBL4/network/scenario_engine.py#L428-L433)
+* **Đoạn mã vi phạm:**
+  ```python
+  # Trong _record_benchmark_tick():
+  utilization = min(0.98, bw / max(0.1, path_capacity))
+  lat = round(base_latency + (utilization / max(0.02, 1.0 - utilization)) * 2.0, 1)
+  self.benchmark_stats["latency_history"].append(lat)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Thay vì thu thập chỉ số RTT thực nghiệm đo bằng các gói Active Probe (Ethertype 0x07C3) của Controller hoặc log `ping` từ các host Mininet, hàm này tự áp công thức lý thuyết hàng đợi $M/M/1$: $W_q = \frac{\rho}{1 - \rho} \times 2.0 \text{ ms}$.
+  * Hệ số `2.0 ms` là con số tự chế (magic number), không phản ánh đặc tính hàng đợi FIFO thực tế của OVS Linux Kernel Datapath.
+  * Hậu quả: Các chỉ số "Độ trễ trung bình" và "Độ trễ phân vị P95" in trong bảng PBL4 Benchmark Report là số liệu sinh từ công thức toán mô phỏng, vi phạm nghiêm trọng **Principle VIII.3 (Absolute Prohibition of Mock Data)**.
+* **Phương án khắc phục (ĐÃ THỰC HIỆN):** Xóa bỏ hoàn toàn công thức M/M/1 và mảng `latency_history` khỏi `_record_benchmark_tick()`. Dữ liệu độ trễ RTT được thu thập trung thực độc quyền từ Active Probing Engine của Ryu Controller.
+
+##### 7.5. Vi phạm Principle VIII.3: Tự Tính Tỷ Lệ Mất Gói (Packet Loss) Bằng Công Thức Trừ Tràn Băng Thông Tuyến Tính (done)
+* **Vị trí vi phạm:** [scenario_engine.py#L434](file:///home/pbl4/PBL4/network/scenario_engine.py#L434)
+* **Đoạn mã vi phạm:**
+  ```python
+  # Trong _record_benchmark_tick():
+  loss = round(((bw - path_capacity) / bw) * 100.0, 2) if bw > path_capacity else 0.0
+  self.benchmark_stats["loss_history"].append(loss)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Công thức giả định ngây thơ: Cứ hễ lưu lượng cấu hình vượt quá dung lượng liên kết bao nhiêu % thì coi như mất bấy nhiêu % gói tin.
+  * Trong thực tế mạng máy tính, switch có bộ đệm (Queue Buffer / qdisc) để hấp thụ các xung tải ngắn hạn (Micro-bursts), và giao thức điều khiển luồng TCP sẽ tự động hạ cửa sổ nghẽn (Congestion Window Backoff). Mất gói chỉ xảy ra khi bộ đệm thực tế bị tràn (Buffer Overflow).
+  * Hậu quả: Tỷ lệ mất gói trung bình và đỉnh điểm trong báo cáo benchmark không phản ánh thực tế truyền tải của Mininet, gây sai lệch đánh giá khoa học của đề tài.
+* **Phương án khắc phục (ĐÃ THỰC HIỆN):** Xóa bỏ hoàn toàn công thức tính Loss lý thuyết và mảng `loss_history` khỏi `_record_benchmark_tick()`. Số liệu Packet Loss được đo lường trung thực từ thống kê dropped packets của Switch OVS và Active Probing của Ryu Controller.
+
+
+
+##### 7.6. Vi phạm Principle VIII.1 & XI: Hardcode Danh Sách Zone Chi Nhánh `branch_zones = {"REMOTE_A", "REMOTE_B"}` (done)
 * **Vị trí vi phạm:** [scenario_engine.py#L266](file:///home/pbl4/PBL4/network/scenario_engine.py#L266)
 * **Đoạn mã vi phạm:**
   ```python
@@ -903,24 +974,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 * **Phân tích kỹ thuật & Hậu quả:**
   * Hàm xác định luồng WAN `_is_wan_flow` bị gán cứng danh sách tên zone của topology cũ là `{"REMOTE_A", "REMOTE_B"}`.
   * Nếu đưa vào Topology mới sử dụng các tên zone khác (như `"BRANCH_1"`, `"BRANCH_2"`, `"SITE_HN"`, `"EDGE_ZONE"`), hàm luôn trả về `False` cho **100% các luồng**.
-  * Hậu quả: Biến `total_bw` trong kịch bản luôn bằng `0.0 Mbps`. Engine kịch bản ở chế độ `dry_run` sẽ không bao giờ phát hiện quá tải hay kích hoạt failover/reroute.
-* **Phương án khắc phục:** Xác định luồng đi qua WAN động: Luồng được coi là đi qua WAN/Transit nếu đường đi Dijkstra trên đồ thị giữa `src` và `dst_ip` đi qua ít nhất một liên kết hoặc switch thuộc tập `available_paths`, hoặc kiểm tra `src_zone != dst_zone` với bất kỳ cặp zone khác nhau nào định nghĩa trong metadata.
-
-##### 7.3. Vi phạm Principle XI: Mặc Định Chọn `alternatives[0]` Khi Tuyến Mặc Định Bị Nghẽn Trong `dry_run` [NEW]
-* **Vị trí vi phạm:** [scenario_engine.py#L379-L387](file:///home/pbl4/PBL4/network/scenario_engine.py#L379-L387)
-* **Đoạn mã vi phạm:**
-  ```python
-  alternatives = [
-      p for p in surviving_paths
-      if str(p.get("path_id", "")) != str(default_candidate.get("path_id", ""))
-  ]
-  if alternatives:
-      best_alt = alternatives[0]
-      return str(best_alt.get("path_id", ""))
-  ```
-* **Phân tích kỹ thuật & Hậu quả:**
-  * Trong chế độ mô phỏng `dry_run`, khi tuyến mặc định bị quá tải, code lấy ngay phần tử đầu tiên `alternatives[0]` từ danh sách các tuyến còn sống.
-  * Khi mạng có $N$ tuyến thay thế ($N \ge 3$), việc này bỏ qua hoàn toàn việc chấm điểm đa mục tiêu giữa các tuyến dự phòng còn lại theo lưu lượng thực tế và độ trễ.
-* **Phương án khắc phục:** Gọi trực tiếp `policy_engine.evaluate()` hoặc chấm điểm hàm chi phí đa mục tiêu $\text{Cost}(p)$ trên toàn bộ `alternatives` để chọn tuyến thay thế tối ưu nhất thay vì mặc định lấy phần tử `0`.
+  * Hậu quả: Biến `total_bw` trong kịch bản luôn bằng `0.0 Mbps`.
+* **Phương án khắc phục:** Xác định luồng đi qua WAN động 100% dựa trên đồ thị mạng và tập Switch WAN được khai báo trong SSOT `topology_metadata.json` (`dev.get("type") == "wan"` hoặc `dev.get("zone") == "WAN"`). Đường đi ngắn nhất của luồng đi qua bất kỳ switch WAN nào trong tập này thì được coi là luồng WAN. Hoàn toàn topology-agnostic.
 
 

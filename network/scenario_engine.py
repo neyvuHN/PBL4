@@ -38,11 +38,7 @@ if hasattr(sys.stdout, 'reconfigure'):
         sys.stderr.write(f"[Terminal Init Warning] Không thể cấu hình stdout UTF-8: {e}\n")
 
 import yaml
-from urllib.parse import urlparse
 from network.traffic_generator import TrafficGenerator, FlowRecord
-from network.config import BACKEND_URL
-
-
 
 class ScenarioEngine:
     """
@@ -78,37 +74,11 @@ class ScenarioEngine:
         self.servers_cfg = self.config.get("servers", [])
         self.normal_cfg = self.config.get("normal_workload", {})
         self.events_cfg = self.config.get("events", [])
-        
-        # 4. Trạng thái kết nối Backend AI để đồng bộ Web UI
-        self.backend_available: bool = False
-        self.last_backend_check: float = 0.0
 
-        # 5. Bộ thu thập chỉ số kiểm chuẩn định lượng (Quantitative Benchmarking - Principle VII)
+        # 4. Bộ thu thập tiến trình phát tải danh định (Scenario Dispatch Stats)
         self.benchmark_stats: Dict[str, Any] = {
-            "path_history": [],            # Danh sách (second, active_path)
-            "bw_history": [],              # Danh sách lưu lượng theo từng giây (Mbps)
-            "latency_history": [],         # Danh sách độ trễ RTT theo từng giây (ms)
-            "loss_history": [],            # Danh sách tỷ lệ mất gói theo từng giây (%)
-            "congested_seconds": 0,        # Tổng thời lượng nghẽn (>= 85% tải)
-            "path_switches": 0,            # Tổng số lần chuyển đổi tuyến đường
-            "reroute_reaction_sec": None,  # Thời gian phản ứng bẻ tuyến từ lúc bắt đầu nghẽn
-            "first_congestion_sec": None,  # Mốc giây đầu tiên phát hiện nghẽn
+            "bw_history": [],  # Danh sách lưu lượng danh định theo từng giây (Mbps)
         }
-
-        # 6. Khám phá đồ thị và các tuyến trung chuyển động (Principle XI - Topology-Agnostic)
-        self.available_paths: List[Dict[str, Any]] = []
-        self.default_path_id: str = ""
-        self.paths_dict: Dict[str, Dict[str, Any]] = {}
-        try:
-            from backend_ai.services.topology_service import TopologyService
-            self.topo_service = TopologyService()
-            self.congestion_ratio = float(self.topo_service.congestion_threshold)
-            transit_disc = self.topo_service.discover_transit_paths()
-            self.available_paths = transit_disc.get("sorted_paths", [])
-            self.default_path_id = str(transit_disc.get("default_path_id", ""))
-            self.paths_dict = transit_disc.get("paths", {})
-        except Exception as e:
-            raise RuntimeError(f"[Scenario Engine ERROR] Không thể khởi tạo TopologyService: {e}")
 
 
     @staticmethod
@@ -245,38 +215,47 @@ class ScenarioEngine:
         s = str(node_or_ip or "").strip()
         if not s:
             return "UNKNOWN"
-        try:
-            from backend_ai.services.topology_service import topology_service
-            return topology_service.get_zone(s)
-        except Exception as e:
-            print(f"[Scenario Engine Warning] Lỗi tra cứu zone từ topology_service ({e}), fallback sang UNKNOWN", flush=True)
-            return "UNKNOWN"
+        from backend_ai.services.topology_service import topology_service
+        return topology_service.get_zone(s)
 
     @classmethod
     def _is_wan_flow(cls, src: str, dst_ip: str) -> bool:
         """
-        Kiểm tra luồng có đi qua nút thắt đường truyền WAN hay không:
-        Luồng đi qua WAN khi và chỉ khi có một đầu là Chi nhánh (Site A hoặc Site B)
-        và đầu còn lại nằm ở phân vùng khác (Data Center, HQ, DMZ, hoặc Chi nhánh đối diện).
-        Các luồng nội bộ cùng phân vùng (LAN nội bộ Site A, Site B hoặc East-West DC) không đi qua WAN.
+        Kiểm tra luồng có đi qua nút thắt đường truyền WAN hay không (Topology-Agnostic):
+        Xác định động 100% dựa trên đồ thị mạng và tập Switch WAN được khai báo trong SSOT
+        topology_metadata.json (Principle VIII.1 & XI), tuyệt đối không hardcode tên Zone ("REMOTE_A", "REMOTE_B").
         """
-        src_zone = cls._resolve_zone(src)
-        dst_zone = cls._resolve_zone(dst_ip)
+        from backend_ai.services.topology_service import topology_service
 
-        branch_zones = {"REMOTE_A", "REMOTE_B"}
+        sw_src = topology_service._resolve_switch_for_endpoint(src)
+        sw_dst = topology_service._resolve_switch_for_endpoint(dst_ip)
 
-        # 1. Xuất phát từ Chi nhánh và đi ra ngoài (đến DC, HQ, DMZ, hoặc Chi nhánh đối diện)
-        if src_zone in branch_zones and dst_zone != src_zone:
-            return True
+        if not sw_src or not sw_dst:
+            # Nếu là endpoint chưa gán switch cụ thể, kiểm tra luồng liên vùng
+            return cls._resolve_zone(src) != cls._resolve_zone(dst_ip)
 
-        # 2. Xuất phát từ ngoài gửi về Chi nhánh (chiều tải về Downstream)
-        if dst_zone in branch_zones and src_zone != dst_zone:
-            return True
+        if sw_src == sw_dst:
+            return False
 
-        return False
+        # Tập hợp tất cả DPID/ID của các switch WAN được cấu hình trong metadata (SSOT)
+        wan_switch_ids = {
+            dev.get("meta_id") for dev in topology_service.devices_by_id.values()
+            if dev.get("type") == "wan" or dev.get("zone") == "WAN"
+        }
 
-    def _calculate_active_bandwidth_at_second(self, current_sec: int) -> float:
-        """Tính toán tổng băng thông danh định của các luồng đi qua WAN tại giây current_sec."""
+        paths = topology_service.find_all_simple_paths(sw_src, sw_dst)
+        if not paths:
+            return False
+
+        shortest_path = min(paths, key=len)
+        return any(node in wan_switch_ids for node in shortest_path)
+
+    def _get_nominal_target_bandwidth_at_second(self, current_sec: int) -> float:
+        """
+        Tính toán tổng băng thông mục tiêu danh định (Nominal Target Load) theo kế hoạch kịch bản YAML.
+        LƯU Ý (Principle I & VIII.3): Đây là mức tải kế hoạch sinh ra bởi iPerf3, KHÔNG đại diện
+        cho thông lượng đo đạc thực tế của OpenFlow Switch. Lưu lượng thực tế được đo độc quyền bởi Ryu Controller.
+        """
         total_bw = 0.0
         # 1. Tải nền (chỉ tính các luồng đi qua WAN)
         if self.normal_cfg.get("enabled", False):
@@ -329,249 +308,29 @@ class ScenarioEngine:
                     })
         return active_flows
 
-    def _determine_active_path(self, current_bw: float) -> str:
-        """
-        Xác định tuyến đường hoạt động động (path_id) trên đồ thị:
-        Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture):
-        1. Tuyến mặc định (default_path_id) được tính toán tự động qua Dijkstra OSPF.
-        2. Nếu một tuyến bị đứt cáp vật lý (modified_links chứa switch hoặc link của tuyến đó),
-           loại bỏ tuyến đó khỏi danh sách khả dụng và chuyển sang tuyến thay thế tốt nhất tiếp theo.
-        3. Nếu lưu lượng trên tuyến hiện tại vượt ngưỡng quá tải (capacity * self.congestion_ratio),
-           tự động chọn tuyến thay thế có cost nhỏ nhất và còn khả dụng trong sorted_paths.
-        """
-        if not self.available_paths or not self.paths_dict:
-            return "IDLE" if current_bw <= 0 else "UNKNOWN"
-
-        # Lọc danh sách các tuyến còn sống (không bị ảnh hưởng bởi modified_links)
-        surviving_paths = []
-        for p in self.available_paths:
-            p_id = str(p.get("path_id", ""))
-            is_cut = False
-            for u, v in self.modified_links:
-                u_str, v_str = str(u).lstrip("s"), str(v).lstrip("s")
-                if u_str == p_id or v_str == p_id:
-                    is_cut = True
-                    break
-            if not is_cut:
-                surviving_paths.append(p)
-
-        if not surviving_paths:
-            return "DISCONNECTED"
-
-        # Tuyến mặc định tối ưu theo Dijkstra OSPF (tuyến đầu tiên trong sorted_paths còn sống)
-        default_candidate = next(
-            (p for p in surviving_paths if str(p.get("path_id", "")) == self.default_path_id),
-            surviving_paths[0]
-        )
-        if "capacity_mbps" not in default_candidate:
-            raise KeyError(
-                f"[Scenario Engine ERROR] Tuyến '{default_candidate.get('path_id')}' thiếu thuộc tính 'capacity_mbps'! "
-                f"Fail-fast theo Principle VIII & X."
-            )
-        default_cap = float(default_candidate["capacity_mbps"])
-        default_threshold = default_cap * self.congestion_ratio
-
-        # Nếu tuyến mặc định không bị nghẽn: đi trên tuyến mặc định
-        if current_bw < default_threshold:
-            return str(default_candidate.get("path_id", ""))
-
-        # Nếu tuyến mặc định bị nghẽn: chọn tuyến thay thế tốt nhất còn sống
-        alternatives = [
-            p for p in surviving_paths
-            if str(p.get("path_id", "")) != str(default_candidate.get("path_id", ""))
-        ]
-        if alternatives:
-            best_alt = alternatives[0]
-            return str(best_alt.get("path_id", ""))
-
-        return str(default_candidate.get("path_id", ""))
-
-    def _sync_telemetry_to_backend(self, current_sec: int, active_path: Optional[str] = None):
-        """
-        Gửi telemetry sang Backend AI (nếu đang chạy) để đồng bộ hiển thị lên Web UI Dashboard.
-        LƯU Ý: Hàm này CHỈ được gọi khi self.dry_run=True (Mô phỏng/Kiểm thử).
-        Khi chạy LIVE Mininet, telemetry phải do Ryu SDN Controller thật đo lường (Principle I & VIII.3).
-        """
-        now = time.time()
-        # Định kỳ 3 giây kiểm tra nhanh cổng backend có mở không trước khi gửi
-        if now - self.last_backend_check > 3.0:
-            is_first_check = (self.last_backend_check == 0.0)
-            self.last_backend_check = now
-            was_available = self.backend_available
-            parsed_url = urlparse(BACKEND_URL)
-            backend_host = parsed_url.hostname or "127.0.0.1"
-            backend_port = parsed_url.port or 8000
-            try:
-                import socket
-                with socket.create_connection((backend_host, backend_port), timeout=0.03):
-                    self.backend_available = True
-                    if not was_available:
-                        print(f"[Scenario Engine] Đã kết nối thành công tới Backend AI ({backend_host}:{backend_port}). Bắt đầu đồng bộ telemetry.")
-            except Exception as e:
-                self.backend_available = False
-                if was_available:
-                    print(f"[Scenario Engine Cảnh báo] Mất kết nối tới Backend AI ({backend_host}:{backend_port}): {e}. Tạm dừng gửi telemetry.")
-                elif is_first_check:
-                    print(f"[Scenario Engine Info] Backend AI ({backend_host}:{backend_port}) hiện chưa hoạt động ({e}). Bỏ qua đồng bộ telemetry.")
-
-        if not self.backend_available:
-            return
-
-        current_bw = self._calculate_active_bandwidth_at_second(current_sec)
-        active_flows = self._get_active_flows_at_second(current_sec)
-
-        # Xác định tuyến đường động nếu chưa chỉ định rõ
-        if not active_path:
-            active_path_id = self._determine_active_path(current_bw)
-        else:
-            active_path_id = str(active_path)
-
-        # 1. Xác định dung lượng (capacity) và độ trễ vật lý danh định (base latency) theo tuyến đang chạy
-        default_info = self.paths_dict.get(self.default_path_id)
-        if not default_info or "capacity_mbps" not in default_info:
-            raise KeyError(
-                f"[Scenario Engine ERROR] Không tìm thấy dung lượng của tuyến mặc định '{self.default_path_id}'! "
-                f"Cấm fallback hardcode dung lượng theo Principle VIII & X."
-            )
-        path_info = self.paths_dict.get(active_path_id, default_info)
-        if "capacity_mbps" not in path_info:
-            raise KeyError(
-                f"[Scenario Engine ERROR] Tuyến '{active_path_id}' thiếu thuộc tính 'capacity_mbps' trong metadata! "
-                f"Fail-fast theo Principle X."
-            )
-        path_capacity = float(path_info["capacity_mbps"])
-        base_latency = float(path_info.get("base_delay_ms", 0.0))
-
-        # 2. Kiểm tra trạng thái nghẽn theo ngưỡng động của tuyến đó
-        congestion_threshold_mbps = path_capacity * self.congestion_ratio
-        is_congested = current_bw >= congestion_threshold_mbps
-
-        # 3. Tính độ trễ RTT theo mô hình hàng đợi M/M/1 (tăng phi tuyến khi lưu lượng tiệm cận dung lượng)
-        if current_bw <= 0:
-            latency = base_latency
-        else:
-            utilization = min(0.98, current_bw / max(0.1, path_capacity))
-            queueing_delay = (utilization / max(0.02, 1.0 - utilization)) * 2.0  # ms
-            latency = round(base_latency + queueing_delay, 1)
-
-        # 4. Tính tỷ lệ mất gói (Packet Loss %) động dựa trên dung lượng tuyến đang đi
-        loss = round(((current_bw - path_capacity) / current_bw) * 100.0, 2) if current_bw > path_capacity else 0.0
-
-        down_links = [[u, v] for u, v in self.modified_links]
-
-        is_default_path = (active_path_id == self.default_path_id)
-        routing_state = "IDLE" if active_path_id == "IDLE" else ("DEFAULT" if is_default_path else "STEERED")
-
-        try:
-            import urllib.request
-            import json
-            payload = json.dumps({
-                "bandwidth_mbps": current_bw,
-                "latency_ms": latency,
-                "packet_loss": loss,
-                "active_path_id": active_path_id,
-                "routing_state": routing_state,
-                "active_flows": active_flows,
-                "down_links": down_links
-            }).encode('utf-8')
-            req = urllib.request.Request(
-                f"{BACKEND_URL}/api/network/telemetry",
-                data=payload,
-                headers={"Content-Type": "application/json"}
-            )
-            with urllib.request.urlopen(req, timeout=0.15):
-                pass
-        except Exception as e:
-            if self.backend_available:
-                print(f"  [CẢNH BÁO TELEMETRY] Không thể gửi dữ liệu đo lường đến Backend AI ({BACKEND_URL}): {e}")
-
     def _record_benchmark_tick(self, current_sec: int):
-        """Ghi nhận chỉ số định lượng tại mỗi giây phục vụ xuất báo cáo Benchmark (Principle VII)."""
-        bw = self._calculate_active_bandwidth_at_second(current_sec)
-        active_path_id = self._determine_active_path(bw)
-
-        # 1. Phát hiện chuyển tuyến (Route Flapping check)
-        if self.benchmark_stats["path_history"]:
-            prev_path = self.benchmark_stats["path_history"][-1][1]
-            if active_path_id != prev_path:
-                self.benchmark_stats["path_switches"] += 1
-                if (self.benchmark_stats["first_congestion_sec"] is not None and
-                        self.benchmark_stats["reroute_reaction_sec"] is None):
-                    self.benchmark_stats["reroute_reaction_sec"] = current_sec - self.benchmark_stats["first_congestion_sec"]
-
-        self.benchmark_stats["path_history"].append((current_sec, active_path_id))
+        """Ghi nhận mức tải danh định tại mỗi giây theo tiến trình kịch bản phát tải."""
+        bw = self._get_nominal_target_bandwidth_at_second(current_sec)
         self.benchmark_stats["bw_history"].append(bw)
-
-        # 2. Kiểm tra nghẽn mạng (>= 85% dung lượng tuyến mặc định)
-        default_path_info = self.paths_dict.get(self.default_path_id)
-        if not default_path_info or "capacity_mbps" not in default_path_info:
-            raise KeyError(
-                f"[Scenario Engine ERROR] Tuyến mặc định '{self.default_path_id}' thiếu thuộc tính 'capacity_mbps'! "
-                f"Fail-fast theo Principle VIII & X."
-            )
-        default_capacity = float(default_path_info["capacity_mbps"])
-        primary_threshold = default_capacity * self.congestion_ratio
-        if bw >= primary_threshold:
-            self.benchmark_stats["congested_seconds"] += 1
-            if self.benchmark_stats["first_congestion_sec"] is None:
-                self.benchmark_stats["first_congestion_sec"] = current_sec
-
-        # 3. Tính độ trễ và mất gói để theo dõi phân phối theo profile tuyến động
-        path_info = self.paths_dict.get(active_path_id, default_path_info)
-        if "capacity_mbps" not in path_info:
-            raise KeyError(
-                f"[Scenario Engine ERROR] Tuyến '{active_path_id}' thiếu thuộc tính 'capacity_mbps'! "
-                f"Fail-fast theo Principle X."
-            )
-        path_capacity = float(path_info["capacity_mbps"])
-        base_latency = float(path_info.get("base_delay_ms", 0.0))
-
-        if bw <= 0:
-            lat = base_latency
-        else:
-            utilization = min(0.98, bw / max(0.1, path_capacity))
-            lat = round(base_latency + (utilization / max(0.02, 1.0 - utilization)) * 2.0, 1)
-
-        loss = round(((bw - path_capacity) / bw) * 100.0, 2) if bw > path_capacity else 0.0
-
-        self.benchmark_stats["latency_history"].append(lat)
-        self.benchmark_stats["loss_history"].append(loss)
 
     def print_benchmark_report(self):
         """
-        Xuất báo cáo định lượng hiệu năng điều phối mạng (Quantitative Benchmarking)
-        tuân thủ nghiêm ngặt Nguyên tắc VII trong Hiến pháp PBL4.
+        Xuất báo cáo kế hoạch điều phối kịch bản thực nghiệm (Scenario Dispatch Summary).
+        Tuân thủ Nguyên tắc I & VII: ScenarioEngine chỉ báo cáo tiến trình sinh tải;
+        mọi chỉ số chất lượng mạng (RTT, Loss, Throughput) do Ryu SDN Controller đo lường thực tế.
         """
-        latencies = self.benchmark_stats["latency_history"]
-        losses = self.benchmark_stats["loss_history"]
-
-        avg_latency = round(sum(latencies) / len(latencies), 2) if latencies else 0.0
-        sorted_lat = sorted(latencies)
-        p95_idx = int(len(sorted_lat) * 0.95)
-        p95_latency = sorted_lat[min(p95_idx, len(sorted_lat) - 1)] if sorted_lat else 0.0
-
-        avg_loss = round(sum(losses) / len(losses), 2) if losses else 0.0
-        max_loss = max(losses) if losses else 0.0
-
-        reaction_str = (
-            f"{self.benchmark_stats['reroute_reaction_sec']}s"
-            if self.benchmark_stats['reroute_reaction_sec'] is not None
-            else "N/A (Chưa bẻ tuyến)"
-        )
-
         print("\n" + "=" * 80)
-        print(" P B L 4   B E N C H M A R K   Q U A N T I T A T I V E   R E P O R T")
-        print(" (Tuân thủ Nguyên tắc VII - Quantitative Benchmarking & Clean Lifecycle)")
+        print(" P B L 4   S C E N A R I O   E X E C U T I O N   S U M M A R Y")
+        print(" (Phân tách vai trò theo Nguyên tắc I - Ground Truth đo lường thuộc về Ryu Controller)")
         print("=" * 80)
-        print(f" 1. Thời gian phản ứng bẻ tuyến (Reroute Reaction Time) : {reaction_str}")
-        print(f" 2. Tổng số lần chuyển tuyến (Path Switches / Flapping)   : {self.benchmark_stats['path_switches']} lần")
-        print(f" 3. Thời lượng nghẽn mạng (Congestion Duration >= 85%)   : {self.benchmark_stats['congested_seconds']}s / {self.total_duration}s")
-        print(f" 4. Độ trễ gói tin (Latency):")
-        print(f"    - Độ trễ trung bình (Average Latency)                 : {avg_latency:.2f} ms")
-        print(f"    - Độ trễ phân vị 95 (P95 Latency)                     : {p95_latency:.2f} ms")
-        print(f" 5. Tỷ lệ mất gói tin (Packet Loss Rate):")
-        print(f"    - Tỷ lệ mất gói trung bình                            : {avg_loss:.2f}%")
-        print(f"    - Tỷ lệ mất gói đỉnh điểm (Peak Loss)                 : {max_loss:.2f}%")
+        print(f" 1. Kịch bản thực thi                   : {self.name} ({self.total_duration}s)")
+        print(f" 2. Tổng số sự kiện phát tải (Events)  : {len(self.events_cfg)} sự kiện")
+        print(f" 3. Sự cố vật lý mô phỏng (Link Events): {len(self.modified_links)} liên kết đã tác động")
+        peak_bw = max(self.benchmark_stats['bw_history']) if self.benchmark_stats['bw_history'] else 0.0
+        print(f" 4. Mức tải danh định đỉnh điểm         : {peak_bw:.1f} Mbps")
+        print("-" * 80)
+        print(" [*] Lưu ý: Dữ liệu đo đạc thực nghiệm (RTT, Packet Loss, Port Bandwidth)")
+        print("     được lưu trữ và phân tích độc quyền bởi Ryu SDN Controller qua OpenFlow Telemetry.")
         print("=" * 80)
 
 
@@ -633,11 +392,6 @@ class ScenarioEngine:
                 # Thu thập chỉ số benchmark định lượng tại giây t (Principle VII)
                 self._record_benchmark_tick(t)
 
-                # Principle I & VIII.3: CHỈ đồng bộ telemetry giả lập khi ở chế độ DRY-RUN.
-                # Khi chạy LIVE Mininet, telemetry do Ryu Controller đo đạc thực tế, không can thiệp.
-                if self.dry_run:
-                    self._sync_telemetry_to_backend(t)
-
                 # In log tiến độ định kỳ mỗi 10 giây
                 if t % 10 == 0 and t > 0:
                     pct = int((t / self.total_duration) * 100)
@@ -679,31 +433,6 @@ class ScenarioEngine:
 
         # 2. Dừng toàn bộ tiến trình iPerf3
         self.traffic_gen.stop_all(net=net)
-
-        # 3. Gửi thông báo reset về Backend AI để lập tức tắt toàn bộ luồng hiển thị trên Web UI (chỉ khi dry_run)
-        if self.dry_run:
-            try:
-                import urllib.request
-                import json
-                payload = json.dumps({
-                    "bandwidth_mbps": 0.0,
-                    "latency_ms": 10.0,
-                    "packet_loss": 0.0,
-                    "active_path_id": self.default_path_id or "NONE",
-                    "routing_state": "DEFAULT",
-                    "active_flows": [],
-                    "down_links": []
-                }).encode('utf-8')
-                req = urllib.request.Request(
-                    f"{BACKEND_URL}/api/network/telemetry",
-                    data=payload,
-                    headers={"Content-Type": "application/json"}
-                )
-                with urllib.request.urlopen(req, timeout=0.2):
-                    pass
-            except Exception as e:
-                if self.backend_available:
-                    print(f"  [CẢNH BÁO] Không thể gửi telemetry reset về Backend AI ({BACKEND_URL}): {e}")
 
         print("  Đã dọn dẹp sạch sẽ toàn bộ tiến trình lưu lượng. Hệ sinh thái sẵn sàng cho bài test mới.\n")
 
