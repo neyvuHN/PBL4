@@ -149,6 +149,8 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         self.host_locations = {}
         self.links = {}
         self.link_costs = {}
+        self.link_capacities = {}
+        self.port_bandwidth_map = {}
 
         # Strategy Pattern: Giao diện chiến lược định tuyến (Mặc định: DijkstraRoutingStrategy)
         self.routing_strategy = kwargs.get('routing_strategy', DijkstraRoutingStrategy())
@@ -318,6 +320,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
             cost = max(1, int(self.reference_bandwidth_mbps / bw_val))
             self.link_costs[(u, v)] = cost
+            self.link_capacities[(u, v)] = bw_val
 
         if not self.links or not self.ip_to_mac:
             err_msg = (
@@ -502,7 +505,11 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 if not self.datapaths or not self.links:
                     continue
 
+                # Đảm bảo mỗi liên kết vật lý chỉ gửi và ghi nhận 1 gói probe trong chu kỳ 3s (chuẩn hóa u < v)
+                # Tránh tình trạng đếm đôi sent_times (gấp đôi số gói gửi thực tế) làm sai lệch tỷ lệ Packet Loss
                 for (u, v), out_port in list(self.links.items()):
+                    if u >= v:
+                        continue
                     if u not in self.datapaths:
                         continue
                     dp = self.datapaths[u]
@@ -558,7 +565,12 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                         stat["loss_pct"] = 0.0
                     stat["last_update"] = now
             except Exception as e:
-                print(f"[Active Probe Loop Error] {e}")
+                # Tuân thủ Principle VIII.2 (No Silent Fallback & Log with Context):
+                # Báo cáo chi tiết ngoại lệ kèm traceback và trạng thái hoạt động của loop
+                import traceback
+                print(f"[Active Probe Loop Error] Lỗi trong chu kỳ thăm dò chủ động RTT & Loss: {type(e).__name__}: {e}")
+                print(f"[Active Probe Loop Context] Tổng số datapaths={len(self.datapaths)}, tổng số links={len(self.links)}")
+                traceback.print_exc()
 
     def get_active_probe_report(self):
         """Xuất báo cáo tổng hợp chỉ số Active Probing (RTT/Loss) cho REST API."""
@@ -680,7 +692,11 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                             else:
                                 stat["loss_pct"] = 0.0
                 except Exception as ex:
-                    print(f"[Ryu Active Probe Error] Lỗi xử lý gói tin probe: {ex}")
+                    # Tuân thủ Principle VIII.2 (No Silent Fallback & Log with Context):
+                    # Báo cáo chi tiết ngoại lệ kèm thông tin gói probe nhận được
+                    import traceback
+                    print(f"[Ryu Active Probe Error] Lỗi giải mã hoặc cập nhật mẫu RTT probe từ Switch s{dpid} (payload_len={len(msg.data) if hasattr(msg, 'data') else 'N/A'}): {type(ex).__name__}: {ex}")
+                    traceback.print_exc()
                 return
 
             if eth.ethertype not in (ether_types.ETH_TYPE_ARP, ether_types.ETH_TYPE_IP):
@@ -742,15 +758,23 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     dst_dpid=target_dpid, dst_port=target_port
                 )
 
-                # Packet-out gói tin đầu tiên về phía đích
-                if target_dpid in self.datapaths:
-                    target_dp = self.datapaths[target_dpid]
-                    actions = [parser.OFPActionOutput(target_port)]
+                # Packet-out gói tin đầu tiên tại switch nguồn (nơi phát sinh PacketIn)
+                # Đẩy gói đi tuần tự dọc tuyến đường qua flow entries vừa cài đặt, triệt tiêu race condition làm rơi gói
+                out_port = None
+                if src_dpid == target_dpid:
+                    out_port = target_port
+                else:
+                    path = self.find_path(src_dpid, target_dpid)
+                    if path and len(path) > 1:
+                        out_port = self.links.get((src_dpid, path[1]))
+
+                if out_port is not None and datapath:
+                    actions = [parser.OFPActionOutput(out_port)]
                     out = parser.OFPPacketOut(
-                        datapath=target_dp, buffer_id=target_dp.ofproto.OFP_NO_BUFFER,
-                        in_port=target_dp.ofproto.OFPP_CONTROLLER, actions=actions, data=msg.data
+                        datapath=datapath, buffer_id=ofproto.OFP_NO_BUFFER,
+                        in_port=in_port, actions=actions, data=msg.data
                     )
-                    target_dp.send_msg(out)
+                    datapath.send_msg(out)
 
         @set_ev_cls(ofp_event.EventOFPPortStatus, MAIN_DISPATCHER)
         def port_status_handler(self, ev):

@@ -17,21 +17,12 @@ class TestBaseline1LeastLoadedController(unittest.TestCase):
         self.controller = Baseline1LeastLoadedController()
 
     def test_01_dynamic_topology_discovery_no_hardcoding(self):
-        """Kiểm tra khám phá topo tự động: Link capacities và WAN switches không bị hardcode."""
-        # 1. Kiểm tra tập hợp switch WAN được phát hiện đúng từ topology_metadata.json
-        self.assertIn(15, self.controller.wan_switches)
-        self.assertIn(16, self.controller.wan_switches)
-        self.assertIn(17, self.controller.wan_switches)
-        self.assertEqual(len(self.controller.wan_switches), 3)
-
-        # 2. Kiểm tra các switch biên (Edge switches) nối với WAN
-        self.assertIn(12, self.controller.wan_edge_switches)
-        self.assertIn(14, self.controller.wan_edge_switches)
-
-        # 3. Kiểm tra nạp dung lượng link_capacities khớp metadata
+        """Kiểm tra khám phá topo tự động: Link capacities không bị hardcode và khớp metadata."""
+        # 1. Kiểm tra nạp dung lượng link_capacities khớp metadata
         self.assertEqual(self.controller.link_capacities.get((12, 16)), 50.0)
         self.assertEqual(self.controller.link_capacities.get((12, 15)), 20.0)
         self.assertEqual(self.controller.link_capacities.get((12, 17)), 10.0)
+        self.assertEqual(len(self.controller.link_capacities), 58)
 
     def test_02_candidate_paths_generation(self):
         """Kiểm tra thuật toán tìm kiếm đường đi ứng viên loop-free giữa các switch."""

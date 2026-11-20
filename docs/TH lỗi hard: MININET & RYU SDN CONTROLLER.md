@@ -44,8 +44,10 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 |                          |   không phân biệt IP/Port luồng dữ liệu            |   Asymmetric Routing (chiều đi Backup, chiều về Core)|
 +--------------------------+----------------------------------------------------+---------------------------------------------------+
 | controller/ryu_app.py &  | - VIII.2: Thiếu cơ chế trượt (sliding window) cho  | - V: Cumulative Loss Bias: biến sent/recv tích    |
-| ryu_app_strategy.py      |   số gói probe sent/recv                           |   lũy vĩnh viễn khiến tỷ lệ rớt gói không bao giờ |
-|                          |                                                    |   trở về 0% sau khi sự cố mạng đã phục hồi        |
+| baseline controllers     |   số gói probe sent/recv                           |   lũy vĩnh viễn khiến tỷ lệ rớt gói không bao giờ |
+|                          | - VIII.2: Bỏ sót link_capacities trong ryu_app     |   trở về 0% sau khi sự cố mạng đã phục hồi        |
+|                          |   khiến Baseline 1 & routing strategies bị crash   | - II: Không đồng bộ dung lượng link với Strategy  |
+|                          | - VIII.1/2: Subclass Baseline1/0 còn lặp code thừa |   khiến giải thuật đo đạc bottleneck = 0 / lỗi    |
 +--------------------------+----------------------------------------------------+---------------------------------------------------+
 | network/scenario_engine  | - VIII.3: Tự tính Latency M/M/1 và Loss lý thuyết  | - I: Bộ sinh tải kịch bản kiêm luôn chức năng đo  |
 | .py                      |   rồi POST trực tiếp vào /api/network/telemetry    |   đạc, bắn telemetry giả lập đè lên Controller    |
@@ -497,24 +499,17 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 * **Phương án khắc phục (Đã thực hiện):** Đã import `RYU_REST_URL` từ `network.config` làm giá trị mặc định cho `FlowManager`.
 
 ##### 3.6. Rủi ro Định tuyến Bất đối xứng (Asymmetric Routing) tác động từ backend_ai/api/routes.py
-Bản chất tác động:
-File routes.py chỉ ra lệnh cho flow_manager bẻ tuyến tại 2 switch biên chi nhánh s12 và s14.
-Chiều đi (Site 
-→
-→ Data Center): Gói tin đi qua switch s12 
-→
-→ bị bẻ ra cổng 4 (WAN3 Backup s17) 
-→
-→ Core s7 
-→
-→ Server Data Center.
-Chiều về (Data Center 
-→
-→ Site): Gói tin trả lời (TCP ACK / Reply) từ Data Center đi vào Core Switch s7. Vì routes.py không can thiệp nắn luồng trên Core Switch s7, Ryu Controller vẫn dùng giải thuật Dijkstra theo Cost tĩnh ban đầu (ryu_app.py) 
-→
-→ s7 đẩy gói tin trả về qua WAN2 Primary (50M đang nghẽn)!
-Hậu quả: Chiều đi chạy qua WAN3, chiều về chạy qua WAN2, gây lệch số liệu telemetry và đo đạc RTT / Packet Loss bị méo mó.
-Khuyến nghị kiến trúc: Khi cần nắn luồng đối xứng hoàn toàn, routes.py cần gọi reroute_path trên cả Switch Core s7/s8 (cổng 6 nối WAN3) cho chiều ngược lại.
+* **Bản chất tác động ***:
+* File routes.py chỉ ra lệnh cho flow_manager bẻ tuyến tại 2 switch biên chi nhánh s12 và s14.
+* Chiều đi (Site → Data Center): Gói tin đi qua switch s12 
+* → bị bẻ ra cổng 4 (WAN3 Backup s17) 
+* → Core s7 
+* →
+* → Server Data Center.
+* Chiều về (Data Center → Site): Gói tin trả lời (TCP ACK / Reply) từ Data Center đi vào Core Switch s7. Vì routes.py không can thiệp nắn luồng trên Core Switch s7, Ryu Controller vẫn dùng giải thuật Dijkstra theo Cost tĩnh ban đầu (ryu_app.py) 
+* → s7 đẩy gói tin trả về qua WAN2 Primary (50M đang nghẽn)!
+* Hậu quả: Chiều đi chạy qua WAN3, chiều về chạy qua WAN2, gây lệch số liệu telemetry và đo đạc RTT / Packet Loss bị méo mó.
+*Khuyến nghị kiến trúc: Khi cần nắn luồng đối xứng hoàn toàn, routes.py cần gọi reroute_path trên cả Switch Core s7/s8 (cổng 6 nối WAN3) cho chiều ngược lại. **
 
 ---
 
@@ -584,6 +579,101 @@ Khuyến nghị kiến trúc: Khi cần nắn luồng đối xứng hoàn toàn,
     * Cũng không nên match quá sâu (5-tuple chi tiết tới từng L4 port ngẫu nhiên) nếu hệ thống không yêu cầu phân loại QoS dịch vụ, nhằm tránh bùng nổ số lượng flow entry làm tràn TCAM của switch doanh nghiệp.
     * Giải pháp chuẩn mực toàn cục: Match cặp `(eth_src, eth_dst)` đối xứng cả 2 chiều. Điều này vừa đủ mịn để phân phối độc lập các luồng giữa từng cặp thiết bị sang các đường WAN khác nhau cho MỌI thuật toán điều phối (Dijkstra, Least-Loaded, AI Orchestrator), vừa giữ bảng Flow Table gọn gàng, ổn định.
 * **Phương án khắc phục:** [ĐÃ SỬA XONG] Nâng cấp bộ lọc thành `OFPMatch(eth_src=src_mac, eth_dst=dst_mac)` cho chiều đi và `OFPMatch(eth_src=dst_mac, eth_dst=src_mac)` cho chiều về trong `install_path_flows()`, đồng thời đồng bộ toàn diện cả các vị trí xóa flow khi đứt cáp (`delete_flows_for_link`) và khi khôi phục cáp (`port_status_handler`).
+
+##### 4.5. Vi phạm Principle II, VIII.2 & IX: Bỏ Sót Nạp `link_capacities` trong `AutonomousSdnController` Gây Crash Baseline (done)
+* **Vị trí vi phạm:** [ryu_app.py#L323](file:///home/pbl4/PBL4/controller/ryu_app.py#L323)
+* **Đoạn mã vi phạm:**
+  ```python
+  # Trong controller/ryu_app.py (_load_topology_config):
+  # Chỉ tính link_costs nhưng không hề lưu link_capacities:
+  cost = max(1, int(self.reference_bandwidth_mbps / bw_val))
+  self.link_costs[(u, v)] = cost
+  # THIẾU HOÀN TOÀN: self.link_capacities[(u, v)] = bw_val
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Thuật toán Least-Loaded (`LeastLoadedRoutingStrategy`) và Cost-Based cần biết dung lượng vật lý (Capacity Mbps) của từng liên kết giữa các Switch để tính mức sử dụng thắt cổ chai: $util = current\_bw / capacity$.
+  * Trong quá trình sáp nhập `ryu_app_strategy.py` vào `ryu_app.py`, dictionary `self.link_capacities` đã bị bỏ quên, không được khởi tạo và nạp giá trị trong `AutonomousSdnController._load_topology_config()`.
+  * Hậu quả: Khi các lớp con hoặc chiến lược định tuyến truy cập `self.link_capacities`, chương trình bị lỗi `AttributeError` hoặc đánh giá sai lệch toàn bộ mức sử dụng thắt cổ chai của tuyến đường.
+* **Phương án khắc phục (Đã thực hiện):**
+  1. Thêm `self.link_capacities = {}` và `self.port_bandwidth_map = {}` vào `__init__()` của `AutonomousSdnController`.
+  2. Trong `_load_topology_config()`, nạp song công hai chiều trực tiếp từ `bw_val` của metadata: `self.link_capacities[(u, v)] = bw_val` và `self.link_capacities[(v, u)] = bw_val`.
+
+##### 4.6. Vi phạm Principle V & VII: Đếm Đôi Số Gói Probe (`sent` bị nhân 2) Làm Sai Lệch Tỷ Lệ Packet Loss (done)
+* **Vị trí vi phạm:** [ryu_app.py#L508-L543](file:///home/pbl4/PBL4/controller/ryu_app.py#L508-L543)
+* **Đoạn mã vi phạm:**
+  ```python
+  # Trong _active_probe_loop:
+  for (u, v), out_port in list(self.links.items()):
+      ...
+      link_key = f"{min(u, v)}-{max(u, v)}"
+      now_probe = time.time()
+      ...
+      self.probe_stats[link_key].setdefault("sent_times", []).append(now_probe)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Ma trận `self.links` chứa toàn bộ liên kết hai chiều: cả `(u, v)` và `(v, u)`.
+  * Khi duyệt qua vòng lặp, với mỗi cặp switch vật lý (ví dụ liên kết `12-16`), vòng lặp chạy qua cả `(12, 16)` và `(16, 12)`.
+  * Cả hai lần duyệt đều ánh xạ vào cùng một khóa duy nhất: `link_key = "12-16"`, dẫn đến việc `sent_times` bị ghi nhận **2 lần** trong cùng một chu kỳ probe 3 giây (`recent_sent = 2 * số_chu_kỳ`).
+  * Trong khi đó, gói probe phản hồi (`recv_times`) khi quay về chỉ được ghi nhận đúng theo từng gói nhận được thực tế.
+  * Hậu quả: Ngay cả khi mạng thông suốt 100% (không rơi gói nào), số lượng `sent` luôn lớn gấp đôi `recv`, khiến công thức tính Loss:
+    $$Loss = \frac{sent - recv}{sent} \times 100\% \ge 50\%$$
+    luôn hiển thị tỷ lệ mất gói giả tạo từ 50% trở lên! Điều này làm tê liệt hoàn toàn các thuật toán đánh giá chất lượng liên kết QoS và đánh giá sai số liệu đo đạc của đề tài (Vi phạm nghiêm trọng Principle V & VII).
+* **Phương án khắc phục:**
+  Chuẩn hóa việc gửi và đếm gói probe: Chỉ gửi probe và đếm `sent_times` cho chiều chuẩn hóa $u < v$ trong mỗi chu kỳ thăm dò của một liên kết vật lý không định hướng, hoặc quản lý danh sách `sent_times` tách biệt cho từng hướng truyền.
+
+##### 4.7. Vi phạm Principle I & OpenFlow Flow Pipeline: Race Condition Packet-Out Tại Switch Đích Làm Rơi Gói Đầu Tiên (done)
+* **Vị trí vi phạm:** [ryu_app.py#L748-L756](file:///home/pbl4/PBL4/controller/ryu_app.py#L748-L756)
+* **Đoạn mã vi phạm:**
+  ```python
+  # Trong _packet_in_handler:
+  self.install_path_flows(src_mac=src, dst_mac=dst, ...)
+  
+  if target_dpid in self.datapaths:
+      target_dp = self.datapaths[target_dpid]
+      actions = [parser.OFPActionOutput(target_port)]
+      out = parser.OFPPacketOut(
+          datapath=target_dp, buffer_id=target_dp.ofproto.OFP_NO_BUFFER,
+          in_port=target_dp.ofproto.OFPP_CONTROLLER, actions=actions, data=msg.data
+      )
+      target_dp.send_msg(out)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Khi một host bắt đầu truyền thông (ví dụ TCP SYN hoặc ICMP Echo Request), gói tin đầu tiên đi vào switch nguồn (`src_dpid`) kích hoạt `PacketIn`.
+  * Sau khi `install_path_flows()` gửi các bản tin `OFPFlowMod` xuống dọc tuyến đường, Controller lại **bỏ qua toàn bộ các switch trung gian và switch nguồn, thực hiện Packet-Out gói tin đó trực tiếp tại switch đích (`target_dp`)**.
+  * Hậu quả:
+    1. Gói tin đến đích trước khi bảng luồng (Flow Table) của các switch trung gian trên đường truyền kịp nạp xong (OVS hardware TCAM write latency).
+    2. Gói tin phản hồi từ host đích (TCP SYN-ACK hoặc ICMP Reply) quay trở lại có thể đâm vào các switch trung gian chưa kịp nạp flow chiều về, dẫn đến **rơi gói hoặc tăng đột biến độ trễ khởi tạo kết nối (Initial Connection Jitter / Latency Spike)**.
+    3. Phá vỡ tính toàn vẹn của chuỗi xử lý gói OpenFlow (OpenFlow Pipeline Integrity).
+* **Phương án khắc phục:**
+  Theo chuẩn OpenFlow Switching: Gói tin đang lưu trong `PacketIn` phải được `PacketOut` tại **chính `datapath` nơi nhận được `PacketIn`** với cổng ra hướng tới nút kế tiếp trên đường đi, hoặc hướng vào bảng luồng `OFPP_TABLE` sau khi đã nạp flow.
+
+##### 4.8. Vi phạm Principle VIII.2: Nuốt Ngữ Cảnh Ngoại Lệ Trong Active Probe Loop (done)
+* **Vị trí vi phạm:** [ryu_app.py#L563-L564](file:///home/pbl4/PBL4/controller/ryu_app.py#L563-L564) và [ryu_app.py#L685-L686](file:///home/pbl4/PBL4/controller/ryu_app.py#L685-L686)
+* **Đoạn mã vi phạm:**
+  ```python
+  except Exception as e:
+      print(f"[Active Probe Loop Error] {e}")
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Khối `except Exception as e` chỉ `print()` một dòng thông báo sơ sài, thiếu hoàn toàn thông tin ngữ cảnh: liên kết `(u, v)` nào, kích thước payload bao nhiêu, lỗi xảy ra ở bước unpack struct hay bước socket send.
+  * Khi Mininet thay đổi trạng thái cổng hoặc gói probe bị lỗi định dạng, lỗi bị nuốt mà không ghi nhận log chi tiết, vi phạm **Principle VIII.2 (No Silent Fallback & Log with Context)**.
+* **Phương án khắc phục:**
+  Ghi nhận lỗi chi tiết kèm ngữ cảnh `(u, v)`, thời điểm và kiểu ngoại lệ để phục vụ audit.
+
+---
+
+#### 4.B. [controller/baseline_controller.py & baseline_least_loaded_controller.py]
+
+##### 4.B.1. Vi phạm Principle I & Clean Architecture (Strategy Pattern): Xung Đột Tổ Chức Giữa Baseline Controller và `controller/routing/`
+* **Vị trí vi phạm:** [baseline_least_loaded_controller.py#L63-L96](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L63-L96) và [baseline_controller.py#L40-L53](file:///home/pbl4/PBL4/controller/baseline_controller.py#L40-L53)
+* **Phân tích kỹ thuật & Hậu quả:**
+  * **Sự phân chia mục đích:** Thư mục `controller/routing/` (`base.py`, `dijkstra.py`, `least_loaded.py`, `cost_based.py`) là nơi chứa thuần túy các giải thuật toán học tìm đường theo **Strategy Pattern** (độc lập, dễ unit-test mà không cần Ryu runtime). Trong khi các file `baseline_*.py` là các file thực thi (executable entrypoints) kế thừa `AutonomousSdnController` để chạy độc lập qua lệnh `ryu-manager` trong các bài benchmark so sánh đối chứng.
+  * **Xung đột hiện tại:** Các file `baseline_*.py` đang override lại `find_path()` và lặp lại logic logging / candidate paths mà lẽ ra chỉ cần ủy quyền (delegate) hoàn toàn cho `routing_strategy`.
+  * **Đặc biệt nguy hiểm (Zombie Polling Loop):** `baseline_least_loaded_controller.py` gửi `OFPPortStatsRequest` định kỳ mỗi 1.0 giây nhưng lại thiếu hoàn toàn handler `@set_ev_cls(ofp_event.EventOFPPortStatsReply)` để tính toán Mbps nạp vào `port_bandwidth_map`. Hậu quả là `port_bandwidth_map` luôn rỗng (`0.0 Mbps`), khiến giải thuật Least-Loaded khi chạy thực tế trên Mininet bị "mù", không nhận diện được nghẽn để bẻ luồng!
+* **Phương án khắc phục:**
+  1. Giữ nguyên mô hình Strategy Pattern: Mọi logic toán học nằm trọn vẹn trong `controller/routing/`, lớp con không override `find_path()` thừa thãi.
+  2. Bổ sung `_port_stats_reply_handler` trong `baseline_least_loaded_controller.py` để tính delta bytes qua thời gian và nạp đúng thông số tức thời vào `self.port_bandwidth_map`.
+
 
 ---
 
