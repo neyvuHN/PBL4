@@ -42,17 +42,6 @@ except ImportError as e:
     HAS_NUMPY = False
     sys.stderr.write(f"[Traffic Generator Info] NumPy không có sẵn trong môi trường ({e}). Sử dụng random chuẩn của Python.\n")
 
-from network.config import (
-    DEFAULT_TARGET_SERVER_IP,
-    HOST_WEB1_IP,
-    HOST_CLOUD_IP,
-    DEFAULT_NORMAL_USER_IP,
-    DEFAULT_SURGE_HOST_IP,
-    NORMAL_TRAFFIC_RATE_MBPS,
-    SURGE_TRAFFIC_RATE_MBPS,
-)
-
-
 @dataclass
 class FlowRecord:
     """Bản ghi thông tin một luồng traffic đang chạy hoặc đã lên lịch."""
@@ -243,66 +232,3 @@ class TrafficGenerator:
 
         self.active_flows.clear()
         self.active_servers.clear()
-
-
-
-# ==============================================================================
-# HÀM TƯƠNG THÍCH NGƯỢC (BACKWARD COMPATIBILITY CHO CODE CŨ)
-# ==============================================================================
-
-def get_iperf_server_cmd(port: int = 5201) -> str:
-    """Lệnh khởi chạy iPerf3 Server tại host đích (ví dụ: h_web1)."""
-    return f"iperf3 -s -p {port} &"
-
-
-def generate_normal_traffic(
-    target_ip: str = DEFAULT_TARGET_SERVER_IP,
-    rate_mbps: float = NORMAL_TRAFFIC_RATE_MBPS,
-    duration_sec: int = 60,
-    port: int = 5201
-) -> str:
-    """Sinh lệnh tạo tải bình thường (ví dụ: 15 Mbps từ h_a1 tới h_web1)."""
-    bw_flag = TrafficGenerator.format_bandwidth_flag(rate_mbps)
-    return f"iperf3 -c {target_ip} -p {port} {bw_flag} -t {duration_sec}"
-
-
-def generate_surge_traffic(
-    target_ip: str = DEFAULT_TARGET_SERVER_IP,
-    rate_mbps: float = SURGE_TRAFFIC_RATE_MBPS,
-    duration_sec: int = 30,
-    port: int = 5201
-) -> str:
-    """Kích hoạt tải đột biến gây nghẽn mạng để thử nghiệm phản ứng của AI & Controller."""
-    bw_flag = TrafficGenerator.format_bandwidth_flag(rate_mbps)
-    return f"iperf3 -c {target_ip} -p {port} -u {bw_flag} -t {duration_sec}"
-
-
-def generate_cloud_traffic(
-    target_ip: str = HOST_CLOUD_IP,
-    rate_mbps: float = 20.0,
-    duration_sec: int = 60,
-    port: int = 5201
-) -> str:
-    """Sinh lệnh tạo tải truy cập Cloud Service từ nhân viên nội bộ."""
-    bw_flag = TrafficGenerator.format_bandwidth_flag(rate_mbps)
-    return f"iperf3 -c {target_ip} -p {port} {bw_flag} -t {duration_sec}"
-
-
-if __name__ == "__main__":
-    print("=== KIỂM THỬ MODULE TRAFFIC GENERATOR (DRY-RUN) ===")
-    gen = TrafficGenerator(seed=42, dry_run=True)
-    print(f"Random Seed khởi tạo: {gen.seed}")
-    
-    # Kiểm thử tính năng tính toán Jitter cố định
-    rates = [gen.compute_rate(15.0, jitter_mbps=2.0) for _ in range(5)]
-    print(f"5 mẫu tốc độ có Jitter từ seed 42 (base 15.0M, jitter 2.0M): {rates}")
-    
-    # Kiểm thử sinh lệnh (tra cứu IP từ config.py, không hardcode)
-    server_cmd = gen.build_server_cmd(5201)
-    client_tcp = gen.build_client_cmd(HOST_WEB1_IP, 5201, "tcp", rate_mbps=12.5, duration_sec=30)
-    client_udp = gen.build_client_cmd(HOST_WEB1_IP, 5203, "udp", rate_mbps=65.0, duration_sec=45)
-
-    
-    print(f"Lệnh Server: {server_cmd}")
-    print(f"Lệnh TCP Client: {client_tcp}")
-    print(f"Lệnh UDP Client: {client_udp}")

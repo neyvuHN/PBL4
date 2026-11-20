@@ -1,6 +1,10 @@
 {
   "version": "1.0.0",
   "description": "Enterprise Network Topology Metadata Specification for PBL4 SDN Orchestrator",
+  "policy_thresholds": {
+    "congestion_ratio": 0.85,
+    "restore_ratio": 0.60
+  },
   "zones": {
     "DMZ": {
       "display_name": "DMZ / Internet Edge",

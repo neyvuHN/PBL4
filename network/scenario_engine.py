@@ -40,12 +40,7 @@ if hasattr(sys.stdout, 'reconfigure'):
 import yaml
 from urllib.parse import urlparse
 from network.traffic_generator import TrafficGenerator, FlowRecord
-from network.config import (
-    SURGE_THRESHOLD_UTILIZATION,
-    BACKEND_URL,
-    HOST_ZONE_MAP,
-    SUBNET_ZONE_MAP,
-)
+from network.config import BACKEND_URL
 
 
 
@@ -107,13 +102,13 @@ class ScenarioEngine:
         try:
             from backend_ai.services.topology_service import TopologyService
             self.topo_service = TopologyService()
+            self.congestion_ratio = float(self.topo_service.congestion_threshold)
             transit_disc = self.topo_service.discover_transit_paths()
             self.available_paths = transit_disc.get("sorted_paths", [])
             self.default_path_id = str(transit_disc.get("default_path_id", ""))
             self.paths_dict = transit_disc.get("paths", {})
         except Exception as e:
-            print(f"[Scenario Engine Warning] Không thể nạp TopologyService: {e}")
-            self.topo_service = None
+            raise RuntimeError(f"[Scenario Engine ERROR] Không thể khởi tạo TopologyService: {e}")
 
 
     @staticmethod
@@ -196,7 +191,9 @@ class ScenarioEngine:
                     dst_ip = event.get("dst_ip")
                     port = int(event.get("port", 5201))
                     proto = event.get("protocol", "udp")
-                    rate = float(event.get("rate_mbps", 50.0))
+                    if "rate_mbps" not in event:
+                        raise KeyError(f"[Scenario Engine ERROR] Sự kiện 'traffic_burst' thiếu thuộc tính 'rate_mbps'! (Principle VIII & X)")
+                    rate = float(event["rate_mbps"])
                     duration = int(event.get("duration_sec", 30))
                     
                     record = self.traffic_gen.start_flow(
@@ -242,29 +239,18 @@ class ScenarioEngine:
     def _resolve_zone(cls, node_or_ip: Any) -> str:
         """
         Xác định phân vùng mạng (Zone) của một thiết bị hoặc địa chỉ IP.
-        Tra cứu động 100% từ cấu hình có thẩm quyền HOST_ZONE_MAP và SUBNET_ZONE_MAP (network/config.py),
-        tuyệt đối không hardcode chuỗi IP tĩnh hay tiền tố thiết bị (Principle VIII.1).
+        Tra cứu động 100% từ cấu hình có thẩm quyền metadata (SSOT) qua TopologyService,
+        tuyệt đối không hardcode chuỗi IP tĩnh hay tiền tố thiết bị (Principle VIII.1 & X).
         """
         s = str(node_or_ip or "").strip()
         if not s:
             return "UNKNOWN"
-
-        # 1. Tra cứu trực tiếp chính xác
-        if s in HOST_ZONE_MAP:
-            return HOST_ZONE_MAP[s]
-
-        # 2. Tra cứu không phân biệt hoa/thường
-        s_lower = s.lower()
-        for key, zone in HOST_ZONE_MAP.items():
-            if key.lower() == s_lower:
-                return zone
-
-        # 3. Tra cứu theo dải Subnet chuẩn hóa từ network/config.py
-        for subnet_prefix, zone in SUBNET_ZONE_MAP.items():
-            if subnet_prefix in s:
-                return zone
-
-        return "UNKNOWN"
+        try:
+            from backend_ai.services.topology_service import topology_service
+            return topology_service.get_zone(s)
+        except Exception as e:
+            print(f"[Scenario Engine Warning] Lỗi tra cứu zone từ topology_service ({e}), fallback sang UNKNOWN", flush=True)
+            return "UNKNOWN"
 
     @classmethod
     def _is_wan_flow(cls, src: str, dst_ip: str) -> bool:
@@ -296,7 +282,9 @@ class ScenarioEngine:
         if self.normal_cfg.get("enabled", False):
             for f in self.normal_cfg.get("flows", []):
                 if self._is_wan_flow(f.get("src", ""), f.get("dst_ip", "")):
-                    total_bw += float(f.get("base_rate_mbps", 10.0))
+                    if "base_rate_mbps" not in f:
+                        raise KeyError(f"[Scenario Engine ERROR] Luồng normal_workload thiếu 'base_rate_mbps'! (Principle VIII & X)")
+                    total_bw += float(f["base_rate_mbps"])
 
         # 2. Các sự kiện burst đi qua WAN đang diễn ra tại giây current_sec
         for ev in self.events_cfg:
@@ -305,7 +293,9 @@ class ScenarioEngine:
                     start_t = int(ev.get("time_sec", -1))
                     duration = int(ev.get("duration_sec", 30))
                     if start_t <= current_sec < (start_t + duration):
-                        total_bw += float(ev.get("rate_mbps", 50.0))
+                        if "rate_mbps" not in ev:
+                            raise KeyError(f"[Scenario Engine ERROR] Sự kiện 'traffic_burst' thiếu 'rate_mbps'! (Principle VIII & X)")
+                        total_bw += float(ev["rate_mbps"])
 
         return round(total_bw, 2)
 
@@ -316,10 +306,12 @@ class ScenarioEngine:
             for f in self.normal_cfg.get("flows", []):
                 src = f.get("src", "")
                 dst_ip = f.get("dst_ip", "")
+                if "base_rate_mbps" not in f:
+                    raise KeyError(f"[Scenario Engine ERROR] Luồng normal_workload thiếu 'base_rate_mbps'! (Principle VIII & X)")
                 active_flows.append({
                     "source": src,
                     "dst_ip": dst_ip,
-                    "rate_mbps": float(f.get("base_rate_mbps", 10.0))
+                    "rate_mbps": float(f["base_rate_mbps"])
                 })
         for ev in self.events_cfg:
             if ev.get("type") == "traffic_burst":
@@ -328,10 +320,12 @@ class ScenarioEngine:
                 start_t = int(ev.get("time_sec", -1))
                 duration = int(ev.get("duration_sec", 30))
                 if start_t <= current_sec < (start_t + duration):
+                    if "rate_mbps" not in ev:
+                        raise KeyError(f"[Scenario Engine ERROR] Sự kiện 'traffic_burst' thiếu 'rate_mbps'! (Principle VIII & X)")
                     active_flows.append({
                         "source": src,
                         "dst_ip": dst_ip,
-                        "rate_mbps": float(ev.get("rate_mbps", 50.0))
+                        "rate_mbps": float(ev["rate_mbps"])
                     })
         return active_flows
 
@@ -342,7 +336,7 @@ class ScenarioEngine:
         1. Tuyến mặc định (default_path_id) được tính toán tự động qua Dijkstra OSPF.
         2. Nếu một tuyến bị đứt cáp vật lý (modified_links chứa switch hoặc link của tuyến đó),
            loại bỏ tuyến đó khỏi danh sách khả dụng và chuyển sang tuyến thay thế tốt nhất tiếp theo.
-        3. Nếu lưu lượng trên tuyến hiện tại vượt ngưỡng quá tải (capacity * SURGE_THRESHOLD_UTILIZATION),
+        3. Nếu lưu lượng trên tuyến hiện tại vượt ngưỡng quá tải (capacity * self.congestion_ratio),
            tự động chọn tuyến thay thế có cost nhỏ nhất và còn khả dụng trong sorted_paths.
         """
         if not self.available_paths or not self.paths_dict:
@@ -375,7 +369,7 @@ class ScenarioEngine:
                 f"Fail-fast theo Principle VIII & X."
             )
         default_cap = float(default_candidate["capacity_mbps"])
-        default_threshold = default_cap * SURGE_THRESHOLD_UTILIZATION
+        default_threshold = default_cap * self.congestion_ratio
 
         # Nếu tuyến mặc định không bị nghẽn: đi trên tuyến mặc định
         if current_bw < default_threshold:
@@ -449,7 +443,7 @@ class ScenarioEngine:
         base_latency = float(path_info.get("base_delay_ms", 0.0))
 
         # 2. Kiểm tra trạng thái nghẽn theo ngưỡng động của tuyến đó
-        congestion_threshold_mbps = path_capacity * SURGE_THRESHOLD_UTILIZATION
+        congestion_threshold_mbps = path_capacity * self.congestion_ratio
         is_congested = current_bw >= congestion_threshold_mbps
 
         # 3. Tính độ trễ RTT theo mô hình hàng đợi M/M/1 (tăng phi tuyến khi lưu lượng tiệm cận dung lượng)
@@ -516,7 +510,7 @@ class ScenarioEngine:
                 f"Fail-fast theo Principle VIII & X."
             )
         default_capacity = float(default_path_info["capacity_mbps"])
-        primary_threshold = default_capacity * SURGE_THRESHOLD_UTILIZATION
+        primary_threshold = default_capacity * self.congestion_ratio
         if bw >= primary_threshold:
             self.benchmark_stats["congested_seconds"] += 1
             if self.benchmark_stats["first_congestion_sec"] is None:

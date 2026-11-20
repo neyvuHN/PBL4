@@ -23,11 +23,6 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-# Single Source of Truth: Bắt buộc import trực tiếp từ network.config, Fail-Fast nếu thiếu cấu hình
-from network.config import (
-    DEFAULT_LINK_BANDWIDTH_MBPS,
-    SURGE_THRESHOLD_UTILIZATION
-)
 from backend_ai.services.topology_service import topology_service
 
 
@@ -36,18 +31,35 @@ class AutonomousPolicyEngine:
 
     def __init__(
         self,
-        capacity_mbps: float = DEFAULT_LINK_BANDWIDTH_MBPS,
-        surge_threshold_ratio: float = SURGE_THRESHOLD_UTILIZATION,
-        restore_ratio: float = 0.60,
+        capacity_mbps: Optional[float] = None,
+        surge_threshold_ratio: Optional[float] = None,
+        restore_ratio: Optional[float] = None,
         alpha: float = 0.5,
         beta: float = 0.3,
         gamma: float = 0.2
     ):
-        self.capacity_mbps = capacity_mbps
-        self.surge_threshold_ratio = surge_threshold_ratio
-        self.surge_threshold_mbps = round(capacity_mbps * surge_threshold_ratio, 2)
-        self.restore_ratio = restore_ratio
-        self.restore_threshold_mbps = round(capacity_mbps * restore_ratio, 2)
+        if surge_threshold_ratio is not None:
+            self.surge_threshold_ratio = float(surge_threshold_ratio)
+        else:
+            policy_cfg = getattr(topology_service, "metadata", {}).get("policy_thresholds", {})
+            if "congestion_ratio" not in policy_cfg:
+                raise KeyError("[PolicyEngine ERROR] Thiếu 'congestion_ratio' trong 'policy_thresholds' của metadata! (Principle X)")
+            self.surge_threshold_ratio = float(policy_cfg["congestion_ratio"])
+
+        if restore_ratio is not None:
+            self.restore_ratio = float(restore_ratio)
+        else:
+            policy_cfg = getattr(topology_service, "metadata", {}).get("policy_thresholds", {})
+            if "restore_ratio" not in policy_cfg:
+                raise KeyError("[PolicyEngine ERROR] Thiếu 'restore_ratio' trong 'policy_thresholds' của metadata! (Principle X)")
+            self.restore_ratio = float(policy_cfg["restore_ratio"])
+        self.capacity_mbps = float(capacity_mbps) if capacity_mbps is not None else None
+        self.surge_threshold_mbps = (
+            round(self.capacity_mbps * self.surge_threshold_ratio, 2) if self.capacity_mbps else 0.0
+        )
+        self.restore_threshold_mbps = (
+            round(self.capacity_mbps * self.restore_ratio, 2) if self.capacity_mbps else 0.0
+        )
         
         # Trọng số hàm chi phí đa mục tiêu: Cost(p) = alpha*U + beta*D + gamma*L
         # Tự động chuẩn hóa tổng trọng số về 1.0 nếu caller truyền giá trị tùy biến
@@ -63,8 +75,9 @@ class AutonomousPolicyEngine:
         """Cập nhật tỷ lệ ngưỡng kích hoạt trong runtime (Hot-Reloading)."""
         if 0.1 <= ratio <= 1.0:
             self.surge_threshold_ratio = float(ratio)
-            self.surge_threshold_mbps = round(self.capacity_mbps * self.surge_threshold_ratio, 2)
-            print(f"[PolicyEngine] Đã cập nhật ngưỡng kích hoạt: {self.surge_threshold_ratio * 100:.1f}% ({self.surge_threshold_mbps:.1f} Mbps)", flush=True)
+            if self.capacity_mbps is not None:
+                self.surge_threshold_mbps = round(self.capacity_mbps * self.surge_threshold_ratio, 2)
+            print(f"[PolicyEngine] Đã cập nhật ngưỡng kích hoạt: {self.surge_threshold_ratio * 100:.1f}%", flush=True)
 
     def calculate_path_cost(
         self,
@@ -130,7 +143,17 @@ class AutonomousPolicyEngine:
 
         # 3. Xác định dung lượng của tuyến hiện tại để tính ngưỡng động
         curr_obj = next((p for p in candidate_paths if str(p.get("path_id")) == curr_path), None)
-        active_capacity = float(curr_obj.get("capacity_mbps", self.capacity_mbps)) if curr_obj else self.capacity_mbps
+        if curr_obj and "capacity_mbps" in curr_obj:
+            active_capacity = float(curr_obj["capacity_mbps"])
+        elif self.capacity_mbps is not None:
+            active_capacity = float(self.capacity_mbps)
+        elif candidate_paths and "capacity_mbps" in candidate_paths[0]:
+            active_capacity = float(candidate_paths[0]["capacity_mbps"])
+        else:
+            raise KeyError(
+                f"[PolicyEngine ERROR] Tuyến '{curr_path}' không tồn tại hoặc thiếu 'capacity_mbps' trên đồ thị mạng! "
+                f"Fail-Fast theo Principle VIII & X."
+            )
         
         surge_trigger_bw = round(active_capacity * self.surge_threshold_ratio, 2)
         restore_trigger_bw = round(active_capacity * self.restore_ratio, 2)

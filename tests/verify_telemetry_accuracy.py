@@ -26,13 +26,6 @@ if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 from controller.ryu_app import AutonomousSdnController
-from network.config import (
-    DEFAULT_TARGET_SERVER_IP,
-    HOST_WEB1_IP,
-    HOST_A1_IP,
-    WAN2_PATH_B_BW_MBPS,
-    NORMAL_TRAFFIC_RATE_MBPS
-)
 
 
 class TelemetryAccuracyValidator:

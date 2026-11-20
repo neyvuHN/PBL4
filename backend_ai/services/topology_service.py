@@ -9,7 +9,6 @@ import json
 import time
 from typing import Dict, Any, List, Optional, Tuple
 from controller.monitor import ControllerMonitor
-from network.config import DEFAULT_SURGE_HOST_IP, DEFAULT_TARGET_SERVER_IP, SURGE_THRESHOLD_UTILIZATION
 
 
 class TopologyService:
@@ -34,7 +33,8 @@ class TopologyService:
         self.link_profiles: Dict[str, Any] = {}
         self.zones_dict: Dict[str, Any] = {}
         self.last_metadata_load: float = 0.0
-        self.congestion_threshold: float = SURGE_THRESHOLD_UTILIZATION
+        self.congestion_threshold: float = 0.0
+        self.restore_threshold: float = 0.0
 
         # Nạp dữ liệu metadata lần đầu
         self.load_metadata()
@@ -95,21 +95,47 @@ class TopologyService:
                 if "ip" in dev_info:
                     self.devices_by_ip[dev_info["ip"].strip()] = dev_entry
 
-            # Tự động xác định ID của source và target chuẩn từ network/config.py (Tuyệt đối không gán cứng chuỗi fallback)
-            self.default_source_id = None
-            self.default_target_id = None
-            for dev_key, dev_info in self.devices_by_id.items():
-                dev_ip = dev_info.get("ip", "")
-                if dev_ip == DEFAULT_SURGE_HOST_IP:
-                    self.default_source_id = dev_info.get("meta_id", dev_key)
-                elif dev_ip == DEFAULT_TARGET_SERVER_IP:
-                    self.default_target_id = dev_info.get("meta_id", dev_key)
+            # Nạp ngưỡng chính sách điều phối từ metadata (SSOT, Fail-Fast theo Principle VIII & X)
+            if "policy_thresholds" not in self.metadata:
+                raise KeyError("[TopologyService ERROR] 'policy_thresholds' bị thiếu trong metadata (Principle X)")
+            policy_cfg = self.metadata["policy_thresholds"]
+            if "congestion_ratio" not in policy_cfg or "restore_ratio" not in policy_cfg:
+                raise KeyError("[TopologyService ERROR] 'congestion_ratio' hoặc 'restore_ratio' bị thiếu trong 'policy_thresholds'!")
+            self.congestion_threshold = float(policy_cfg["congestion_ratio"])
+            self.restore_threshold = float(policy_cfg["restore_ratio"])
 
             self.last_metadata_load = time.time()
             return True
         except Exception as e:
             print(f"[Topology Service Error] Lỗi đọc topology_metadata.json: {e}")
             return False
+
+    def get_zone(self, node_or_ip: Any) -> str:
+        """
+        Tra cứu phân vùng mạng (Zone) của một thiết bị hoặc địa chỉ IP.
+        Tra cứu động 100% từ cấu hình có thẩm quyền metadata (SSOT),
+        tuyệt đối không hardcode chuỗi IP tĩnh hay tiền tố thiết bị (Principle VIII & X).
+        """
+        s = str(node_or_ip or "").strip()
+        if not s:
+            return "UNKNOWN"
+        # 1. Tra cứu trực tiếp theo ID thiết bị
+        if s in self.devices_by_id:
+            return str(self.devices_by_id[s].get("zone", "UNKNOWN"))
+        # 2. Tra cứu trực tiếp theo địa chỉ IP
+        if s in self.devices_by_ip:
+            return str(self.devices_by_ip[s].get("zone", "UNKNOWN"))
+        # 3. Tra cứu không phân biệt hoa thường theo ID hoặc Label
+        s_lower = s.lower()
+        for k, dev in self.devices_by_id.items():
+            if k.lower() == s_lower or str(dev.get("label", "")).lower() == s_lower:
+                return str(dev.get("zone", "UNKNOWN"))
+        # 4. Tra cứu theo dải subnet prefix từ các IP thiết bị đã biết trong metadata
+        for dev_ip, dev in self.devices_by_ip.items():
+            prefix = dev_ip.rsplit(".", 1)[0] + "."
+            if s.startswith(prefix):
+                return str(dev.get("zone", "UNKNOWN"))
+        return "UNKNOWN"
 
     @staticmethod
     def parse_capacity_mbps(raw_val: Any) -> float:
@@ -768,8 +794,8 @@ class TopologyService:
            discover_transit_paths(source_id, target_id) cho active_path_id hoặc default_path_id.
         Tuân thủ tuyệt đối Nguyên tắc VIII (Zero Mock / No Silent Fallback) và Nguyên tắc XI (Topology-Agnostic).
         """
-        src = source_id or self.default_source_id
-        tgt = target_id or self.default_target_id
+        src = source_id
+        tgt = target_id
 
         # Chuẩn hóa path_id mục tiêu (hỗ trợ cả active_path_id mới và alias active_path cũ)
         req_path_id = active_path_id if active_path_id is not None else (
@@ -781,20 +807,24 @@ class TopologyService:
         topo = self.get_unified_topology(active_path=req_path_id or "DEFAULT")
         active_flows = topo.get("active_flow_paths", [])
 
-        # 1. Tìm flow tương ứng giữa source và target trong luồng hoạt động thời gian thực
+        # 1. Tìm flow tương ứng trong luồng hoạt động thời gian thực
         target_flow = None
-        for flow in active_flows:
-            if flow.get("source") == src and flow.get("target") == tgt:
+        if src and tgt:
+            for flow in active_flows:
+                if flow.get("source") == src and flow.get("target") == tgt:
+                    if req_path_id and str(flow.get("active_path_id", "")).lstrip("s") != req_path_id:
+                        continue
+                    target_flow = flow
+                    break
+        else:
+            # Caller không chỉ định endpoints cụ thể: tìm flow theo req_path_id hoặc lấy live flow đầu tiên
+            for flow in active_flows:
                 if req_path_id and str(flow.get("active_path_id", "")).lstrip("s") != req_path_id:
                     continue
                 target_flow = flow
                 break
-
-        if not target_flow:
-            for flow in active_flows:
-                if flow.get("source") == src and flow.get("target") == tgt:
-                    target_flow = flow
-                    break
+            if not target_flow and active_flows:
+                target_flow = active_flows[0]
 
         if target_flow and target_flow.get("links"):
             # Ánh xạ nhanh thuộc tính của các liên kết
@@ -859,8 +889,8 @@ class TopologyService:
         2. Nếu mạng idle hoặc Controller chưa đẩy luồng: tự động xây dựng từ đồ thị đường đi
            của transit path tương ứng (discover_transit_paths) mà không hardcode node.
         """
-        src = source_id or self.default_source_id
-        tgt = target_id or self.default_target_id
+        src = source_id
+        tgt = target_id
 
         req_path_id = active_path_id if active_path_id is not None else (
             active_path if active_path and active_path != "DEFAULT" else None
@@ -872,18 +902,21 @@ class TopologyService:
         active_flows = topo.get("active_flow_paths", [])
 
         target_flow = None
-        for flow in active_flows:
-            if flow.get("source") == src and flow.get("target") == tgt:
+        if src and tgt:
+            for flow in active_flows:
+                if flow.get("source") == src and flow.get("target") == tgt:
+                    if req_path_id and str(flow.get("active_path_id", "")).lstrip("s") != req_path_id:
+                        continue
+                    target_flow = flow
+                    break
+        else:
+            for flow in active_flows:
                 if req_path_id and str(flow.get("active_path_id", "")).lstrip("s") != req_path_id:
                     continue
                 target_flow = flow
                 break
-
-        if not target_flow:
-            for flow in active_flows:
-                if flow.get("source") == src and flow.get("target") == tgt:
-                    target_flow = flow
-                    break
+            if not target_flow and active_flows:
+                target_flow = active_flows[0]
 
         if target_flow and target_flow.get("links"):
             path_keys = []
@@ -912,6 +945,15 @@ class TopologyService:
                     pair_key = f"{min(u_num, v_num)}-{max(u_num, v_num)}"
                     path_keys.append(pair_key)
             return path_keys
+        elif target_path_info and (target_path_info.get("forward_rules") or target_path_info.get("reverse_rules")):
+            # Fabric Mode: Trích xuất pair_keys từ các liên kết kề của transit switch
+            path_keys_set = set()
+            t_num = self._extract_switch_dpid_num(target_p_id)
+            for r in target_path_info.get("forward_rules", []) + target_path_info.get("reverse_rules", []):
+                d_num = self._extract_switch_dpid_num(r.get("dpid"))
+                if d_num is not None and t_num is not None:
+                    path_keys_set.add(f"{min(d_num, t_num)}-{max(d_num, t_num)}")
+            return sorted(list(path_keys_set))
 
         return []
 
