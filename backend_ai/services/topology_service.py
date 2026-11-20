@@ -885,7 +885,11 @@ class TopologyService:
             if "attached_switch" in dev:
                 return str(dev["attached_switch"]).lstrip("s").strip()
             return str(dev.get("meta_id", ep_str)).lstrip("s").strip()
-        return ep_str.lstrip("s").strip()
+        norm = ep_str.lstrip("s").strip()
+        adj = self._build_switch_adjacency()
+        if norm in adj:
+            return norm
+        return None
 
     def _compute_switch_distance(self, src: str, dst: str, adj: Optional[Dict[str, Dict[str, Dict[str, Any]]]] = None) -> int:
         """Tính khoảng cách số hop ngắn nhất giữa 2 switch qua thuật toán BFS."""
@@ -1118,6 +1122,21 @@ class TopologyService:
             avg_delay = sum(connected_link_delays) / len(connected_link_delays) if connected_link_delays else 0.0
             ospf_cost = (1000.0 / bottleneck_capacity if bottleneck_capacity > 0 else 9999.0) + avg_delay
 
+            # Phân loại quy tắc nắn luồng trên các switch kề transit_id theo cấu trúc fabric
+            fwd_rules = []
+            rev_rules = []
+            for neighbor_id in adj.get(transit_id, {}):
+                n_info = devices.get(neighbor_id, {})
+                rule = {
+                    "dpid": neighbor_id,
+                    "target_port": adj[neighbor_id][transit_id]["out_port"],
+                    "switch_name": n_info.get("label", n_info.get("name", neighbor_id))
+                }
+                if str(n_info.get("type", "")).lower() == "core":
+                    rev_rules.append(rule)
+                else:
+                    fwd_rules.append(rule)
+
             paths[transit_id] = {
                 "path_id": transit_id,
                 "label": transit_info.get("label", f"Transit SW {transit_id}"),
@@ -1125,8 +1144,8 @@ class TopologyService:
                 "capacity_mbps": bottleneck_capacity,
                 "base_delay_ms": round(avg_delay, 1),
                 "ospf_cost": round(ospf_cost, 2),
-                "forward_rules": [],
-                "reverse_rules": [],
+                "forward_rules": fwd_rules,
+                "reverse_rules": rev_rules,
                 "source_sw": None,
                 "target_sw": None
             }
@@ -1149,19 +1168,18 @@ class TopologyService:
 
     def get_path_steering_plan(
         self,
-        # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_TARGET_PATH_DEFAULT]
-        # Mặc định lấy tuyến DEFAULT (OSPF cost thấp nhất). Caller nên truyền target_path_id cụ thể.
-        target_path: str = "DEFAULT",
+        target_path_id: Optional[str] = None,
         source_id: Optional[str] = None,
-        target_id: Optional[str] = None
+        target_id: Optional[str] = None,
+        target_path: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Khám phá động 100% các điểm nắn luồng (Steering Plan) hai chiều từ Topology Metadata.
         Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture):
         Tuyệt đối không hardcode switch DPID hay số hiệu port trong mã nguồn Python.
-        Khi topology thay đổi (thêm switch biên, đổi cổng cắm, đổi số lượng Core, đổi sang topo mới bất kỳ),
-        hàm này tự động phân tích đồ thị liên kết và sinh ra kế hoạch nắn luồng đối xứng hai chiều chính xác.
+        Chấp nhận target_path_id hợp lệ và phân tích kế hoạch nắn luồng đối xứng hai chiều chính xác.
         """
+        raw_target = target_path_id or target_path or ""
         # Nếu caller không truyền source_id/target_id, thử lấy từ active route của Controller
         res_src = source_id
         res_dst = target_id
@@ -1175,20 +1193,16 @@ class TopologyService:
             except Exception as e:
                 print(f"[TopologyService WARNING] Không thể đọc active route: {e}", flush=True)
 
-        # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_SCENARIO_FALLBACK]
-        # Nếu vẫn không có endpoint (ví dụ chạy offline trước Phase 3), tạm thời fallback sang endpoint của kịch bản mặc định.
-        # Sẽ được loại bỏ hoàn toàn khi Phase 3 nâng cấp API routes truyền tham số luồng.
-        if not res_src and hasattr(self, "default_source_id"):
-            res_src = self.default_source_id
-        if not res_dst and hasattr(self, "default_target_id"):
-            res_dst = self.default_target_id
+        # Nếu endpoint không thuộc topology, hủy giá trị để discover_transit_paths chạy chế độ Fabric Discovery
+        if res_src and not self._resolve_switch_for_endpoint(res_src):
+            res_src = None
+        if res_dst and not self._resolve_switch_for_endpoint(res_dst):
+            res_dst = None
 
         transit_discovery = self.discover_transit_paths(source_id=res_src, target_id=res_dst)
         paths = transit_discovery.get("paths", {})
-        sorted_paths = transit_discovery.get("sorted_paths", [])
-        default_path_id = transit_discovery.get("default_path_id")
 
-        if not paths or not default_path_id:
+        if not paths:
             print(f"[TopologyService ERROR] Không thể sinh kế hoạch nắn luồng: không có đường đi khả dụng.", flush=True)
             return {
                 "forward_rules": [],
@@ -1199,35 +1213,18 @@ class TopologyService:
                 "ospf_cost": 9999.0
             }
 
-        target_str = str(target_path).strip()
+        target_str = str(raw_target).strip()
         target_norm = target_str.lstrip("s").strip()
 
-        chosen_path = None
-        if target_str.upper() in ("PRIMARY", "DEFAULT"):
-            # Tuyến mặc định (OSPF cost thấp nhất)
-            chosen_path = paths.get(str(default_path_id))
-        elif target_str.upper() == "BACKUP":
-            # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_BACKUP_PATH_ALIAS]
-            # Giữ tạm ánh xạ chuỗi 'BACKUP' sang tuyến thay thế tốt nhất để tương thích ngược cho caller cũ trước Phase 3.
-            alt_candidates = [p for p in sorted_paths if str(p["path_id"]) != str(default_path_id)]
-            if alt_candidates:
-                chosen_path = alt_candidates[-1] if len(alt_candidates) > 1 else alt_candidates[0]
-        elif target_norm in paths:
-            chosen_path = paths[target_norm]
-        elif target_str in paths:
-            chosen_path = paths[target_str]
+        chosen_path = paths.get(target_str) or paths.get(target_norm)
 
-        # WARNING: HARDCODED / MOCK / FALLBACK - [FALLBACK_TO_FIRST_CANDIDATE_PATH]
-        # Khi target_path không khớp với bất kỳ path_id nào, cảnh báo và fallback về tuyến khả dụng đầu tiên.
-        if not chosen_path and sorted_paths:
+        # Fail-Fast nếu không tìm thấy target_path_id (Nguyên tắc VIII.2 cấm Silent Fallback)
+        if not chosen_path:
             print(
-                f"[TopologyService WARNING] Không tìm thấy path_id tương ứng với '{target_path}'. "
-                f"Fallback về tuyến đầu tiên: '{sorted_paths[0]['path_id']}'.",
+                f"[TopologyService ERROR] Không tìm thấy path_id tương ứng với '{raw_target}' "
+                f"trong các tuyến khả dụng: {list(paths.keys())}.",
                 flush=True
             )
-            chosen_path = sorted_paths[0]
-
-        if not chosen_path:
             return {
                 "forward_rules": [],
                 "reverse_rules": [],
@@ -1245,6 +1242,14 @@ class TopologyService:
             "base_delay_ms": chosen_path.get("base_delay_ms"),
             "ospf_cost": chosen_path.get("ospf_cost")
         }
+
+    def get_total_switch_count(self) -> int:
+        """Đếm động số lượng Switch thực tế trong topology metadata (không hardcode 17)."""
+        devices = self.metadata.get("devices", {})
+        return len([
+            k for k, v in devices.items()
+            if str(v.get("type", "")).lower() not in ("host", "server")
+        ])
 
 
 # Singleton instance sử dụng chung cho toàn backend

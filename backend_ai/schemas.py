@@ -22,10 +22,21 @@ class TelemetryData(BaseModel):
 class ControlRequest(BaseModel):
     """Schema tiếp nhận yêu cầu điều khiển thủ công từ Dashboard Web NOC."""
     action: Optional[str] = Field(None, description="Tên hành động (REROUTE / RESTORE / TOGGLE_SURGE / SET_THRESHOLD)")
+    target_path_id: Optional[str] = Field(None, description="ID tuyến đích muốn bẻ sang (vd: '15', '17', 's102')")
     value: Optional[bool] = Field(None, description="Giá trị bật/tắt (true/false)")
     mode: Optional[str] = Field(None, description="Chế độ vận hành (AUTO_AI / MANUAL / BASELINE_0 / BASELINE_1)")
     policy: Optional[str] = Field(None, description="Chính sách điều phối")
     surge_threshold_ratio: Optional[float] = Field(None, description="Tỷ lệ ngưỡng kích hoạt bẻ tuyến (0.1 - 1.0)")
+
+
+class PathInfo(BaseModel):
+    """Thông tin một tuyến đường trung chuyển được khám phá động từ đồ thị mạng (Zero Hardcoding)."""
+    path_id: str = Field(..., description="ID định danh tuyến (vd: '16', '15', '17', 's101')")
+    label: str = Field(..., description="Tên nhãn tuyến (vd: 'WAN2 (50 Mbps)', 'WAN1 (20 Mbps)')")
+    sublabel: Optional[str] = Field(default="", description="Mô tả phụ của tuyến")
+    capacity_mbps: float = Field(..., description="Băng thông thắt cổ chai danh định (Mbps)")
+    base_delay_ms: float = Field(..., description="Độ trễ danh định cơ sở (ms)")
+    ospf_cost: float = Field(..., description="Chi phí OSPF tĩnh chuẩn hóa")
 
 
 class PredictionResponse(BaseModel):
@@ -66,13 +77,19 @@ class NetworkStatusResponse(BaseModel):
     predicted_bandwidth: float = Field(..., description="Băng thông AI dự báo T+5s (Mbps)")
     latency_ms: float = Field(..., description="Độ trễ RTT đường truyền (ms)")
     packet_loss: float = Field(..., description="Tỷ lệ rơi gói (0.0 - 100.0%)")
-    active_path: str = Field(..., description="Tuyến đường hiện tại (PRIMARY / BACKUP)")
+    active_path_id: Optional[str] = Field(default=None, description="ID tuyến đường hoạt động động (vd: '16', '15', '17')")
+    routing_state: str = Field(default="DEFAULT", description="Trạng thái định tuyến: 'DEFAULT' (tuyến chuẩn Dijkstra) | 'STEERED' (đang bẻ tuyến) | 'IDLE'")
+    available_paths: List[PathInfo] = Field(default=[], description="Danh sách toàn bộ các tuyến trung chuyển khả dụng khám phá từ đồ thị")
+    # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
+    # Giữ tạm các trường cũ để tương thích với Dashboard Web NOC trước Phase 5 (sẽ xóa ở Phase 5).
+    # Tuyệt đối không gán cứng default=50.0/10.0 (vi phạm Principle VIII).
+    active_path: Optional[str] = Field(default="PRIMARY", description="Tuyến đường hiện tại (PRIMARY / BACKUP / path_id)")
+    primary_capacity_mbps: Optional[float] = Field(default=None, description="Dung lượng tuyến chính danh định (Mbps) - legacy UI compat")
+    backup_capacity_mbps: Optional[float] = Field(default=None, description="Dung lượng tuyến thay thế danh định (Mbps) - legacy UI compat")
     mode: str = Field(..., description="Chế độ vận hành (AUTO_AI / MANUAL)")
     surge_active: bool = Field(default=False, description="Cờ trạng thái sinh tải đột biến")
     surge_threshold_ratio: float = Field(..., description="Tỷ lệ ngưỡng kích hoạt hiện tại")
     surge_threshold_mbps: float = Field(..., description="Ngưỡng băng thông kích hoạt hiện tại (Mbps)")
-    primary_capacity_mbps: float = Field(..., description="Dung lượng tuyến chính WAN2 (Mbps)")
-    backup_capacity_mbps: float = Field(..., description="Dung lượng tuyến dự phòng WAN3 (Mbps)")
     top_flows: List[TopFlowInfo] = Field(default=[], description="Danh sách các luồng chiếm nhiều băng thông nhất")
 
 
@@ -132,8 +149,12 @@ class ActiveFlowPath(BaseModel):
     source: str
     target: str
     links: List[Dict[str, str]]
+    routing_state: Optional[str] = "DEFAULT"
+    active_path_id: Optional[str] = None
+    path_nodes: Optional[List[str]] = None
     state: str = "NORMAL"
     highlight_color: str = "#3b82f6"
+    used_flow_rules: Optional[bool] = True
 
 
 class TopologyResponse(BaseModel):

@@ -103,18 +103,18 @@ class TestFlowManagerAndSteering(unittest.TestCase):
     @patch("controller.flow_manager.FlowManager.reroute_path")
     @patch("controller.flow_manager.FlowManager.delete_reroute_path")
     def test_06_apply_path_steering_backup_and_primary(self, mock_delete, mock_reroute):
-        """Kiểm tra điều phối đối xứng hai chiều BACKUP và PRIMARY trong routes.py."""
+        """Kiểm tra điều phối đối xứng hai chiều REROUTE (tuyến ứng viên '17') và RESTORE (tuyến mặc định '16') trong routes.py."""
         mock_reroute.return_value = True
         mock_delete.return_value = True
 
-        # BACKUP (Đối xứng 2 chiều theo flow: Forward Edge A s12 -> WAN + Reverse Core s7, s8 -> WAN = 3 switches)
-        match = {"in_port": 1, "ipv4_src": "10.0.1.1", "ipv4_dst": "10.0.0.1"}
-        ok_backup = apply_path_steering("BACKUP", match_fields=match)
+        # REROUTE sang candidate path '17' (Đối xứng 2 chiều theo flow: Forward Edge A s12 -> WAN + Reverse Core s7, s8 -> WAN = 3 switches)
+        match = {"in_port": 1, "ipv4_src": "10.0.5.10", "ipv4_dst": "10.0.4.11"}
+        ok_backup = apply_path_steering("17", match_fields=match)
         self.assertTrue(ok_backup)
         self.assertEqual(mock_reroute.call_count, 3)
 
-        # PRIMARY (Xóa toàn bộ rule reroute đối xứng ở 3 switches)
-        ok_primary = apply_path_steering("PRIMARY", match_fields=match)
+        # RESTORE về default path '16' (Xóa toàn bộ rule reroute đối xứng ở 3 switches)
+        ok_primary = apply_path_steering("16", match_fields=match)
         self.assertTrue(ok_primary)
         self.assertEqual(mock_delete.call_count, 3)
 

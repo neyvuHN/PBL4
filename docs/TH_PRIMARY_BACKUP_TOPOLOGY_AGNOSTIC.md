@@ -168,28 +168,35 @@ flowchart TD
 
 ---
 
-### Phase 3: Nâng Cấp Bộ Chọn Đường Đa Tuyến & API Điều Phối (`policy.py`, `routes.py`, `schemas.py`)
+### Phase 3: Nâng Cấp Bộ Chọn Đường Đa Tuyến & API Điều Phối (`policy.py`, `routes.py`, `schemas.py`) — [ĐÃ HOÀN THÀNH ✅]
 **Mục tiêu:** Thay thế máy trạng thái 2 nấc (`PRIMARY`/`BACKUP`) bằng bộ chọn đường đa mục tiêu trên $N$ đường.
 > [!IMPORTANT]
 > **Checklist Dọn Dẹp Kế Thừa (Touchpoint Clean-up Checklist)**:
 > Khi triển khai Phase 3, các module sau bắt buộc phải xóa bỏ toàn bộ chuỗi hardcode tương thích ngược ở Phase 2:
 > 1. Trong [`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py): Xóa bỏ nhánh fallback chuỗi `"PRIMARY"` và `"BACKUP"` (`# WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_BACKUP_PATH_ALIAS]`) trong `get_path_steering_plan()`. Hàm này sẽ chỉ chấp nhận `target_path_id` hợp lệ và bắt buộc truyền `source_id`/`target_id`.
-> 2. Trong [`backend_ai/decision/policy.py`](../backend_ai/decision/policy.py) & [`backend_ai/api/routes.py`](../backend_ai/api/routes.py): Thay thế toàn bộ tham số chuỗi `"PRIMARY"` / `"BACKUP"` bằng `target_path_id: str` động.
+> 2. Trong [`backend_ai/decision/policy.py`](../backend_ai/decision/policy.py) & [`backend_ai/api/routes.py`](../backend_ai/api/routes.py): Thay thế toàn bộ tham số chuỗi `"PRIMARY"` / `"BACKUP"` bằng `target_path_id: str` động. (Đã hoàn thành và xác nhận qua bộ test `tests/test_policy_engine.py`).
 
 1. **[`backend_ai/decision/policy.py`](../backend_ai/decision/policy.py)**:
    - Tách rõ trạng thái:
      - `active_path_id`: Định danh tuyến hiện tại (mặc định khởi tạo bằng `default_path_id`).
      - `routing_state`: `"DEFAULT"` (đang ở tuyến mặc định) hoặc `"STEERED"` (đang bẻ tuyến).
    - Khi tải hiện tại hoặc tải AI dự báo trên `active_path_id` vượt ngưỡng `active_path_capacity * surge_threshold_ratio`:
-     - Duyệt tập `candidate_paths` (loại trừ tuyến đang nghẽn), chấm điểm từng tuyến theo thuật toán đang chọn:
-       - Chế độ `AUTO_AI` / `COST_BASED`: Chọn tuyến có $\text{Cost}(p) = \alpha U_p + \beta D'_p + \gamma L_p$ nhỏ nhất.
-       - Chế độ `BASELINE_1`: Chọn tuyến có $U_p$ nhỏ nhất.
-     - Trả về hành động `"REROUTE"` cùng `target_path_id = best_candidate.id`.
+     - Duyệt tập `candidate_paths` (loại trừ tuyến đang nghẽn), chấm điểm từng tuyến theo hàm chi phí đa mục tiêu của thuật toán đề xuất (Multi-Objective Cost):
+       $$\text{Cost}(p) = \alpha U_p + \beta D'_p + \gamma L_p$$
+     - Tuyến có $\text{Cost}(p)$ nhỏ nhất được chọn làm `best_candidate`.
+     - *Lưu ý kiến trúc (Separation of Concerns)*: `policy.py` thuần túy là bộ não điều phối của giải pháp AI đề xuất, **tuyệt đối không nhúng `if-else` các thuật toán đối chứng (Baseline 0, Baseline 1)** vào đây. Các Baseline được chạy độc lập dưới dạng controller riêng (`controller/baseline_controller.py`, `controller/baseline_least_loaded_controller.py`) khi thực hiện các bài đo đạc so sánh (Benchmarking).
+     - Trả về hành động `"REROUTE"` cùng `target_path_id = best_candidate.path_id`.
    - Khi tải giảm xuống dưới ngưỡng an toàn `restore_threshold` và `active_path_id != default_path_id`:
      - Trả về hành động `"RESTORE"` về `target_path_id = default_path_id`.
+
 2. **[`backend_ai/api/routes.py`](../backend_ai/api/routes.py) & [`backend_ai/schemas.py`](../backend_ai/schemas.py)**:
-   - Cập nhật `system_state` lưu `active_path` theo `path_id` động và bổ sung `routing_state` (`"DEFAULT"` | `"STEERED"` | `"IDLE"`), `available_paths` (danh sách toàn bộ các tuyến khám phá được từ đồ thị cùng thông số `capacity_mbps`, `delay_ms`).
-   - Cập nhật hàm `apply_path_steering(target_path_id, source_id=None, target_id=None, match_fields=None)` để truyền rõ ngữ cảnh luồng.
+   - **Giải quyết triệt để vấn đề ở Mục 3.2 (L69–L74)**:
+     - *Trong `schemas.py`*: Xóa bỏ 2 trường dung lượng tĩnh `primary_capacity_mbps` và `backup_capacity_mbps`. Bổ sung trường danh sách đa đường `available_paths: List[PathInfo]` chứa đầy đủ thông tin của $N$ tuyến (ID, nhãn, dung lượng, độ trễ danh định, OSPF cost). Bổ sung `active_path_id: str` và `routing_state: str` (`"DEFAULT"` | `"STEERED"` | `"IDLE"`). Nhờ đó, schema hoạt động chuẩn xác trên MỌI topology bất kỳ (2 đường, 3 đường, 5 đường...) mà không bị ép cứng 2 biến.
+     - *Trong `routes.py`*: Cập nhật biến runtime `system_state` lưu trữ `active_path_id` động và `routing_state`.
+     - Cập nhật hàm điều phối `apply_path_steering(target_path_id, source_id=None, target_id=None, match_fields=None)`:
+       - Nếu `target_path_id == default_path_id`: Tự động suy luận là hành động **RESTORE** $\implies$ Gỡ bỏ các flow bẻ tuyến ưu tiên, trả luồng về đường đi mặc định của Dijkstra.
+       - Nếu `target_path_id != default_path_id`: Tự động suy luận là hành động **REROUTE** $\implies$ Cài đặt cặp FlowMod đối xứng hai chiều dẫn luồng qua tuyến `target_path_id`.
+       - Truyền rõ ngữ cảnh luồng (`match_fields` 5-tuple hoặc cặp `source_id`/`target_id`) để chỉ áp dụng FlowMod lên các switch nằm trên đường đi thực tế của luồng đó.
 
 ---
 
@@ -207,6 +214,8 @@ flowchart TD
 > **Checklist Dọn Dẹp Kế Thừa (Touchpoint Clean-up Checklist)**:
 > 1. Khi Frontend được nâng cấp để hiển thị trạng thái theo `routing_state: "DEFAULT" | "STEERED"` và `active_path_id: str`, xóa bỏ hoàn toàn giá trị trạng thái cũ `"NORMAL_PRIMARY"` và `"REROUTED_BACKUP"` trong `get_unified_topology()` của [`backend_ai/services/topology_service.py`](../backend_ai/services/topology_service.py).
 > 2. Đổi chuẩn trạng thái luồng sang: `state: "DEFAULT_PATH" | "STEERED_PATH"`.
+> 3. Xóa bỏ hoàn toàn 3 trường legacy tương thích ngược (`active_path`, `primary_capacity_mbps`, `backup_capacity_mbps`) trong model `NetworkStatusResponse` của [`backend_ai/schemas.py`](../backend_ai/schemas.py) và response của `get_network_status()` trong [`backend_ai/api/routes.py`](../backend_ai/api/routes.py).
+> 4. Xóa bỏ key runtime legacy `system_state["active_path"]` trong [`backend_ai/api/routes.py`](../backend_ai/api/routes.py).
 
 1. Thay thế các phép kiểm tra cứng `activePath === 'PRIMARY'` / `'BACKUP'` hoặc `node.id.includes('17')` trong các component Frontend bằng dữ liệu động từ API:
    - Sử dụng `routing_state === 'STEERED'` (hoặc `flow.state === 'STEERED_PATH'`) để hiển thị màu cam cảnh báo khi bẻ tuyến và màu xanh khi ở tuyến mặc định (`'DEFAULT'`).

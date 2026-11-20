@@ -289,7 +289,7 @@ class TestTopologyService(unittest.TestCase):
 
         # Kiểm tra get_path_steering_plan trả về rules đối xứng 2 chiều
         # (1 forward rule tại Edge SW A s12, 2 reverse rules tại Core s7 và s8)
-        plan_default = self.service.get_path_steering_plan("DEFAULT")
+        plan_default = self.service.get_path_steering_plan(default_path_id)
         self.assertEqual(plan_default["path_id"], "16")
         self.assertEqual(len(plan_default["forward_rules"]), 1)
         self.assertEqual(plan_default["forward_rules"][0]["dpid"], "12")
@@ -297,11 +297,11 @@ class TestTopologyService(unittest.TestCase):
         rev_dpids = {r["dpid"] for r in plan_default["reverse_rules"]}
         self.assertEqual(rev_dpids, {"7", "8"})
 
-        plan_backup = self.service.get_path_steering_plan("BACKUP")
-        self.assertEqual(plan_backup["path_id"], "17")
-        self.assertEqual(len(plan_backup["forward_rules"]), 1)
-        self.assertEqual(plan_backup["forward_rules"][0]["dpid"], "12")
-        self.assertEqual(len(plan_backup["reverse_rules"]), 2)
+        plan_17 = self.service.get_path_steering_plan("17")
+        self.assertEqual(plan_17["path_id"], "17")
+        self.assertEqual(len(plan_17["forward_rules"]), 1)
+        self.assertEqual(plan_17["forward_rules"][0]["dpid"], "12")
+        self.assertEqual(len(plan_17["reverse_rules"]), 2)
 
         plan_15 = self.service.get_path_steering_plan("15")
         self.assertEqual(plan_15["path_id"], "15")
@@ -476,7 +476,7 @@ class TestTopologyService(unittest.TestCase):
             self.assertIsNone(disc["default_path_id"])
             self.assertEqual(len(disc["sorted_paths"]), 0)
 
-            plan = part_service.get_path_steering_plan(target_path="10", source_id="1", target_id="2")
+            plan = part_service.get_path_steering_plan(target_path_id="10", source_id="1", target_id="2")
             self.assertEqual(plan["forward_rules"], [])
             self.assertEqual(plan["reverse_rules"], [])
             self.assertIsNone(plan["path_id"])
