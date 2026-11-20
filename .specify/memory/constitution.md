@@ -1,11 +1,11 @@
 <!--
 Sync Impact Report
-- Version change: 1.5.0 -> 1.6.0
-- Modified principles:
-  - Core Principles: XI. Topology-Agnostic Zero-Code-Modification Architecture (NON-NEGOTIABLE) — Expanded to strictly ban binary PRIMARY/BACKUP assumptions and mandate dynamic N-path graph discovery for any arbitrary topology.
-- Added sections: None
+- Version change: 1.6.0 -> 1.7.0
+- Modified principles: None
+- Added sections:
+  - Core Principles: XII. Dead Code Elimination & Refactoring Hygiene (NON-NEGOTIABLE) — Mandates the purge of obsolete entities, legacy structures, unused variables, and orphaned code whenever a file is modified.
 - Removed sections: None
-- Follow-up TODOs: Refactor all 28 files across backend_ai, controller, network, frontend, and tests to eliminate PRIMARY/BACKUP hardcoding.
+- Follow-up TODOs: Audit and clean up remaining legacy WAN tracking collections across controller/monitor.py.
 -->
 # PBL4 SDN AI Network Orchestrator Constitution
 
@@ -154,6 +154,16 @@ The entire system (SDN Controller, Telemetry Monitor, AI Prediction Engine, Traf
    If an operator replaces the topology with any arbitrary new topology (changing switch IDs, adding/removing sites, varying the number of WAN/transit paths from 3 to $N$, or altering port allocations), the entire system MUST adapt automatically at runtime based solely on the configuration files. Requiring code changes to support a valid metadata-compliant topology constitutes an immediate critical architectural violation.
 Rationale: Eliminating both hardcoded node/port identifiers and binary `PRIMARY`/`BACKUP` state assumptions transforms the platform from a fixed-scenario prototype into a true universal SDN Orchestrator capable of operating on any network topology.
 
+### XII. Dead Code Elimination & Refactoring Hygiene (NON-NEGOTIABLE)
+Whenever modifying, refactoring, or repairing any file in the repository, developers and AI agents MUST aggressively eliminate obsolete code, abandoned artifacts, and unused structures.
+1. **Immediate Purge of Superseded Logic**:
+   When new logic or algorithms replace legacy architectures (e.g., replacing manual WAN filter sets with topology-agnostic bottleneck metrics), all corresponding dead variables, orphaned lookup sets, deprecated helper functions, and superseded branching conditions MUST be deleted immediately. Leaving zombie logic, commented-out dead code blocks, or unused tracking variables in touched files is strictly prohibited.
+2. **No Orphaned Data Structures or Unused State**:
+   Stateful objects, module-level variables, dictionary caches, and sets that are populated but never read, or whose downstream consumers have been refactored away, MUST be cleaned up. Code MUST NOT execute loops or allocations solely to populate collections that are no longer part of active runtime decisions.
+3. **Holistic Dead Code Impact Verification**:
+   Before removing an obsolete entity, developers MUST verify via full-repo search (`grep`) that no external consumer or test relies on the symbol. If external backward compatibility is required temporarily, it must be annotated explicitly with `# DEPRECATED: TO BE REMOVED - [REASON]` and scheduled for immediate removal.
+Rationale: Dead code causes architectural confusion, misleads future developers and AI agents into believing obsolete paths are active, introduces cognitive bloat, and risks latent bugs when stale structures diverge from live system state.
+
 ## Architectural & Scenario Suite Structure
 
 All orchestration JSON scenarios in `scenarios/` MUST organize into five focused suites:
@@ -196,11 +206,11 @@ the single source of truth for device IDs, IPs, MACs, and nominal link profiles.
 This Constitution supersedes ad-hoc simulation scripts and informal testing practices across the
 repository. All specifications, implementation plans, and code reviews touching `scenarios/`,
 `network/`, `controller/`, or `backend_ai/decision/` MUST explicitly verify compliance with
-Principles I through XI; any temporary deviation MUST be justified in writing within the feature
+Principles I through XII; any temporary deviation MUST be justified in writing within the feature
 plan.
 
 Amendments follow semantic versioning (`MAJOR` for incompatible principle removals or
 redefinitions, `MINOR` for new principles or material expansions, `PATCH` for clarifications) and
 MUST update `Version` and `Last Amended` using `YYYY-MM-DD` dates.
 
-**Version**: 1.6.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-18
+**Version**: 1.7.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-20

@@ -18,8 +18,72 @@ _DPID_BY_HEX: Dict[str, tuple] = {}
 _DPID_BY_INT: Dict[str, tuple] = {}
 _DPID_BY_NAME: Dict[str, tuple] = {}
 _PORT_CAPACITY_MAP: Dict[str, float] = {}
-_WAN_DPIDS: Set[int] = set()
-_WAN_PORT_KEYS: Set[str] = set()
+_METADATA_LOADED: bool = False
+_LOADING_METADATA: bool = False
+
+
+def _parse_dpid(val: Any) -> tuple[str, int, str]:
+    """
+    Chuẩn hóa DPID sang (hex_16, int_id, short_name).
+    Đảm bảo 100% nhất quán cho mọi định dạng input (int datapath, hex string, 's12', '12', 'leaf1').
+    Tra cứu trực tiếp qua topology_metadata.json, triệt tiêu hoàn toàn logic trừ cứng hay ép kiểu int().
+    """
+    if val is None:
+        return "0000000000000000", 0, "s0"
+
+    if not _METADATA_LOADED and not _LOADING_METADATA:
+        _load_dpid_metadata()
+
+    # 1. Trường hợp là số nguyên (Ryu Datapath ID)
+    if isinstance(val, int):
+        if val in _DPID_BY_INT:
+            return _DPID_BY_INT[val]
+        return f"{val:016x}", val, f"s{val}"
+
+    # 2. Trường hợp là chuỗi
+    s = str(val).strip()
+    if "-" in s:
+        s = s.split("-")[0].strip()
+
+    s_clean = s.lower()
+    if s_clean in _DPID_BY_HEX:
+        return _DPID_BY_HEX[s_clean]
+    if s_clean in _DPID_BY_NAME:
+        return _DPID_BY_NAME[s_clean]
+
+    if s_clean.startswith("0x"):
+        try:
+            int_val = int(s_clean, 16)
+            if int_val in _DPID_BY_INT:
+                return _DPID_BY_INT[int_val]
+            return f"{int_val:016x}", int_val, f"s{int_val}"
+        except ValueError as e:
+            logger.warning(f"[DPID Parse Warning] Chuỗi tiền tố 0x không hợp lệ '{s_clean}': {e}")
+
+    if len(s_clean) == 16:
+        try:
+            int_val = int(s_clean, 16)
+            if int_val in _DPID_BY_INT:
+                return _DPID_BY_INT[int_val]
+            return s_clean, int_val, f"s{int_val}"
+        except ValueError as e:
+            logger.warning(f"[DPID Parse Warning] Chuỗi 16 ký tự hex không hợp lệ '{s_clean}': {e}")
+
+    if s.isdigit():
+        int_val = int(s)
+        if int_val in _DPID_BY_INT:
+            return _DPID_BY_INT[int_val]
+        if s in _DPID_BY_NAME:
+            return _DPID_BY_NAME[s]
+        return f"{int_val:016x}", int_val, f"s{int_val}"
+
+    if s_clean.startswith("s") and s_clean[1:].isdigit():
+        if s_clean in _DPID_BY_NAME:
+            return _DPID_BY_NAME[s_clean]
+        num = int(s_clean[1:])
+        return f"{num:016x}", num, f"s{num}"
+
+    return s, 0, f"s_{s}"
 
 
 def _parse_bandwidth_str(val: Any) -> float:
@@ -59,113 +123,149 @@ def _parse_bandwidth_str(val: Any) -> float:
 
 def _load_dpid_metadata() -> None:
     """Tải và khởi tạo bảng tra cứu DPID và Port Capacity từ topology_metadata.json (chỉ tải 1 lần)."""
-    global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME, _PORT_CAPACITY_MAP, _WAN_DPIDS, _WAN_PORT_KEYS
-    if _DPID_BY_HEX and _PORT_CAPACITY_MAP and _WAN_DPIDS:
+    global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME, _PORT_CAPACITY_MAP, _METADATA_LOADED, _LOADING_METADATA
+    if _METADATA_LOADED or _LOADING_METADATA:
         return
 
-    candidates = [
-        os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "backend_ai", "config", "topology_metadata.json")),
-        os.path.normpath(os.path.join(os.getcwd(), "backend_ai", "config", "topology_metadata.json"))
-    ]
-    for p in candidates:
-        if os.path.exists(p):
-            try:
-                with open(p, "r", encoding="utf-8") as f:
-                    meta = json.load(f)
-                for dev_k, dev_v in meta.get("devices", {}).items():
-                    if "dpid" in dev_v:
-                        hex_str = str(dev_v["dpid"]).strip().lower()
-                        int_val = int(hex_str, 16)
-                        sw_name = f"s{dev_k}"
-                        entry = (hex_str, int_val, sw_name)
-                        _DPID_BY_HEX[hex_str] = entry
-                        _DPID_BY_INT[int_val] = entry
-                        _DPID_BY_NAME[sw_name.lower()] = entry
-                        _DPID_BY_NAME[dev_k.lower()] = entry
+    _LOADING_METADATA = True
+    try:
+        candidates = [
+            os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "backend_ai", "config", "topology_metadata.json")),
+            os.path.normpath(os.path.join(os.getcwd(), "backend_ai", "config", "topology_metadata.json"))
+        ]
+        for p in candidates:
+            if os.path.exists(p):
+                try:
+                    with open(p, "r", encoding="utf-8") as f:
+                        meta = json.load(f)
+                    for dev_k, dev_v in meta.get("devices", {}).items():
+                        if "dpid" in dev_v:
+                            hex_str = str(dev_v["dpid"]).strip().lower()
+                            int_val = int(hex_str, 16)
+                            sw_name = f"s{dev_k}"
+                            entry = (hex_str, int_val, sw_name)
+                            _DPID_BY_HEX[hex_str] = entry
+                            _DPID_BY_INT[int_val] = entry
+                            _DPID_BY_NAME[sw_name.lower()] = entry
+                            _DPID_BY_NAME[dev_k.lower()] = entry
 
-                    if dev_v.get("type") == "wan":
-                        sw_clean = str(dev_k).strip().lower().replace("s", "")
-                        if sw_clean.isdigit():
-                            _WAN_DPIDS.add(int(sw_clean))
+                    # Nạp dung lượng băng thông cho từng cổng switch từ links và link_profiles trong topology_metadata.json (Single Source of Truth)
+                    link_profiles = meta.get("link_profiles", {})
+                    for lk in meta.get("links", []):
+                        raw_u = lk.get("src")
+                        raw_v = lk.get("dst")
+                        raw_u_port = lk.get("src_port")
+                        raw_v_port = lk.get("dst_port")
+                        if raw_u is None or raw_v is None or raw_u_port is None or raw_v_port is None:
+                            continue
 
-                # Nạp dung lượng băng thông cho từng cổng switch từ links và link_profiles trong topology_metadata.json (Single Source of Truth)
-                link_profiles = meta.get("link_profiles", {})
-                for lk in meta.get("links", []):
-                    u = int(lk.get("src", 0))
-                    u_port = int(lk.get("src_port", 0))
-                    v = int(lk.get("dst", 0))
-                    v_port = int(lk.get("dst_port", 0))
-                    if not (u and v and u_port and v_port):
-                        continue
+                        try:
+                            u_port = int(raw_u_port)
+                            v_port = int(raw_v_port)
+                        except (ValueError, TypeError) as e:
+                            logger.warning(f"[Metadata Warning] Bỏ qua liên kết có port không hợp lệ: src_port={raw_u_port}, dst_port={raw_v_port} ({e})")
+                            continue
+                        if u_port <= 0 or v_port <= 0:
+                            continue
 
-                    pair_candidates = [
-                        f"{u}-{v}",
-                        f"{v}-{u}",
-                        f"{min(u, v)}-{max(u, v)}"
-                    ]
-                    prof = None
-                    for p_key in pair_candidates:
-                        if p_key in link_profiles:
-                            prof = link_profiles[p_key]
-                            break
+                        hex_u, int_u, name_u = _parse_dpid(raw_u)
+                        hex_v, int_v, name_v = _parse_dpid(raw_v)
+                        raw_u_str = str(raw_u).strip()
+                        raw_v_str = str(raw_v).strip()
+                        name_u_clean = name_u.lower()
+                        name_v_clean = name_v.lower()
 
-                    if prof and "bandwidth" in prof:
-                        bw = _parse_bandwidth_str(prof["bandwidth"])
-                    else:
-                        err_msg = (
-                            f"[Metadata Error] Thiếu cấu hình băng thông trong topology_metadata.json "
-                            f"cho liên kết s{u}-s{v}. Cấm phỏng đoán theo số hiệu switch theo Principle VIII."
-                        )
-                        logger.error(err_msg)
-                        raise KeyError(err_msg)
+                        pair_candidates = [
+                            f"{raw_u_str}-{raw_v_str}",
+                            f"{raw_v_str}-{raw_u_str}",
+                        ]
+                        if int_u > 0 and int_v > 0:
+                            pair_candidates.extend([
+                                f"{int_u}-{int_v}",
+                                f"{int_v}-{int_u}",
+                                f"{min(int_u, int_v)}-{max(int_u, int_v)}"
+                            ])
+                        pair_candidates.extend([
+                            f"{name_u_clean}-{name_v_clean}",
+                            f"{name_v_clean}-{name_u_clean}",
+                            f"{name_u_clean.lstrip('s')}-{name_v_clean.lstrip('s')}",
+                            f"{name_v_clean.lstrip('s')}-{name_u_clean.lstrip('s')}",
+                        ])
 
-                    for prefix in (str(u), f"s{u}", f"{u:016d}", f"{u:016x}"):
-                        _PORT_CAPACITY_MAP[f"{prefix}_{u_port}"] = bw
-                    for prefix in (str(v), f"s{v}", f"{v:016d}", f"{v:016x}"):
-                        _PORT_CAPACITY_MAP[f"{prefix}_{v_port}"] = bw
+                        prof = None
+                        for p_key in pair_candidates:
+                            if p_key in link_profiles:
+                                prof = link_profiles[p_key]
+                                break
 
-                    # Ghi nhận các cổng thuộc phân đoạn WAN để phân lập tắc nghẽn theo Principle VI
-                    if u in _WAN_DPIDS or v in _WAN_DPIDS:
-                        for prefix in (str(u), f"s{u}", f"{u:016d}", f"{u:016x}"):
-                            _WAN_PORT_KEYS.add(f"{prefix}_{u_port}")
-                        for prefix in (str(v), f"s{v}", f"{v:016d}", f"{v:016x}"):
-                            _WAN_PORT_KEYS.add(f"{prefix}_{v_port}")
+                        if prof and "bandwidth" in prof:
+                            bw = _parse_bandwidth_str(prof["bandwidth"])
+                        else:
+                            err_msg = (
+                                f"[Metadata Error] Thiếu cấu hình băng thông trong topology_metadata.json "
+                                f"cho liên kết {name_u}-{name_v}. Cấm phỏng đoán theo số hiệu switch theo Principle VIII."
+                            )
+                            logger.error(err_msg)
+                            raise KeyError(err_msg)
 
-                # Nạp dung lượng băng thông cho các cổng switch kết nối Endpoint (Host, Server, Cloud)
-                for dev_k, dev_v in meta.get("devices", {}).items():
-                    attached_sw = dev_v.get("attached_switch")
-                    attached_port = dev_v.get("attached_port")
-                    if not attached_sw or attached_port is None:
-                        continue
-                    try:
-                        p_num = int(attached_port)
-                    except (ValueError, TypeError) as e:
-                        logger.error(f"[Metadata Error] attached_port không hợp lệ cho thiết bị {dev_k}: {attached_port} ({e})")
-                        continue
+                        u_prefixes = {raw_u_str, name_u_clean, name_u_clean.lstrip("s")}
+                        if int_u > 0:
+                            u_prefixes.update([str(int_u), f"s{int_u}", f"{int_u:016d}", f"{int_u:016x}"])
+                        if hex_u:
+                            u_prefixes.add(hex_u.lower())
+                        for prefix in u_prefixes:
+                            _PORT_CAPACITY_MAP[f"{prefix}_{u_port}"] = bw
 
-                    sw_clean = str(attached_sw).strip().lower().replace("s", "")
-                    if not sw_clean.isdigit():
-                        continue
-                    sw_id = int(sw_clean)
+                        v_prefixes = {raw_v_str, name_v_clean, name_v_clean.lstrip("s")}
+                        if int_v > 0:
+                            v_prefixes.update([str(int_v), f"s{int_v}", f"{int_v:016d}", f"{int_v:016x}"])
+                        if hex_v:
+                            v_prefixes.add(hex_v.lower())
+                        for prefix in v_prefixes:
+                            _PORT_CAPACITY_MAP[f"{prefix}_{v_port}"] = bw
 
-                    # Yêu cầu bắt buộc mọi endpoint device phải có trường bandwidth tường minh trong topology_metadata.json
-                    if "bandwidth" in dev_v:
-                        dev_bw = _parse_bandwidth_str(dev_v["bandwidth"])
-                    else:
-                        err_msg = (
-                            f"[Metadata Error] Thiết bị '{dev_k}' nối vào s{sw_id}:{p_num} thiếu trường 'bandwidth' "
-                            f"trong topology_metadata.json! Bắt buộc khai báo tường minh theo Principle VIII & X (SSOT), "
-                            f"tuyệt đối cấm suy đoán tự động."
-                        )
-                        logger.error(err_msg)
-                        raise KeyError(err_msg)
+                    # Nạp dung lượng băng thông cho các cổng switch kết nối Endpoint (Host, Server, Cloud)
+                    for dev_k, dev_v in meta.get("devices", {}).items():
+                        attached_sw = dev_v.get("attached_switch")
+                        attached_port = dev_v.get("attached_port")
+                        if not attached_sw or attached_port is None:
+                            continue
+                        try:
+                            p_num = int(attached_port)
+                        except (ValueError, TypeError) as e:
+                            logger.error(f"[Metadata Error] attached_port không hợp lệ cho thiết bị {dev_k}: {attached_port} ({e})")
+                            continue
 
-                    for prefix in (str(sw_id), f"s{sw_id}", f"{sw_id:016d}", f"{sw_id:016x}"):
-                        _PORT_CAPACITY_MAP[f"{prefix}_{p_num}"] = dev_bw
+                        hex_sw, int_sw, name_sw = _parse_dpid(attached_sw)
+                        sw_name_clean = name_sw.lower()
 
-                break
-            except Exception as e:
-                logger.error(f"[Metadata Error] Không thể tải topology_metadata.json từ {p}: {e}", exc_info=True)
+                        # Yêu cầu bắt buộc mọi endpoint device phải có trường bandwidth tường minh trong topology_metadata.json
+                        if "bandwidth" in dev_v:
+                            dev_bw = _parse_bandwidth_str(dev_v["bandwidth"])
+                        else:
+                            err_msg = (
+                                f"[Metadata Error] Thiết bị '{dev_k}' nối vào {name_sw}:{p_num} thiếu trường 'bandwidth' "
+                                f"trong topology_metadata.json! Bắt buộc khai báo tường minh theo Principle VIII & X (SSOT), "
+                                f"tuyệt đối cấm suy đoán tự động."
+                            )
+                            logger.error(err_msg)
+                            raise KeyError(err_msg)
+
+                        sw_prefixes = {str(attached_sw).strip().lower(), sw_name_clean, sw_name_clean.lstrip("s")}
+                        if int_sw > 0:
+                            sw_prefixes.update([str(int_sw), f"s{int_sw}", f"{int_sw:016d}", f"{int_sw:016x}"])
+                        if hex_sw:
+                            sw_prefixes.add(hex_sw.lower())
+
+                        for prefix in sw_prefixes:
+                            _PORT_CAPACITY_MAP[f"{prefix}_{p_num}"] = dev_bw
+
+                    _METADATA_LOADED = True
+                    break
+                except Exception as e:
+                    logger.error(f"[Metadata Error] Không thể tải topology_metadata.json từ {p}: {e}", exc_info=True)
+    finally:
+        _LOADING_METADATA = False
 
 
 _load_dpid_metadata()
@@ -198,68 +298,8 @@ class ControllerMonitor:
         self.last_topology_fetch: float = 0.0
         self.topology_cache_ttl: float = 2.0  # Giới hạn gọi REST 2 giây/lần tránh quá tải Controller
 
-    @staticmethod
-    def _parse_dpid(val: Any) -> tuple[str, int, str]:
-        """
-        Chuẩn hóa DPID sang (hex_16, int_id, short_name).
-        Đảm bảo 100% nhất quán cho mọi định dạng input (int datapath, hex string, 's12', '12').
-        Tra cứu trực tiếp qua topology_metadata.json, triệt tiêu hoàn toàn logic trừ cứng 'val - 6'.
-        """
-        if val is None:
-            return "0000000000000000", 0, "s0"
-
-        _load_dpid_metadata()
-
-        # 1. Trường hợp là số nguyên (Ryu Datapath ID)
-        if isinstance(val, int):
-            if val in _DPID_BY_INT:
-                return _DPID_BY_INT[val]
-            return f"{val:016x}", val, f"s{val}"
-
-        # 2. Trường hợp là chuỗi
-        s = str(val).strip()
-        if "-" in s:
-            s = s.split("-")[0].strip()
-
-        s_clean = s.lower()
-        if s_clean in _DPID_BY_HEX:
-            return _DPID_BY_HEX[s_clean]
-        if s_clean in _DPID_BY_NAME:
-            return _DPID_BY_NAME[s_clean]
-
-        if s_clean.startswith("0x"):
-            try:
-                int_val = int(s_clean, 16)
-                if int_val in _DPID_BY_INT:
-                    return _DPID_BY_INT[int_val]
-                return f"{int_val:016x}", int_val, f"s{int_val}"
-            except ValueError as e:
-                logger.warning(f"[DPID Parse Warning] Chuỗi tiền tố 0x không hợp lệ '{s_clean}': {e}")
-
-        if len(s_clean) == 16:
-            try:
-                int_val = int(s_clean, 16)
-                if int_val in _DPID_BY_INT:
-                    return _DPID_BY_INT[int_val]
-                return s_clean, int_val, f"s{int_val}"
-            except ValueError as e:
-                logger.warning(f"[DPID Parse Warning] Chuỗi 16 ký tự hex không hợp lệ '{s_clean}': {e}")
-
-        if s.isdigit():
-            int_val = int(s)
-            if int_val in _DPID_BY_INT:
-                return _DPID_BY_INT[int_val]
-            if s in _DPID_BY_NAME:
-                return _DPID_BY_NAME[s]
-            return f"{int_val:016x}", int_val, f"s{int_val}"
-
-        if s_clean.startswith("s") and s_clean[1:].isdigit():
-            if s_clean in _DPID_BY_NAME:
-                return _DPID_BY_NAME[s_clean]
-            num = int(s_clean[1:])
-            return f"{num:016x}", num, f"s{num}"
-
-        return s, 0, f"s_{s}"
+    # Bí danh staticmethod trỏ trực tiếp tới hàm module-level (SSOT, hỗ trợ ControllerMonitor._parse_dpid và self._parse_dpid)
+    _parse_dpid = staticmethod(_parse_dpid)
 
     def _parse_port(self, val: Any) -> int:
         """Chuẩn hóa Port sang số nguyên (xử lý cả dạng hex '00000001' và decimal int)."""
@@ -656,9 +696,7 @@ class ControllerMonitor:
         total_packets_delta = 0
         total_dropped_cum = 0
         total_packets_cum = 0
-        wan_dropped_delta = 0
-        wan_packets_delta = 0
-        max_wan_loss = 0.0
+        max_active_loss = 0.0
 
         for dpid, port_stats in stats_results:
             if port_stats:
@@ -741,17 +779,9 @@ class ControllerMonitor:
                                 self.port_loss_map[f"{sw_name}_{port_no}"] = port_loss
                                 self.port_loss_map[f"{int_dp}_{port_no}"] = port_loss
 
-                                # Phân lập số liệu các cổng WAN thắt cổ chai theo Principle VI (Scoped Bottleneck Measurement)
-                                is_wan = (
-                                    int_dp in _WAN_DPIDS or
-                                    port_key in _WAN_PORT_KEYS or
-                                    f"{int_dp}_{port_no}" in _WAN_PORT_KEYS
-                                )
-                                if is_wan:
-                                    wan_packets_delta += max(0, p_delta)
-                                    wan_dropped_delta += max(0, d_delta)
-                                    if port_loss > max_wan_loss:
-                                        max_wan_loss = port_loss
+                                # Topology-Agnostic: Ghi nhận tỷ lệ rớt gói cao nhất trên các cổng có phát sinh lưu lượng (Principle VI, VIII, XI)
+                                if (p_delta + d_delta) > 0 and port_loss > max_active_loss:
+                                    max_active_loss = port_loss
 
                                 total_packets_delta += max(0, p_delta)
                                 total_dropped_delta += max(0, d_delta)
@@ -775,16 +805,13 @@ class ControllerMonitor:
         elif active_switch_count == 0:
             self.active_dpids = []
 
-        # Tính tỷ lệ rớt gói (%) theo Principle VI & Principle VIII:
-        # 1. Ưu tiên tính trên phân đoạn WAN thắt cổ chai để tránh bị pha loãng bởi lưu lượng Core/LAN
-        # 2. Khi lưu lượng WAN xuất hiện rớt gói, phản ánh điểm nghẽn cao nhất (max_wan_loss)
-        # 3. Khi không có lưu lượng WAN, tính theo tổng delta các cổng khác
-        # 4. Khi mạng IDLE (delta = 0), trả về 0.0%, tuyệt đối không fallback về bộ đếm tích lũy lịch sử
-        if (wan_packets_delta + wan_dropped_delta) > 0:
-            agg_wan_loss = (wan_dropped_delta / float(wan_packets_delta + wan_dropped_delta)) * 100.0
-            calc_loss = max(max_wan_loss, round(agg_wan_loss, 2))
-        elif (total_packets_delta + total_dropped_delta) > 0:
-            calc_loss = round((total_dropped_delta / float(total_packets_delta + total_dropped_delta)) * 100.0, 2)
+        # Tính tỷ lệ rớt gói (%) theo Principle VI, VIII & XI (Topology-Agnostic Zero-Code-Modification):
+        # 1. Khi có lưu lượng và xuất hiện rớt gói: lấy điểm nghẽn cao nhất (max_active_loss)
+        #    để phản ánh trung thực mắt xích tắc nghẽn, tránh bị pha loãng bởi các cổng không nghẽn.
+        # 2. Khi có lưu lượng nhưng không có cổng nào rớt gói: trả về 0.0%.
+        # 3. Khi mạng IDLE (total delta = 0): trả về 0.0%, tuyệt đối không fallback về bộ đếm tích lũy lịch sử.
+        if (total_packets_delta + total_dropped_delta) > 0:
+            calc_loss = max_active_loss
         else:
             calc_loss = 0.0
 

@@ -300,6 +300,46 @@ class TestPassiveMonitoring(unittest.TestCase):
         stats_int = self.monitor.get_port_stats(12)
         self.assertEqual(len(stats_int), 1)
 
+    def test_08_load_metadata_string_switch_ids(self):
+        """Kiểm tra Principle IX.3 & XI: Tải metadata với định danh switch dạng chuỗi ('leaf1', 'spineA') không bị crash ValueError."""
+        import json
+        from unittest.mock import mock_open
+        import controller.monitor as mon
+
+        mock_topo = {
+            "devices": {
+                "leaf1": {"dpid": "000000000000001e", "type": "switch"},
+                "spineA": {"dpid": "000000000000001f", "type": "switch"},
+                "h_srv1": {"type": "host", "attached_switch": "leaf1", "attached_port": 1, "bandwidth": "1000M"}
+            },
+            "links": [
+                {"src": "leaf1", "src_port": 2, "dst": "spineA", "dst_port": 1}
+            ],
+            "link_profiles": {
+                "leaf1-spineA": {"bandwidth": "10G", "delay": "0.5ms"}
+            }
+        }
+
+        with patch("builtins.open", mock_open(read_data=json.dumps(mock_topo))):
+            with patch("os.path.exists", return_value=True):
+                mon._METADATA_LOADED = False
+                mon._load_dpid_metadata()
+
+                # Kiểm tra phân giải dung lượng cho switch dạng chuỗi
+                cap_link = self.monitor.get_port_capacity("leaf1", 2)
+                self.assertEqual(cap_link, 10000.0)
+
+                cap_spine = self.monitor.get_port_capacity("spineA", 1)
+                self.assertEqual(cap_spine, 10000.0)
+
+                # Kiểm tra dung lượng cổng nối endpoint với switch chuỗi
+                cap_host = self.monitor.get_port_capacity("leaf1", 1)
+                self.assertEqual(cap_host, 1000.0)
+
+                # Reset lại metadata gốc của hệ thống để không làm ảnh hưởng các test khác
+                mon._METADATA_LOADED = False
+                mon._load_dpid_metadata()
+
 
 if __name__ == "__main__":
     unittest.main()

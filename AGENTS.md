@@ -32,6 +32,10 @@ This project integrates **GitHub Spec-Kit** for Spec-Driven Development (SDD) al
     - **No Hardcoded Nodes or Ports**: Never hardcode switch names/DPIDs (`"s12"`, `"s14"`, `"s16"`, `"s17"`) or port numbers (`port=3`, `port=4`) in Python/TypeScript code.
     - **No Binary `PRIMARY` / `BACKUP` Assumptions**: Never hardcode or rely on binary `"PRIMARY"` / `"BACKUP"` path labels, role strings, or 2-state toggle conditions (`if active_path == "PRIMARY"`). Discover all candidate paths ($P_1, \dots, P_N$) dynamically from the topology graph, compute `default_path_id` via weighted Dijkstra, and select alternative paths algorithmically so the system works on ANY arbitrary topology without code modification.
     - **Bidirectional Symmetric Steering**: Dynamically generate both Forward and Reverse OpenFlow rules for any steered path.
+  - **Principle XII (NON-NEGOTIABLE)**: **Dead Code Elimination & Refactoring Hygiene**.
+    - **Immediate Purge of Superseded Logic**: Whenever modifying, refactoring, or repairing a file, all obsolete entities, dead variables, orphaned lookup sets, and unreachable branching conditions replaced by new architectures MUST be completely purged immediately.
+    - **No Orphaned State / Zombie Code**: Module-level variables, sets, and dictionaries that are populated but never read must be deleted; loops must never execute solely to populate dead collections.
+    - **Verification Before Deletion**: Verify across the repository that no external consumer or test relies on the symbol before deletion.
 
 ## Spec-Kit SDD Workflow
 When developing new features, bugfixes, or test suites, follow the Spec-Kit pipeline:

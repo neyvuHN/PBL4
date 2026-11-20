@@ -351,7 +351,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Yêu cầu bắt buộc 100% thiết bị endpoint phải khai báo trường `bandwidth` tường minh trong `topology_metadata.json` theo **Principle X (Single Source of Truth - SSOT)**.
   * Xóa bỏ hoàn toàn nhánh suy đoán `if dev_type ... or sw_type ...` trong `monitor.py`. Nếu một thiết bị thiếu trường `bandwidth`, hàm fail-fast ném ngay ngoại lệ `KeyError` và ghi log `ERROR`, triệt tiêu hoàn toàn mọi logic phỏng đoán còn sót lại.
 
-##### 1.12. Vi phạm Principle IX.3 & XI: Ép Kiểu `int(lk.get('src'))` Gây Crash `ValueError` Với Định Danh Switch Dạng Chuỗi [NEW]
+##### 1.12. Vi phạm Principle IX.3 & XI: Ép Kiểu `int(lk.get('src'))` Gây Crash `ValueError` Với Định Danh Switch Dạng Chuỗi (done)
 * **Vị trí vi phạm:** [monitor.py#L94-L97](file:///home/pbl4/PBL4/controller/monitor.py#L94-L97)
 * **Đoạn mã vi phạm:**
   ```python
@@ -364,9 +364,9 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Khi nạp cấu hình liên kết từ `topology_metadata.json`, code trực tiếp gọi `int(lk.get("src", 0))` và `int(lk.get("dst", 0))`.
   * Nếu Topology mới sử dụng định danh switch dạng chuỗi ký tự (ví dụ `"leaf1"`, `"spineA"`, `"s101"`), lệnh `int()` sẽ lập tức ném ngoại lệ `ValueError: invalid literal for int() with base 10: 'leaf1'`.
   * Vi phạm trực tiếp **Principle IX.3 (Type & DPID Polymorphism Normalization)** và **Principle XI (Topology-Agnostic Zero-Code-Modification)**.
-* **Phương án khắc phục:** Chuẩn hóa toàn bộ DPID nguồn và đích qua hàm chuẩn hóa đa hình `ControllerMonitor._parse_dpid()` thay vì ép kiểu `int()` trực tiếp.
+* **Phương án khắc phục (Đã hoàn thành):** Chuẩn hóa toàn bộ DPID nguồn và đích qua hàm chuẩn hóa đa hình `_parse_dpid()` thay vì ép kiểu `int()` trực tiếp; hỗ trợ tra cứu đa hình `pair_candidates` theo cả raw string, số nguyên và tên chuẩn hóa, đồng thời nạp linh hoạt cho cả liên kết switch-switch lẫn switch-endpoint. Đã kiểm thử thành công qua test case `test_08_load_metadata_string_switch_ids`.
 
-##### 1.13. Vi phạm Principle VIII.1 & II: Vòng Lặp Đọc Đĩa Vô Hạn Do Điều Kiện Cache Phụ Thuộc Cứng Vào `_WAN_DPIDS` [NEW]
+##### 1.13. Vi phạm Principle VIII.1 & II: Vòng Lặp Đọc Đĩa Vô Hạn Do Điều Kiện Cache Phụ Thuộc Cứng Vào `_WAN_DPIDS` (done)
 * **Vị trí vi phạm:** [monitor.py#L63-L89](file:///home/pbl4/PBL4/controller/monitor.py#L63-L89)
 * **Đoạn mã vi phạm:**
   ```python
@@ -384,7 +384,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Nếu một Topology hoàn toàn mới không định nghĩa switch nào có thuộc tính `type == "wan"` (ví dụ mạng Data Center Leaf-Spine hoặc Enterprise Campus):
     `_WAN_DPIDS` sẽ vĩnh viễn rỗng (`set()`).
   * Hậu quả: Điều kiện cache luôn trả về `False`, khiến `ControllerMonitor` phải **đọc và parse lại toàn bộ file JSON từ đĩa cứng ở mỗi chu kỳ gọi hàm**, gây nghẽn I/O và suy giảm hiệu năng nghiêm trọng.
-* **Phương án khắc phục:** Tách cờ `_METADATA_LOADED: bool` riêng biệt để xác nhận trạng thái nạp metadata thành công, không phụ thuộc vào việc topology có switch mang nhãn `"wan"` hay không.
+* **Phương án khắc phục (Đã hoàn thành):** Tách cờ `_METADATA_LOADED: bool` riêng biệt để xác nhận trạng thái nạp metadata thành công, không phụ thuộc vào việc topology có switch mang nhãn `"wan"` hay không. Đồng thời tái cấu trúc bộ đếm loss tổng thể sang mô hình Topology-Agnostic Max-Active-Loss (`max_active_loss`), loại bỏ phụ thuộc vào nhãn WAN khi tính packet loss toàn mạng.
 
 ---
 
