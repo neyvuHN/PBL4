@@ -101,8 +101,8 @@ HOST_H3_IP = DEFAULT_TARGET_SERVER_IP    # "10.0.4.11" (trước đây là 10.0.
 # ==============================================================================
 # Băng thông các tuyến WAN chuẩn hóa theo topo_v1.py
 WAN1_PATH_A_BW_MBPS = 20.0     # Đường WAN 1 (Switch s15) - 20 Mbps / 20ms
-WAN2_PATH_B_BW_MBPS = 50.0     # Đường WAN 2 (Switch s16) - 50 Mbps / 10ms (Tuyến chính Primary)
-WAN3_BACKUP_BW_MBPS = 10.0     # Đường WAN 3 (Switch s17) - 10 Mbps / 30ms (Tuyến dự phòng Backup)
+WAN2_PATH_B_BW_MBPS = 50.0     # Đường WAN 2 (Switch s16) - 50 Mbps / 10ms
+WAN3_PATH_C_BW_MBPS = 10.0     # Đường WAN 3 (Switch s17) - 10 Mbps / 30ms
 
 # Băng thông chuẩn của tuyến chính
 DEFAULT_LINK_BANDWIDTH_MBPS = WAN2_PATH_B_BW_MBPS  # 50.0 Mbps
@@ -126,22 +126,9 @@ EDGE_A_WAN1_PORT = 2       # Nối WAN1 s15 (Path A: 20M)
 EDGE_A_WAN2_PORT = 3       # Nối WAN2 s16 (Path B: 50M)
 EDGE_A_WAN3_PORT = 4       # Nối WAN3 s17 (Path C: 10M)
 
-# WARNING: DEPRECATED ALIASES - Tuân thủ Principle XI: Cấm hardcode cổng/tuyến trong logic điều phối.
-# Các hằng số dưới đây chỉ được giữ tạm để tương thích ngược cho các đoạn mã legacy.
-# Mọi logic điều phối mới BẮT BUỘC khám phá cổng động từ topology_metadata.json (Zero Hardcoding).
-PRIMARY_PATH_PORT = EDGE_A_WAN2_PORT  # Cổng 3 (WAN2 s16)
-BACKUP_PATH_PORT = EDGE_A_WAN3_PORT   # Cổng 4 (WAN3 s17)
-
 # ==============================================================================
 # 6. ĐỊNH DANH THIẾT BỊ VÀ PHÂN VÙNG MẠNG (TOPOLOGY TRUTHFULNESS & ZONE MAPPING)
 # ==============================================================================
-# Tên thiết bị Switch theo topo_v1.py và topology_metadata.json
-# WARNING: DEPRECATED ALIASES - Không dùng để phân biệt nhị phân PRIMARY/BACKUP trong logic điều phối.
-PRIMARY_WAN_SWITCH = "s16"    # WAN2 (50 Mbps)
-BACKUP_WAN_SWITCH = "s17"     # WAN3 (10 Mbps)
-PATH_A_WAN_SWITCH = "s15"     # WAN1 (20 Mbps)
-EDGE_SWITCH_A = "s12"         # Edge Switch A (Remote Site A Gateway)
-EDGE_SWITCH_B = "s14"         # Edge Switch B (Remote Site B Gateway) - s14 is SDN Edge SW B, s13 is Access SW B
 
 # URL kết nối Backend AI Service (cho phép ghi đè qua biến môi trường)
 BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000")

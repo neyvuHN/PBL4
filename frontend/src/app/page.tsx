@@ -11,7 +11,7 @@ import { DeviceInventoryView } from '@/components/DeviceInventoryView';
 import { AiPredictionView } from '@/components/AiPredictionView';
 import { TrafficEngineeringView } from '@/components/TrafficEngineeringView';
 import { SettingsModal } from '@/components/SettingsModal';
-import { NetworkMetric, LogEntry, RoutingPath, PolicyMode, ActivePolicy, NetworkDataSource } from '@/lib/simulator';
+import { NetworkMetric, LogEntry, RoutingPath, PolicyMode, ActivePolicy, NetworkDataSource, PathInfo } from '@/lib/simulator';
 import { TopologyData } from '@/lib/defaultTopology';
 import { NETWORK_DEFAULTS } from '@/lib/constants';
 import { AlertTriangle, WifiOff, ServerOff } from 'lucide-react';
@@ -21,6 +21,11 @@ interface NetworkState {
   logs: LogEntry[];
   isSpikeActive: boolean;
   activePath: RoutingPath;
+  activePathId?: string;
+  routingState?: string;
+  availablePaths?: PathInfo[];
+  capacity?: number;
+  activePathCapacity?: number;
   mode: PolicyMode;
   activePolicy: ActivePolicy;
   primaryCapacity: number;
@@ -103,11 +108,11 @@ export default function Home() {
     fetchState();
   };
 
-  const handleExecutePolicy = async (policy: ActivePolicy) => {
+  const handleExecutePolicy = async (policy: ActivePolicy, pathId?: string) => {
     await fetch('/api/network', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'execute_policy', policy }),
+      body: JSON.stringify({ action: 'execute_policy', policy, target_path_id: pathId }),
     });
     fetchState();
   };
@@ -136,6 +141,7 @@ export default function Home() {
     predictedBandwidth: 0.0,
     latency: 0,
     packetLoss: 0.0,
+    pathLoad: 0,
     primaryPathLoad: 0,
     backupPathLoad: 0,
     isReal: false,
@@ -203,13 +209,15 @@ export default function Home() {
         <div className="space-y-6">
           <MetricsCards
             currentMetric={latestMetric}
-            capacity={state.activePath === 'PRIMARY' ? state.primaryCapacity : state.backupCapacity}
-            threshold={state.congestionThresholdMbps ?? (state.primaryCapacity * (state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO))}
+            capacity={state.capacity ?? state.activePathCapacity ?? (state.activePath === 'PRIMARY' ? state.primaryCapacity : state.backupCapacity)}
+            threshold={state.congestionThresholdMbps ?? ((state.capacity ?? state.primaryCapacity) * (state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO))}
           />
 
           <div className="w-full h-[460px]">
             <TopologyCanvas
               activePath={state.activePath}
+              activePathId={state.activePathId}
+              routingState={state.routingState}
               activePolicy={state.activePolicy}
               primaryLoad={latestMetric.primaryPathLoad}
               backupLoad={latestMetric.backupPathLoad}
@@ -224,7 +232,7 @@ export default function Home() {
           <div className="w-full h-[360px]">
             <TrafficChart
               history={state.history}
-              threshold={state.congestionThresholdMbps ?? (state.primaryCapacity * (state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO))}
+              threshold={state.congestionThresholdMbps ?? ((state.capacity ?? state.primaryCapacity) * (state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO))}
             />
           </div>
 
@@ -238,6 +246,8 @@ export default function Home() {
           <div className="h-[520px]">
             <TopologyCanvas
               activePath={state.activePath}
+              activePathId={state.activePathId}
+              routingState={state.routingState}
               activePolicy={state.activePolicy}
               primaryLoad={latestMetric.primaryPathLoad}
               backupLoad={latestMetric.backupPathLoad}
@@ -251,12 +261,16 @@ export default function Home() {
 
           <DeviceHeatmap
             activePath={state.activePath}
+            activePathId={state.activePathId}
+            routingState={state.routingState}
             isSpikeActive={state.isSpikeActive}
             bandwidth={latestMetric.actualBandwidth}
           />
 
           <DeviceInventoryView
             activePath={state.activePath}
+            activePathId={state.activePathId}
+            routingState={state.routingState}
             isSpikeActive={state.isSpikeActive}
             bandwidth={latestMetric.actualBandwidth}
           />
@@ -281,7 +295,11 @@ export default function Home() {
           mode={state.mode}
           activePolicy={state.activePolicy}
           activePath={state.activePath}
+          activePathId={state.activePathId}
+          routingState={state.routingState}
+          availablePaths={state.availablePaths}
           bandwidth={latestMetric.actualBandwidth}
+          capacity={state.capacity ?? state.activePathCapacity ?? state.primaryCapacity}
           primaryCapacity={state.primaryCapacity}
           backupCapacity={state.backupCapacity}
           onToggleSpike={handleToggleSpike}

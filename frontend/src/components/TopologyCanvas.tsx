@@ -13,10 +13,12 @@ import {
 import { Maximize2, Minimize2, Layers, Zap, AlertTriangle, ShieldCheck, RefreshCw } from 'lucide-react';
 
 interface TopologyCanvasProps {
-  activePath: RoutingPath;
+  activePath?: RoutingPath | string;
+  activePathId?: string;
+  routingState?: string;
   activePolicy: ActivePolicy;
-  primaryLoad: number;
-  backupLoad: number;
+  primaryLoad?: number;
+  backupLoad?: number;
   bandwidth: number;
   predictedBandwidth?: number;
   isSpikeActive?: boolean;
@@ -448,7 +450,9 @@ export function computeDynamicLayout(
 }
 
 export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
-  activePath,
+  activePath = 'PRIMARY',
+  activePathId,
+  routingState,
   activePolicy,
   primaryLoad,
   backupLoad,
@@ -462,7 +466,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
 
   // Local state lưu trữ dữ liệu đồ thị động
   const [internalTopology, setInternalTopology] = useState<TopologyData>(() =>
-    getDefaultTopology(activePath)
+    getDefaultTopology(activePathId || activePath)
   );
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hoveredNode, setHoveredNode] = useState<HoverInfo | null>(null);
@@ -527,20 +531,20 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
   const { positionedNodes, renderedZones } = useMemo(() => {
     const rawNodes = internalTopology.nodes && internalTopology.nodes.length > 0
       ? internalTopology.nodes
-      : getDefaultTopology(activePath).nodes;
+      : getDefaultTopology(activePathId || activePath).nodes;
 
     const rawZones = internalTopology.zones && internalTopology.zones.length > 0
       ? internalTopology.zones
-      : getDefaultTopology(activePath).zones;
+      : getDefaultTopology(activePathId || activePath).zones;
 
     return computeDynamicLayout(rawNodes, rawZones, 1000, 600, isLightMode);
-  }, [internalTopology, activePath, isLightMode]);
+  }, [internalTopology, activePathId, activePath, isLightMode]);
 
   const currentLinks: TopologyLink[] = useMemo(() => {
     return internalTopology.links && internalTopology.links.length > 0
       ? internalTopology.links
-      : getDefaultTopology(activePath).links;
-  }, [internalTopology, activePath]);
+      : getDefaultTopology(activePathId || activePath).links;
+  }, [internalTopology, activePathId, activePath]);
 
   const activeFlowPaths: ActiveFlowPath[] = useMemo(() => {
     if (Array.isArray(internalTopology.active_flow_paths)) {
@@ -886,11 +890,12 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           const currentX = pFrom.x + (pTo.x - pFrom.x) * stepFraction;
           const currentY = pFrom.y + (pTo.y - pFrom.y) * stepFraction;
 
-          const particleColor = flow.state === 'REROUTED_BACKUP'
+          const isFlowSteered = flow.state === 'STEERED_PATH' || flow.routing_state === 'STEERED' || flow.state === 'REROUTED_BACKUP';
+          const particleColor = isFlowSteered
             ? '#f59e0b'
             : flow.state === 'CONGESTED'
             ? '#ef4444'
-            : '#3b82f6';
+            : (flow.highlight_color || '#3b82f6');
 
           // Vẽ đuôi vệt sáng chỉ rõ hướng chuyển động
           const dx = pTo.x - pFrom.x;
@@ -956,16 +961,19 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           strokeColor = isLightMode ? '#047857' : '#10b981';
         } else if (node.type === 'wan') {
           radius = 10;
-          const isSelected =
+          const isTraversed = activeFlowPaths.some(f => (f.path_nodes || []).includes(node.id));
+          const isSteered = activeFlowPaths.some(f => f.state === 'STEERED_PATH' || f.routing_state === 'STEERED') || routingState === 'STEERED' || activePath === 'BACKUP';
+          const isSelected = isTraversed || (activePathId ? (node.id === activePathId || node.id === `s${activePathId}`) : (
             (activePath === 'BACKUP' && node.id.includes('17')) ||
-            (activePath === 'PRIMARY' && (node.id.includes('16') || node.id.includes('15')));
+            (activePath === 'PRIMARY' && (node.id.includes('16') || node.id.includes('15')))
+          ));
           fillColor = isSelected
-            ? activePath === 'BACKUP'
+            ? isSteered
               ? (isLightMode ? '#d97706' : '#78350f')
               : (isLightMode ? '#2563eb' : '#1e3a8a')
             : (isLightMode ? '#64748b' : '#1e293b');
           strokeColor = isSelected
-            ? activePath === 'BACKUP'
+            ? isSteered
               ? (isLightMode ? '#b45309' : '#f59e0b')
               : (isLightMode ? '#1d4ed8' : '#3b82f6')
             : (isLightMode ? '#475569' : '#475569');
@@ -1046,6 +1054,8 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
     currentLinks,
     activeFlowPaths,
     activePath,
+    activePathId,
+    routingState,
     bandwidth,
     isSpikeActive,
     hoveredNode,

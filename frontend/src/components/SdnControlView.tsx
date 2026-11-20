@@ -8,7 +8,9 @@ interface SdnControlViewProps {
   isSpikeActive: boolean;
   mode: PolicyMode;
   activePolicy: ActivePolicy;
-  activePath: RoutingPath;
+  activePath?: RoutingPath | string;
+  activePathId?: string;
+  routingState?: string;
   onToggleSpike: (val: boolean) => void;
   onSetMode: (mode: PolicyMode) => void;
   onExecutePolicy: (policy: ActivePolicy) => void;
@@ -18,14 +20,17 @@ export const SdnControlView: React.FC<SdnControlViewProps> = ({
   isSpikeActive,
   mode,
   activePolicy,
-  activePath,
+  activePath = 'PRIMARY',
+  activePathId,
+  routingState = 'DEFAULT',
   onToggleSpike,
   onSetMode,
   onExecutePolicy,
 }) => {
+  const isSteered = routingState === 'STEERED' || activePath === 'BACKUP';
   const openflowRules = [
     { priority: 65535, match: 'eth_type=0x0806 (ARP)', action: 'FLOOD / NORMAL', table: 0, status: 'Active' },
-    { priority: 100, match: `in_port=1, ip_dst=10.0.4.13`, action: activePath === 'BACKUP' ? 'OUTPUT: Port 3 (S17 WAN3 Backup)' : 'OUTPUT: Port 2 (S16 WAN2 Path B)', table: 0, status: 'Active' },
+    { priority: 100, match: `in_port=1, ip_dst=10.0.4.13`, action: isSteered ? `OUTPUT: Dynamic Path (${activePathId || 'Steered Alternative'})` : `OUTPUT: Default Path (${activePathId || 'Dijkstra'})`, table: 0, status: 'Active' },
     { priority: 90, match: 'ip_proto=6 (TCP), tp_dst=80', action: activePolicy === 'QOS_SCALE' ? 'SET_QUEUE: 1 (150Mbps Max)' : 'NORMAL', table: 0, status: 'Active' },
     { priority: 10, match: 'ethernet (Any)', action: 'CONTROLLER: PacketIn (Ryu)', table: 0, status: 'Active' },
   ];
@@ -49,7 +54,7 @@ export const SdnControlView: React.FC<SdnControlViewProps> = ({
             Controller Status: <strong className="text-emerald-400">Ryu 4.34 Active</strong>
           </div>
           <div className="px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/30 text-blue-300 text-xs font-mono">
-            Active Path: <strong className={activePath === 'PRIMARY' ? 'text-blue-400' : 'text-amber-400'}>{activePath} WAN</strong>
+            Active Path: <strong className={isSteered ? 'text-amber-400' : 'text-blue-400'}>{activePathId || activePath} ({isSteered ? 'STEERED' : 'DEFAULT'})</strong>
           </div>
         </div>
       </div>

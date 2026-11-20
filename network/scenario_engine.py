@@ -429,12 +429,6 @@ class ScenarioEngine:
         # Xác định tuyến đường động nếu chưa chỉ định rõ
         if not active_path:
             active_path_id = self._determine_active_path(current_bw)
-        elif active_path in ("PRIMARY", "DEFAULT"):
-            active_path_id = self.default_path_id
-        elif active_path == "BACKUP":
-            # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_BACKUP_PATH_ALIAS]
-            alts = [str(p["path_id"]) for p in self.available_paths if str(p.get("path_id")) != self.default_path_id]
-            active_path_id = alts[0] if alts else self.default_path_id
         else:
             active_path_id = str(active_path)
 
@@ -471,9 +465,7 @@ class ScenarioEngine:
 
         down_links = [[u, v] for u, v in self.modified_links]
 
-        # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
         is_default_path = (active_path_id == self.default_path_id)
-        legacy_active_path = "IDLE" if active_path_id == "IDLE" else ("PRIMARY" if is_default_path else "BACKUP")
         routing_state = "IDLE" if active_path_id == "IDLE" else ("DEFAULT" if is_default_path else "STEERED")
 
         try:
@@ -485,7 +477,6 @@ class ScenarioEngine:
                 "packet_loss": loss,
                 "active_path_id": active_path_id,
                 "routing_state": routing_state,
-                "active_path": legacy_active_path,
                 "active_flows": active_flows,
                 "down_links": down_links
             }).encode('utf-8')
@@ -706,8 +697,6 @@ class ScenarioEngine:
                     "packet_loss": 0.0,
                     "active_path_id": self.default_path_id or "NONE",
                     "routing_state": "DEFAULT",
-                    # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
-                    "active_path": "PRIMARY",
                     "active_flows": [],
                     "down_links": []
                 }).encode('utf-8')

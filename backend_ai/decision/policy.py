@@ -73,9 +73,6 @@ class AutonomousPolicyEngine:
         live_metrics: Optional[Dict[str, Any]] = None
     ) -> float:
         """
-        Đánh giá ngưỡng tải và trả về hành động điều khiển:
-        - "REROUTE": Nếu predicted_bw hoặc current_bw >= 42.5 Mbps (85% của tuyến 50M) và đang ở đường PRIMARY.
-        - "RESTORE": Nếu băng thông giảm an toàn (< 30.0 Mbps) và đang ở đường BACKUP.
         Tính toán hàm chi phí tổng hợp đa mục tiêu (Multi-Objective Cost):
         Cost(p) = alpha * U_p + beta * D'_p + gamma * L_p
         """

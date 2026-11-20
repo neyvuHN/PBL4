@@ -6,8 +6,9 @@ export interface NetworkMetric {
   predictedBandwidth: number; // Mbps at T+5s
   latency: number; // ms
   packetLoss: number; // %
-  primaryPathLoad: number; // %
-  backupPathLoad: number; // %
+  pathLoad: number; // %
+  primaryPathLoad?: number; // legacy compat
+  backupPathLoad?: number; // legacy compat
   isReal?: boolean;
 }
 
@@ -19,7 +20,16 @@ export interface LogEntry {
   details?: string;
 }
 
-export type RoutingPath = 'PRIMARY' | 'BACKUP';
+export interface PathInfo {
+  path_id: string;
+  label: string;
+  sublabel?: string;
+  capacity_mbps: number;
+  base_delay_ms: number;
+  ospf_cost: number;
+}
+
+export type RoutingPath = 'PRIMARY' | 'BACKUP' | string;
 export type PolicyMode = 'AUTO_AI' | 'MANUAL';
 export type ActivePolicy = 'NORMAL' | 'REROUTE' | 'QOS_SCALE';
 export type NetworkDataSource = 'LIVE_SDN' | 'BACKEND_NO_CONTROLLER' | 'OFFLINE_FALLBACK';
@@ -36,6 +46,10 @@ class NetworkTelemetryStore {
   private logs: LogEntry[] = [];
   private isSpikeActive: boolean = false;
   private activePath: RoutingPath = 'PRIMARY';
+  private activePathId: string = 'DEFAULT';
+  private routingState: 'DEFAULT' | 'STEERED' | 'IDLE' | string = 'DEFAULT';
+  private availablePaths: PathInfo[] = [];
+  private activePathCapacity: number = NETWORK_DEFAULTS.DEFAULT_CAPACITY_MBPS;
   private mode: PolicyMode = 'AUTO_AI';
   private activePolicy: ActivePolicy = 'NORMAL';
   private primaryCapacity: number = NETWORK_DEFAULTS.PRIMARY_CAPACITY_MBPS; // 50M (WAN2 s16)
@@ -63,28 +77,32 @@ class NetworkTelemetryStore {
     return this.history[this.history.length - 1] || null;
   }
 
-  public executePolicy(policy: ActivePolicy, reason?: string) {
+  public executePolicy(policy: ActivePolicy, reason?: string, targetPathId?: string) {
     this.activePolicy = policy;
     if (policy === 'REROUTE') {
       this.activePath = 'BACKUP';
+      this.routingState = 'STEERED';
+      if (targetPathId) this.activePathId = targetPathId;
       this.addLog(
         'ORCHESTRATE',
-        'ĐIỀU PHỐI TUYẾN DỰ PHÒNG (REROUTE)',
-        reason || 'Đã nắn luồng dữ liệu sang tuyến dự phòng WAN3 s17 (Port 4).'
+        'ĐIỀU PHỐI BẺ TUYẾN (REROUTE)',
+        reason || `Đã chuyển luồng dữ liệu sang tuyến thay thế [${this.activePathId}].`
       );
     } else if (policy === 'QOS_SCALE') {
       this.activePath = 'PRIMARY';
       this.addLog(
         'ORCHESTRATE',
         'ĐIỀU PHỐI QoS (BANDWIDTH SHAPING)',
-        reason || 'Đã áp dụng chính sách điều tiết QoS hàng đợi trên tuyến WAN2 s16.'
+        reason || 'Đã áp dụng chính sách điều tiết QoS hàng đợi trên tuyến mạng.'
       );
     } else {
       this.activePath = 'PRIMARY';
+      this.routingState = 'DEFAULT';
+      if (targetPathId) this.activePathId = targetPathId;
       this.addLog(
         'INFO',
-        'KHÔI PHỤC TUYẾN CHÍNH (RESTORE)',
-        reason || 'Khôi phục luồng dữ liệu về tuyến chính WAN2 s16 (Port 3).'
+        'KHÔI PHỤC TUYẾN MẶC ĐỊNH (RESTORE)',
+        reason || `Khôi phục luồng dữ liệu về tuyến mặc định [${this.activePathId}].`
       );
     }
   }
@@ -144,7 +162,11 @@ class NetworkTelemetryStore {
     predicted_bandwidth: number;
     latency_ms: number;
     packet_loss: number;
-    active_path: 'PRIMARY' | 'BACKUP' | string;
+    active_path_id?: string;
+    routing_state?: 'DEFAULT' | 'STEERED' | 'IDLE' | string;
+    available_paths?: PathInfo[];
+    active_path_capacity_mbps?: number;
+    active_path?: 'PRIMARY' | 'BACKUP' | string;
     mode: 'AUTO_AI' | 'MANUAL' | string;
     surge_active: boolean;
     surge_threshold_ratio?: number;
@@ -165,13 +187,32 @@ class NetworkTelemetryStore {
       ? `Đã kết nối Ryu Controller (${this.activeSwitches} Switch OpenFlow online)`
       : 'Backend online nhưng chưa kết nối được Ryu Controller (cổng 8080)';
 
-    this.activePath = real.active_path === 'BACKUP' ? 'BACKUP' : 'PRIMARY';
+    if (real.available_paths && Array.isArray(real.available_paths)) {
+      this.availablePaths = real.available_paths;
+    }
+
+    if (real.active_path_id) {
+      this.activePathId = real.active_path_id;
+    }
+    if (real.routing_state) {
+      this.routingState = real.routing_state;
+    } else if (real.active_path === 'BACKUP') {
+      this.routingState = 'STEERED';
+    } else {
+      this.routingState = 'DEFAULT';
+    }
+
+    this.activePath = this.routingState === 'STEERED' ? 'BACKUP' : 'PRIMARY';
     this.isSpikeActive = Boolean(real.surge_active);
     if (real.mode === 'AUTO_AI' || real.mode === 'MANUAL') {
       this.mode = real.mode;
     }
-    if (typeof real.primary_capacity_mbps === 'number' && real.primary_capacity_mbps > 0) {
+    if (typeof real.active_path_capacity_mbps === 'number' && real.active_path_capacity_mbps > 0) {
+      this.activePathCapacity = real.active_path_capacity_mbps;
+      this.primaryCapacity = real.active_path_capacity_mbps;
+    } else if (typeof real.primary_capacity_mbps === 'number' && real.primary_capacity_mbps > 0) {
       this.primaryCapacity = real.primary_capacity_mbps;
+      this.activePathCapacity = real.primary_capacity_mbps;
     }
     if (typeof real.backup_capacity_mbps === 'number' && real.backup_capacity_mbps > 0) {
       this.backupCapacity = real.backup_capacity_mbps;
@@ -182,13 +223,13 @@ class NetworkTelemetryStore {
     if (typeof real.surge_threshold_mbps === 'number') {
       this.congestionThresholdMbps = real.surge_threshold_mbps;
     }
-    if (this.activePath === 'BACKUP') {
+    if (this.routingState === 'STEERED') {
       this.activePolicy = 'REROUTE';
     } else {
       this.activePolicy = 'NORMAL';
     }
 
-    const cap = this.activePath === 'PRIMARY' ? this.primaryCapacity : this.backupCapacity;
+    const cap = this.activePathCapacity > 0 ? this.activePathCapacity : (this.activePath === 'PRIMARY' ? this.primaryCapacity : this.backupCapacity);
     const load = cap > 0 ? Number(Math.min(100, (real.current_bandwidth / cap) * 100).toFixed(1)) : 0;
     const now = new Date().toLocaleTimeString();
 
@@ -198,8 +239,9 @@ class NetworkTelemetryStore {
       predictedBandwidth: Number(real.predicted_bandwidth.toFixed(1)),
       latency: Math.round(real.latency_ms),
       packetLoss: Number(real.packet_loss.toFixed(1)),
-      primaryPathLoad: this.activePath === 'PRIMARY' ? load : 0,
-      backupPathLoad: this.activePath === 'BACKUP' ? load : 0,
+      pathLoad: load,
+      primaryPathLoad: this.routingState === 'STEERED' ? 0 : load,
+      backupPathLoad: this.routingState === 'STEERED' ? load : 0,
       isReal: true,
     };
 
@@ -220,6 +262,11 @@ class NetworkTelemetryStore {
       logs: this.logs,
       isSpikeActive: this.isSpikeActive,
       activePath: this.activePath,
+      activePathId: this.activePathId,
+      routingState: this.routingState,
+      availablePaths: this.availablePaths,
+      activePathCapacity: this.activePathCapacity,
+      capacity: this.activePathCapacity,
       mode: this.mode,
       activePolicy: this.activePolicy,
       primaryCapacity: this.primaryCapacity,

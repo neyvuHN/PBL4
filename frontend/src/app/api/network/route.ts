@@ -38,7 +38,7 @@ export async function GET() {
   if (!topologyData) {
     console.warn('[API Network Route Warning] Không nhận được dynamic topology từ FastAPI. Sử dụng fallback topology tĩnh (topo_v1).');
   }
-  const finalTopology = topologyData || getDefaultTopology(state.activePath);
+  const finalTopology = topologyData || getDefaultTopology(state.activePathId);
 
   return NextResponse.json({
     ...state,
@@ -83,12 +83,16 @@ export async function POST(request: Request) {
         });
       }
     } else if (action === 'execute_policy') {
-      if (policy === 'REROUTE' || policy === 'NORMAL') {
-        simulator.executePolicy(policy, 'Thao tác thủ công từ người dùng trên Web Control Center.');
+      const targetPathId = body.target_path_id;
+      if (policy === 'REROUTE' || policy === 'NORMAL' || policy === 'RESTORE') {
+        simulator.executePolicy(policy, 'Thao tác thủ công từ người dùng trên Web Control Center.', targetPathId);
         fetch('http://localhost:8000/api/network/control', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: policy === 'REROUTE' ? 'REROUTE' : 'RESTORE' })
+          body: JSON.stringify({
+            action: policy === 'REROUTE' ? 'REROUTE' : 'RESTORE',
+            target_path_id: targetPathId
+          })
         }).catch((err: unknown) => {
           console.error('[API Network Control Error] Lỗi gửi execute_policy tới backend:', err);
         });

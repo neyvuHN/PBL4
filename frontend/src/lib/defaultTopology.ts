@@ -63,8 +63,12 @@ export interface ActiveFlowPath {
   source: string;
   target: string;
   links: ActiveFlowLink[];
-  state: 'PRIMARY' | 'REROUTED_BACKUP' | 'CONGESTED' | string;
+  routing_state?: 'DEFAULT' | 'STEERED' | 'IDLE' | string;
+  active_path_id?: string;
+  path_nodes?: string[];
+  state: 'DEFAULT_PATH' | 'STEERED_PATH' | 'CONGESTED' | string;
   highlight_color: string;
+  used_flow_rules?: boolean;
 }
 
 export interface TopologyData {
@@ -205,12 +209,12 @@ export const DEFAULT_LINKS: TopologyLink[] = [
   { id: 'link_s10_h_fileser', source: 's10', target: 'h_fileser', capacity: '1000M', current_traffic_mbps: 0.0, is_congested: false, is_bidirectional: true, role: 'CORE' },
 ];
 
-export function getDefaultActiveFlowPaths(activePath: 'PRIMARY' | 'BACKUP'): ActiveFlowPath[] {
+export function getDefaultActiveFlowPaths(activePathId?: string): ActiveFlowPath[] {
   // Trạng thái tĩnh mặc định khi chưa có kịch bản/lưu lượng hoạt động là danh sách rỗng (Idle Network)
   return [];
 }
 
-export function getDefaultTopology(activePath: 'PRIMARY' | 'BACKUP' = 'PRIMARY'): TopologyData {
+export function getDefaultTopology(activePathId: string = 'DEFAULT'): TopologyData {
   return {
     timestamp: Date.now() / 1000,
     is_live_connected: false,
@@ -221,6 +225,6 @@ export function getDefaultTopology(activePath: 'PRIMARY' | 'BACKUP' = 'PRIMARY')
     ],
     nodes: DEFAULT_NODES,
     links: DEFAULT_LINKS,
-    active_flow_paths: getDefaultActiveFlowPaths(activePath),
+    active_flow_paths: getDefaultActiveFlowPaths(activePathId),
   };
 }

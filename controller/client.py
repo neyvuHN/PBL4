@@ -76,10 +76,6 @@ class ControllerClient:
         port_mapping: Dict[str, Any] = {
             "link_to_ports": {},
             "path_to_ports": {},
-            # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
-            # Giữ tạm 2 tập PRIMARY và BACKUP để tương thích ngược trước Phase 5
-            "PRIMARY": set(),
-            "BACKUP": set(),
             "ALL_WAN": set()
         }
         if not os.path.exists(self.metadata_path):
@@ -134,20 +130,10 @@ class ControllerClient:
                         if k not in port_mapping["link_to_ports"][pk]:
                             port_mapping["link_to_ports"][pk].append(k)
 
-                # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
-                # Tương thích ngược: Phân bổ vào PRIMARY/BACKUP dựa vào cờ is_default của profile
-                is_default = self.wan_profiles.get(wan_id, {}).get("is_default", False)
-                if is_default:
-                    port_mapping["PRIMARY"].update(p_keys)
-                else:
-                    port_mapping["BACKUP"].update(p_keys)
-
         except Exception as e:
             print(f"[Controller Client ERROR] Lỗi khi nạp ánh xạ cổng WAN từ metadata: {e}")
 
         port_mapping["path_to_ports"] = {k: list(v) for k, v in port_mapping["path_to_ports"].items()}
-        port_mapping["PRIMARY"] = list(port_mapping["PRIMARY"])
-        port_mapping["BACKUP"] = list(port_mapping["BACKUP"])
         port_mapping["ALL_WAN"] = list(port_mapping["ALL_WAN"])
         return port_mapping
 
@@ -232,29 +218,21 @@ class ControllerClient:
         latency_ms: float,
         packet_loss: float,
         active_path_id: str = "IDLE",
-        dpid: Optional[str] = None,
-        active_path: Optional[str] = None  # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_PARAM_ALIAS]
+        dpid: Optional[str] = None
     ) -> bool:
         """Gửi gói dữ liệu telemetry JSON lên REST API (Zero Hardcoding)."""
         url = f"{self.backend_url}/api/network/telemetry"
-        # Hỗ trợ cả caller truyền active_path_id lẫn active_path cũ
-        effective_path_id = active_path if active_path is not None and active_path != "IDLE" else active_path_id
-        prof = self.wan_profiles.get(effective_path_id)
+        prof = self.wan_profiles.get(active_path_id)
         is_default = prof.get("is_default", False) if prof else False
-
-        # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
-        # Giữ tạm chuỗi PRIMARY/BACKUP trong trường active_path cho Web UI NOC Dashboard trước Phase 5.
-        legacy_active_path = "IDLE" if effective_path_id == "IDLE" else ("PRIMARY" if is_default else "BACKUP")
-        routing_state = "IDLE" if effective_path_id == "IDLE" else ("DEFAULT" if is_default else "STEERED")
+        routing_state = "IDLE" if active_path_id == "IDLE" else ("DEFAULT" if is_default else "STEERED")
 
         payload = {
             "dpid": str(dpid or "NONE"),
             "bandwidth_mbps": bandwidth_mbps,
             "latency_ms": latency_ms,
             "packet_loss": packet_loss,
-            "active_path_id": effective_path_id,
+            "active_path_id": active_path_id,
             "routing_state": routing_state,
-            "active_path": legacy_active_path,
             "timestamp": time.time()
         }
         try:

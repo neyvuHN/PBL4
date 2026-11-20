@@ -106,7 +106,7 @@ class TestPhase4TelemetryClient(unittest.TestCase):
                 bandwidth_mbps=35.5,
                 latency_ms=12.4,
                 packet_loss=0.0,
-                active_path="16",
+                active_path_id="16",
                 dpid="12"
             )
             self.assertTrue(success)
@@ -116,7 +116,7 @@ class TestPhase4TelemetryClient(unittest.TestCase):
 
             self.assertEqual(payload["active_path_id"], "16")
             self.assertEqual(payload["routing_state"], "DEFAULT")
-            self.assertEqual(payload["active_path"], "PRIMARY")  # legacy compat
+            self.assertNotIn("active_path", payload)  # Phase 5: legacy active_path field eliminated
             self.assertEqual(payload["bandwidth_mbps"], 35.5)
 
 

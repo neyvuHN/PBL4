@@ -15,9 +15,6 @@ class TelemetryData(BaseModel):
     packet_loss: float = Field(default=0.01, description="Tỷ lệ mất gói (0.0 - 1.0)")
     active_path_id: Optional[str] = Field(default=None, description="ID tuyến đường trung chuyển đang hoạt động")
     routing_state: Optional[str] = Field(default=None, description="Trạng thái định tuyến: 'DEFAULT' | 'STEERED' | 'IDLE'")
-    # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
-    # Trường này chỉ giữ tạm để phục vụ Dashboard Web NOC Frontend (Phase 5 sẽ xóa bỏ hoàn toàn).
-    active_path: Optional[str] = Field(default="PRIMARY", description="Legacy UI compat: Tuyến đường đang dùng (PRIMARY/BACKUP)")
     active_flows: Optional[List[Dict[str, Any]]] = Field(default=None, description="Danh sách các luồng đang hoạt động danh định")
     down_links: Optional[List[List[str]]] = Field(default=None, description="Danh sách các liên kết bị ngắt kết nối vật lý (Link Down)")
     timestamp: Optional[float] = Field(default=None, description="Unix timestamp đo đạc")
@@ -84,12 +81,7 @@ class NetworkStatusResponse(BaseModel):
     active_path_id: Optional[str] = Field(default=None, description="ID tuyến đường hoạt động động (vd: '16', '15', '17')")
     routing_state: str = Field(default="DEFAULT", description="Trạng thái định tuyến: 'DEFAULT' (tuyến chuẩn Dijkstra) | 'STEERED' (đang bẻ tuyến) | 'IDLE'")
     available_paths: List[PathInfo] = Field(default=[], description="Danh sách toàn bộ các tuyến trung chuyển khả dụng khám phá từ đồ thị")
-    # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
-    # Giữ tạm các trường cũ để tương thích với Dashboard Web NOC trước Phase 5 (sẽ xóa ở Phase 5).
-    # Tuyệt đối không gán cứng default=50.0/10.0 (vi phạm Principle VIII).
-    active_path: Optional[str] = Field(default="PRIMARY", description="Tuyến đường hiện tại (PRIMARY / BACKUP / path_id)")
-    primary_capacity_mbps: Optional[float] = Field(default=None, description="Dung lượng tuyến chính danh định (Mbps) - legacy UI compat")
-    backup_capacity_mbps: Optional[float] = Field(default=None, description="Dung lượng tuyến thay thế danh định (Mbps) - legacy UI compat")
+    active_path_capacity_mbps: Optional[float] = Field(default=None, description="Dung lượng tuyến đang hoạt động danh định (Mbps)")
     mode: str = Field(..., description="Chế độ vận hành (AUTO_AI / MANUAL)")
     surge_active: bool = Field(default=False, description="Cờ trạng thái sinh tải đột biến")
     surge_threshold_ratio: float = Field(..., description="Tỷ lệ ngưỡng kích hoạt hiện tại")

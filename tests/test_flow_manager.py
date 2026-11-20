@@ -11,7 +11,10 @@ import unittest
 from unittest.mock import patch, MagicMock
 from controller.flow_manager import FlowManager
 from backend_ai.api.routes import apply_path_steering, extract_elephant_flow_match
-from network.config import EDGE_SWITCH_A, EDGE_SWITCH_B, BACKUP_PATH_PORT, PRIMARY_PATH_PORT
+
+TEST_DPID_A = "s12"
+TEST_DPID_B = "s14"
+TEST_PORT = 4
 
 
 class TestFlowManagerAndSteering(unittest.TestCase):
@@ -34,8 +37,8 @@ class TestFlowManagerAndSteering(unittest.TestCase):
 
         match_data = {"eth_type": 0x0800, "ipv4_dst": "10.0.4.1", "tcp_dst": 5001}
         success = self.fm.reroute_path(
-            dpid=EDGE_SWITCH_A,
-            target_port=BACKUP_PATH_PORT,
+            dpid=TEST_DPID_A,
+            target_port=TEST_PORT,
             match_fields=match_data
         )
         self.assertTrue(success)
@@ -48,7 +51,7 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         self.assertEqual(payload["idle_timeout"], 0)
         self.assertEqual(payload["match"], match_data)
         self.assertEqual(payload["cookie"], 100)
-        self.assertEqual(payload["actions"], [{"type": "OUTPUT", "port": BACKUP_PATH_PORT}])
+        self.assertEqual(payload["actions"], [{"type": "OUTPUT", "port": TEST_PORT}])
 
     @patch("requests.Session.post")
     def test_03_delete_reroute_path(self, mock_post):
@@ -57,7 +60,7 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         mock_resp.status_code = 200
         mock_post.return_value = mock_resp
 
-        success = self.fm.delete_reroute_path(dpid=EDGE_SWITCH_A, priority=200)
+        success = self.fm.delete_reroute_path(dpid=TEST_DPID_A, priority=200)
         self.assertTrue(success)
         self.assertTrue(mock_post.called)
 
@@ -71,7 +74,7 @@ class TestFlowManagerAndSteering(unittest.TestCase):
     def test_04_clear_all_reroute_flows(self, mock_delete):
         """Principle IX: Dọn sạch zombie state trên toàn bộ switch biên."""
         mock_delete.return_value = True
-        success = self.fm.clear_all_reroute_flows(dpids=[EDGE_SWITCH_A, EDGE_SWITCH_B])
+        success = self.fm.clear_all_reroute_flows(dpids=[TEST_DPID_A, TEST_DPID_B])
         self.assertTrue(success)
         self.assertEqual(mock_delete.call_count, 2)
 
@@ -126,7 +129,7 @@ class TestFlowManagerAndSteering(unittest.TestCase):
 
     def test_08_invalid_target_port(self):
         """target_port <= 0 phải bị từ chối ngay lập tức."""
-        success = self.fm.reroute_path(dpid=EDGE_SWITCH_A, target_port=0, match_fields={"in_port": 1})
+        success = self.fm.reroute_path(dpid=TEST_DPID_A, target_port=0, match_fields={"in_port": 1})
         self.assertFalse(success)
         self.assertIn("target_port không hợp lệ", self.fm.last_status.get("error", ""))
 
@@ -137,7 +140,7 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         mock_resp.status_code = 200
         mock_post.return_value = mock_resp
 
-        success = self.fm.set_meter_qos(dpid=EDGE_SWITCH_A, meter_id=1, rate_limit_mbps=15.0)
+        success = self.fm.set_meter_qos(dpid=TEST_DPID_A, meter_id=1, rate_limit_mbps=15.0)
         self.assertTrue(success)
         call_args, call_kwargs = mock_post.call_args
         payload = call_kwargs["json"]

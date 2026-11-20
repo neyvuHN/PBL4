@@ -119,7 +119,7 @@ def apply_path_steering(
     Điều phối đường truyền WAN hoàn toàn động 100% từ Topology Metadata (Nguyên tắc XI).
     Không hardcode bất kỳ switch DPID hay số hiệu port nào trong code Python.
     - target_path_id: ID tuyến đích (vd: '16', '15', '17', 's101').
-      Nếu target_path_id trùng với default_path_id (hoặc chuỗi 'PRIMARY'/'DEFAULT'/'RESTORE'):
+      Nếu target_path_id trùng với default_path_id (hoặc chuỗi 'DEFAULT'/'RESTORE'):
       => Hành động RESTORE: Gỡ bỏ toàn bộ FlowMod bẻ tuyến ưu tiên, luồng tự động trả về tuyến mặc định Dijkstra.
       Nếu target_path_id khác default_path_id:
       => Hành động REROUTE: Cài đặt cặp đôi luật đối xứng (Forward & Reverse) dẫn luồng qua tuyến target_path_id.
@@ -136,7 +136,7 @@ def apply_path_steering(
 
     target_str = str(target_path_id).strip()
     is_restore = (
-        target_str.upper() in ("PRIMARY", "RESTORE", "DEFAULT") or
+        target_str.upper() in ("RESTORE", "DEFAULT") or
         (default_path_id and target_str == default_path_id)
     )
 
@@ -227,10 +227,8 @@ system_state = {
     "predicted_bandwidth": 0.0,
     "latency_ms": 10.0,
     "packet_loss": 0.0,
-    "active_path": "PRIMARY",
     "active_path_id": None,          # Dynamic path ID (e.g. '16')
     "routing_state": "DEFAULT",      # 'DEFAULT' | 'STEERED' | 'IDLE'
-    "active_path": "PRIMARY",        # WARNING: [LEGACY_UI_COMPAT]
     "available_paths": [],           # List[PathInfo]
     "steered_match": None,
     "mode": "AUTO_AI",
@@ -257,7 +255,8 @@ async def ryu_polling_loop():
                 if not system_state["is_controller_connected"]:
                     print("[Backend AI Fail-Safe] Ryu Controller vừa kết nối/reconnect. Thực hiện dọn dẹp flow reroute cũ (Clean State)...")
                     await asyncio.to_thread(flow_manager_instance.clear_all_reroute_flows)
-                    system_state["active_path"] = "PRIMARY"
+                    system_state["active_path_id"] = None
+                    system_state["routing_state"] = "DEFAULT"
                     system_state["steered_match"] = None
 
                 system_state["status"] = "online"
@@ -274,13 +273,13 @@ async def ryu_polling_loop():
 
                 # Truy xuất động 100% độ trễ danh định, dung lượng thắt cổ chai và các liên kết thuộc tuyến hoạt động
                 base_latency, path_capacity = topology_service.get_active_path_metrics(
-                    active_path=system_state["active_path"]
+                    active_path_id=system_state.get("active_path_id")
                 )
                 if path_capacity <= 0:
                     path_capacity = policy_engine.capacity_mbps
 
                 path_link_keys = topology_service.get_active_path_link_keys(
-                    active_path=system_state["active_path"]
+                    active_path_id=system_state.get("active_path_id")
                 )
 
                 # 1. Tính độ trễ RTT thực tế theo từng tuyến đường (Path-Scoped RTT)
@@ -325,7 +324,6 @@ async def ryu_polling_loop():
                 if not system_state.get("active_path_id"):
                     system_state["active_path_id"] = default_path_id
                     system_state["routing_state"] = "DEFAULT"
-                    system_state["active_path"] = "PRIMARY"
 
                 # Đánh giá Policy tự động nếu ở chế độ AUTO_AI
                 if system_state["mode"] == "AUTO_AI":
@@ -341,16 +339,14 @@ async def ryu_polling_loop():
                         if target_p and target_p != system_state["active_path_id"]:
                             system_state["active_path_id"] = target_p
                             system_state["routing_state"] = "STEERED"
-                            system_state["active_path"] = "BACKUP"  # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
                             elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
-                            match_to_use = elephant_match if elephant_match else {"in_port": 1}
+                            match_to_use = elephant_match if elephant_match else {"eth_type": 0x0800}
                             system_state["steered_match"] = match_to_use
                             apply_path_steering(target_p, match_fields=match_to_use)
                     elif action == "RESTORE":
                         if system_state["routing_state"] == "STEERED" or system_state["active_path_id"] != default_path_id:
                             system_state["active_path_id"] = default_path_id
                             system_state["routing_state"] = "DEFAULT"
-                            system_state["active_path"] = "PRIMARY"  # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
                             steered_match = system_state.get("steered_match")
                             apply_path_steering(default_path_id, match_fields=steered_match)
                             system_state["steered_match"] = None
@@ -359,7 +355,6 @@ async def ryu_polling_loop():
                     if system_state["active_path_id"] != default_path_id:
                         system_state["active_path_id"] = default_path_id
                         system_state["routing_state"] = "DEFAULT"
-                        system_state["active_path"] = "PRIMARY"  # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
                         apply_path_steering(default_path_id, match_fields=None)
                 elif system_state["mode"] == "BASELINE_1":
                     # Chế độ Baseline 1 (Least-Loaded Dynamic Routing):
@@ -369,12 +364,10 @@ async def ryu_polling_loop():
                         alt_target = str(alt_cands[0]["path_id"]) if alt_cands else default_path_id
                         system_state["active_path_id"] = alt_target
                         system_state["routing_state"] = "STEERED"
-                        system_state["active_path"] = "BACKUP"  # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
                         apply_path_steering(alt_target, match_fields={"in_port": 1})
                     elif bw <= (path_capacity * 0.6) and system_state["routing_state"] == "STEERED":
                         system_state["active_path_id"] = default_path_id
                         system_state["routing_state"] = "DEFAULT"
-                        system_state["active_path"] = "PRIMARY"  # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
                         apply_path_steering(default_path_id, match_fields={"in_port": 1})
 
                 log_counter += 1
@@ -430,12 +423,6 @@ def get_network_status():
         for p in available_paths
     ]
 
-    alt_cap = 10.0
-    for p in available_paths:
-        if str(p.get("path_id")) != default_path_id and float(p.get("capacity_mbps", 0)) > 0:
-            alt_cap = float(p["capacity_mbps"])
-            break
-
     return NetworkStatusResponse(
         status=system_state["status"],
         is_controller_connected=system_state["is_controller_connected"],
@@ -448,13 +435,11 @@ def get_network_status():
         active_path_id=active_id,
         routing_state=routing_st,
         available_paths=paths_info,
-        active_path=system_state.get("active_path", "PRIMARY"),
+        active_path_capacity_mbps=active_cap,
         mode=system_state["mode"],
         surge_active=system_state["surge_active"],
         surge_threshold_ratio=policy_engine.surge_threshold_ratio,
         surge_threshold_mbps=round(active_cap * policy_engine.surge_threshold_ratio, 2),
-        primary_capacity_mbps=active_cap,
-        backup_capacity_mbps=alt_cap,
         top_flows=system_state.get("top_flows", [])
     )
 
@@ -508,29 +493,9 @@ def receive_telemetry(telemetry: TelemetryData):
                 "IDLE" if telemetry.active_path_id == "IDLE"
                 else ("DEFAULT" if telemetry.active_path_id == default_path_id else "STEERED")
             )
-        # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
-        system_state["active_path"] = (
-            "IDLE" if telemetry.active_path_id == "IDLE"
-            else ("PRIMARY" if telemetry.active_path_id == default_path_id else "BACKUP")
-        )
-    # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
-    # Nhánh này chỉ chạy khi caller cũ không gửi active_path_id mà chỉ gửi active_path ('PRIMARY'/'BACKUP').
-    # Sẽ được xóa bỏ hoàn toàn ở Phase 5 khi Frontend chuyển sang gửi active_path_id.
-    elif telemetry.active_path:
-        system_state["active_path"] = telemetry.active_path
-        if telemetry.active_path in ("PRIMARY", "DEFAULT"):
-            system_state["active_path_id"] = default_path_id
-            system_state["routing_state"] = "DEFAULT"
-        elif telemetry.active_path == "BACKUP":
-            alts = [p["path_id"] for p in available_paths if str(p["path_id"]) != default_path_id]
-            system_state["active_path_id"] = alts[0] if alts else default_path_id
-            system_state["routing_state"] = "STEERED"
-        elif telemetry.active_path == "IDLE":
-            system_state["active_path_id"] = "IDLE"
-            system_state["routing_state"] = "IDLE"
-        else:
-            system_state["active_path_id"] = telemetry.active_path
-            system_state["routing_state"] = "DEFAULT" if telemetry.active_path == default_path_id else "STEERED"
+    else:
+        system_state["active_path_id"] = default_path_id
+        system_state["routing_state"] = "DEFAULT"
 
     if telemetry.active_flows is not None:
         system_state["active_flows"] = telemetry.active_flows
@@ -563,7 +528,6 @@ def receive_telemetry(telemetry: TelemetryData):
             if target_p and target_p != system_state.get("active_path_id"):
                 system_state["active_path_id"] = target_p
                 system_state["routing_state"] = "STEERED"
-                system_state["active_path"] = "BACKUP"  # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
                 elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
                 match_to_use = elephant_match if elephant_match else {"in_port": 1}
                 system_state["steered_match"] = match_to_use
@@ -572,7 +536,6 @@ def receive_telemetry(telemetry: TelemetryData):
             if system_state.get("routing_state") == "STEERED" or system_state.get("active_path_id") != default_path_id:
                 system_state["active_path_id"] = default_path_id
                 system_state["routing_state"] = "DEFAULT"
-                system_state["active_path"] = "PRIMARY"  # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]
                 steered_match = system_state.get("steered_match")
                 apply_path_steering(default_path_id, match_fields=steered_match)
                 system_state["steered_match"] = None
@@ -616,7 +579,6 @@ def control_network(req: ControlRequest):
 
         system_state["active_path_id"] = target_p
         system_state["routing_state"] = "STEERED" if target_p != default_path_id else "DEFAULT"
-        system_state["active_path"] = "BACKUP" if target_p != default_path_id else "PRIMARY"  # WARNING: [LEGACY_UI_COMPAT]
 
         elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
         match_to_use = elephant_match if elephant_match else {"in_port": 1}
@@ -626,7 +588,6 @@ def control_network(req: ControlRequest):
     elif req.action == "RESTORE":
         system_state["active_path_id"] = default_path_id
         system_state["routing_state"] = "DEFAULT"
-        system_state["active_path"] = "PRIMARY"  # WARNING: [LEGACY_UI_COMPAT]
         steered_match = system_state.get("steered_match")
         apply_path_steering(default_path_id, match_fields=steered_match)
         system_state["steered_match"] = None
@@ -640,7 +601,6 @@ def control_network(req: ControlRequest):
         "mode": system_state["mode"],
         "active_path_id": system_state["active_path_id"],
         "routing_state": system_state["routing_state"],
-        "active_path": system_state["active_path"],
         "surge_active": system_state["surge_active"],
         "surge_threshold_ratio": policy_engine.surge_threshold_ratio,
         "surge_threshold_mbps": round(curr_cap * policy_engine.surge_threshold_ratio, 2),

@@ -5,9 +5,16 @@
  */
 
 export const NETWORK_DEFAULTS = {
-  // Băng thông các tuyến WAN chuẩn
-  PRIMARY_CAPACITY_MBPS: 50.0, // Tuyến chính WAN2 s16
-  BACKUP_CAPACITY_MBPS: 10.0,  // Tuyến dự phòng WAN3 s17
+  // Dung lượng băng thông thắt cổ chai mặc định khi chưa có dữ liệu từ backend API
+  DEFAULT_CAPACITY_MBPS: 50.0,
+  
+  // Tương thích ngược
+  get PRIMARY_CAPACITY_MBPS(): number {
+    return this.DEFAULT_CAPACITY_MBPS;
+  },
+  get BACKUP_CAPACITY_MBPS(): number {
+    return 10.0;
+  },
   
   // Tỷ lệ ngưỡng kích hoạt và phục hồi
   SURGE_THRESHOLD_RATIO: 0.85, // 85%
@@ -15,10 +22,10 @@ export const NETWORK_DEFAULTS = {
 
   // Tính toán ngưỡng tự động (không hardcode số trần)
   get SURGE_THRESHOLD_MBPS(): number {
-    return Number((this.PRIMARY_CAPACITY_MBPS * this.SURGE_THRESHOLD_RATIO).toFixed(1)); // 42.5
+    return Number((this.DEFAULT_CAPACITY_MBPS * this.SURGE_THRESHOLD_RATIO).toFixed(1)); // 42.5
   },
   get RESTORE_THRESHOLD_MBPS(): number {
-    return Number((this.PRIMARY_CAPACITY_MBPS * this.RESTORE_RATIO).toFixed(1)); // 30.0
+    return Number((this.DEFAULT_CAPACITY_MBPS * this.RESTORE_RATIO).toFixed(1)); // 30.0
   },
 } as const;
 

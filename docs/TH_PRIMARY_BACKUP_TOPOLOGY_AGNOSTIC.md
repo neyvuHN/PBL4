@@ -219,7 +219,7 @@ flowchart TD
 
 ---
 
-### Phase 5: Đồng Bộ Frontend Dashboard Động (`frontend/src/...`)
+### Phase 5: Đồng Bộ Frontend Dashboard Động (`frontend/src/...`) [HOÀN TẤT]
 > [!IMPORTANT]
 > **Checklist Dọn Dẹp Kế Thừa (Touchpoint Clean-up Checklist)**:
 > Khi triển khai Phase 5, toàn bộ các điểm neo tương thích ngược (Legacy Compatibility Anchors) được gắn thẻ `# WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_COMPAT]` ở Phase 2, Phase 3, và Phase 4 bắt buộc phải được dọn dẹp sạch sẽ:

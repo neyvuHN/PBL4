@@ -26,7 +26,7 @@ export async function GET() {
   }
 
   console.warn('[API Topology Proxy Warning] Đang kích hoạt fallback về đồ thị tĩnh (topo_v1).');
-  const fallbackTopo = getDefaultTopology('PRIMARY');
+  const fallbackTopo = getDefaultTopology();
   return NextResponse.json(fallbackTopo, {
     headers: { 'X-Data-Source': 'OFFLINE_FALLBACK' }
   });

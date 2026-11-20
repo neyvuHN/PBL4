@@ -149,10 +149,10 @@ class TestTopologyService(unittest.TestCase):
         self.assertEqual(link_wan["capacity"], "50M")
         self.assertEqual(link_wan["delay"], "10ms")
 
-        # Kiểm tra Active Flow Paths (PRIMARY)
+        # Kiểm tra Active Flow Paths (DEFAULT_PATH)
         self.assertEqual(len(topo["active_flow_paths"]), 1)
         flow = topo["active_flow_paths"][0]
-        self.assertEqual(flow["state"], "NORMAL_PRIMARY")
+        self.assertEqual(flow["state"], "DEFAULT_PATH")
         path_switches = [step["to"] for step in flow["links"]]
         self.assertIn("s16", path_switches)
 
@@ -215,16 +215,17 @@ class TestTopologyService(unittest.TestCase):
         self.service.monitor.get_active_routes = MagicMock(return_value=[
             {"src_mac": "00:00:00:00:05:30", "dst_mac": "00:00:00:00:04:11", "path_dpids": [11, 12, 17, 7, 9]}
         ])
-        topo_backup = self.service.get_unified_topology(active_path="BACKUP", force_refresh=True)
+        topo_backup = self.service.get_unified_topology(active_path="17", force_refresh=True)
         flow_backup = topo_backup["active_flow_paths"][0]
-        self.assertEqual(flow_backup["state"], "REROUTED_BACKUP")
+        self.assertEqual(flow_backup["state"], "STEERED_PATH")
         self.assertEqual(flow_backup["highlight_color"], "#f97316")
         path_switches = [step["to"] for step in flow_backup["links"]]
-        self.assertIn("s17", path_switches)  # Qua WAN3 Backup
+        self.assertIn("s17", path_switches)  # Qua WAN3
 
     def test_fastapi_route_and_schema_validation(self):
         """Kiểm tra endpoint get_network_topology() trả về payload khớp chuẩn Pydantic TopologyResponse."""
-        system_state["active_path"] = "PRIMARY"
+        system_state["active_path_id"] = "16"
+        system_state["routing_state"] = "DEFAULT"
         response_data = get_network_topology()
 
         # Kiểm tra validate thành công qua Pydantic schema
@@ -483,6 +484,56 @@ class TestTopologyService(unittest.TestCase):
         finally:
             if os.path.exists(temp_path):
                 os.remove(temp_path)
+
+    def test_get_active_path_metrics_live_and_idle(self):
+        """
+        Kiểm tra get_active_path_metrics tính toán động chính xác:
+        1. Chế độ Live Flow: tính từ OpenFlow rules của Ryu Monitor.
+        2. Chế độ Idle / Offline: tính từ đồ thị transit metadata (discover_transit_paths).
+        """
+        # 1. Chế độ Live Flow qua WAN2 (s16)
+        self.service.monitor.get_active_routes = MagicMock(return_value=[
+            {"src_mac": "00:00:00:00:05:30", "dst_mac": "00:00:00:00:04:11", "path_dpids": [11, 12, 16, 7, 9]}
+        ])
+        latency, cap = self.service.get_active_path_metrics(active_path_id="16")
+        self.assertGreater(cap, 0.0)
+        self.assertGreater(latency, 0.0)
+
+        # 2. Chế độ Idle (chưa có flow trong OpenFlow table)
+        self.service.monitor.get_active_routes = MagicMock(return_value=[])
+        # Truy vấn tuyến 17 (WAN3) khi idle
+        idle_latency_17, idle_cap_17 = self.service.get_active_path_metrics(active_path_id="17")
+        self.assertGreater(idle_cap_17, 0.0)
+        self.assertGreater(idle_latency_17, 0.0)
+
+        # Truy vấn tuyến mặc định (default_path_id) khi không truyền path_id
+        idle_latency_def, idle_cap_def = self.service.get_active_path_metrics()
+        self.assertGreater(idle_cap_def, 0.0)
+        self.assertGreater(idle_latency_def, 0.0)
+
+    def test_get_active_path_link_keys_polymorphic_dpid(self):
+        """
+        Kiểm tra get_active_path_link_keys trích xuất link keys chuẩn:
+        - Xử lý được DPID đa hình ('s12', '16', 7, '0x09')
+        - Tự động fallback sang transit graph khi không có live flow
+        """
+        # 1. Chế độ Live Flow
+        self.service.monitor.get_active_routes = MagicMock(return_value=[
+            {"src_mac": "00:00:00:00:05:30", "dst_mac": "00:00:00:00:04:11", "path_dpids": [11, 12, 16, 7, 9]}
+        ])
+        keys = self.service.get_active_path_link_keys(active_path_id="16")
+        self.assertIn("12-16", keys)
+        self.assertIn("7-16", keys)
+
+        # 2. Chế độ Idle Fallback
+        self.service.monitor.get_active_routes = MagicMock(return_value=[])
+        idle_keys = self.service.get_active_path_link_keys(active_path_id="17")
+        self.assertTrue(len(idle_keys) > 0)
+        # Các key phải có dạng 'X-Y' với X < Y
+        for k in idle_keys:
+            parts = k.split("-")
+            self.assertEqual(len(parts), 2)
+            self.assertTrue(int(parts[0]) <= int(parts[1]))
 
 
 if __name__ == "__main__":

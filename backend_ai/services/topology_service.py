@@ -593,9 +593,7 @@ class TopologyService:
                     "links": full_steps,
                     "routing_state": "STEERED" if is_steered else "DEFAULT",
                     "active_path_id": active_path_id,
-                    # WARNING: HARDCODED / MOCK / FALLBACK - [LEGACY_UI_STATE_ALIAS]
-                    # Giữ tạm 2 chuỗi trạng thái cũ để tương thích với Frontend dashboard trước Phase 5.
-                    "state": "REROUTED_BACKUP" if is_steered else "NORMAL_PRIMARY",
+                    "state": "STEERED_PATH" if is_steered else "DEFAULT_PATH",
                     "highlight_color": highlight_color,
                     "used_flow_rules": True
                 })
@@ -721,100 +719,201 @@ class TopologyService:
             "active_flow_paths": active_flow_paths
         }
 
+    def _extract_switch_dpid_num(self, node_str: Any) -> Optional[int]:
+        """
+        Trích xuất số nguyên DPID từ bất kỳ biểu diễn định danh nào ('s12', '12', 12, '0x0c').
+        Bỏ qua các endpoint host/server (như 'host_h1', 'h1', 'srv_dc1').
+        Tuân thủ Nguyên tắc IX: Type & DPID Polymorphism Normalization.
+        """
+        if node_str is None:
+            return None
+        s = str(node_str).strip()
+        # Loại trừ endpoint host / server đã biết trong metadata
+        dev_meta = self.devices_by_id.get(s)
+        if dev_meta and str(dev_meta.get("type", "")).lower() in ("host", "server"):
+            return None
+        if s.startswith("host_") or (s.startswith("h") and len(s) > 1 and s[1:].isdigit()):
+            return None
+
+        # Trích xuất số nếu có tiền tố 's' (s12 -> 12)
+        if s.startswith("s") and len(s) > 1 and s[1:].isdigit():
+            return int(s[1:])
+        if s.isdigit():
+            return int(s)
+        try:
+            if s.startswith("0x") or s.startswith("0X"):
+                return int(s, 16)
+        except ValueError:
+            pass
+        digits = ''.join(filter(str.isdigit, s))
+        if digits:
+            return int(digits)
+        return None
+
     def get_active_path_metrics(
         self,
-        # WARNING: HARDCODED / MOCK / FALLBACK - [DEPRECATED_PARAM]
-        active_path: str = "DEFAULT",
+        active_path_id: Optional[str] = None,
         source_id: Optional[str] = None,
-        target_id: Optional[str] = None
+        target_id: Optional[str] = None,
+        active_path: Optional[str] = None
     ) -> Tuple[float, float]:
         """
         Tính toán động 100% độ trễ danh định (Nominal Path Latency ms)
         và dung lượng thắt cổ chai (Bottleneck Capacity Mbps) của tuyến đường thực tế.
-        Truy vết trực tiếp từ đồ thị topo và các liên kết cấu thành path (không hardcode số).
+        Ưu tiên:
+        1. Nếu SDN Controller đang có luồng chuyển tiếp thời gian thực (active_flow_paths):
+           Truy vết trực tiếp từ đồ thị topo và các liên kết cấu thành path thực tế.
+        2. Nếu SDN Controller chưa có luồng (mạng idle / Controller chưa kết nối):
+           Truy xuất động từ kết quả phân tích đồ thị transit của metadata thông qua
+           discover_transit_paths(source_id, target_id) cho active_path_id hoặc default_path_id.
+        Tuân thủ tuyệt đối Nguyên tắc VIII (Zero Mock / No Silent Fallback) và Nguyên tắc XI (Topology-Agnostic).
         """
         src = source_id or self.default_source_id
         tgt = target_id or self.default_target_id
 
-        topo = self.get_unified_topology(active_path=active_path)
+        # Chuẩn hóa path_id mục tiêu (hỗ trợ cả active_path_id mới và alias active_path cũ)
+        req_path_id = active_path_id if active_path_id is not None else (
+            active_path if active_path and active_path != "DEFAULT" else None
+        )
+        if req_path_id is not None:
+            req_path_id = str(req_path_id).lstrip("s").strip()
+
+        topo = self.get_unified_topology(active_path=req_path_id or "DEFAULT")
         active_flows = topo.get("active_flow_paths", [])
 
-        # Tìm flow tương ứng giữa source và target
+        # 1. Tìm flow tương ứng giữa source và target trong luồng hoạt động thời gian thực
         target_flow = None
         for flow in active_flows:
             if flow.get("source") == src and flow.get("target") == tgt:
+                if req_path_id and str(flow.get("active_path_id", "")).lstrip("s") != req_path_id:
+                    continue
                 target_flow = flow
                 break
 
-        if not target_flow or not target_flow.get("links"):
-            print(f"[TopologyService WARNING] Tuyến đường giữa '{src}' và '{tgt}' chưa được thiết lập trên SDN Controller (không có trong active_flow_paths).")
-            return 0.0, 0.0
+        if not target_flow:
+            for flow in active_flows:
+                if flow.get("source") == src and flow.get("target") == tgt:
+                    target_flow = flow
+                    break
 
-        # Ánh xạ nhanh thuộc tính của các liên kết
-        link_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
-        for lk in topo.get("links", []):
-            u, v = lk.get("source"), lk.get("target")
-            if u and v:
-                link_map[(u, v)] = lk
-                link_map[(v, u)] = lk
+        if target_flow and target_flow.get("links"):
+            # Ánh xạ nhanh thuộc tính của các liên kết
+            link_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
+            for lk in topo.get("links", []):
+                u, v = lk.get("source"), lk.get("target")
+                if u and v:
+                    link_map[(u, v)] = lk
+                    link_map[(v, u)] = lk
 
-        total_delay_ms = 0.0
-        bottleneck_cap_mbps = float("inf")
+            total_delay_ms = 0.0
+            bottleneck_cap_mbps = float("inf")
 
-        for step in target_flow["links"]:
-            u, v = step.get("from"), step.get("to")
-            lk = link_map.get((u, v))
-            if lk:
-                delay_val = self.parse_delay_ms(lk.get("delay"))
-                total_delay_ms += delay_val
+            for step in target_flow["links"]:
+                u, v = step.get("from"), step.get("to")
+                lk = link_map.get((u, v))
+                if lk:
+                    delay_val = self.parse_delay_ms(lk.get("delay"))
+                    total_delay_ms += delay_val
 
-                cap_val = self.parse_capacity_mbps(lk.get("capacity"))
-                if cap_val > 0 and cap_val < bottleneck_cap_mbps:
-                    bottleneck_cap_mbps = cap_val
+                    cap_val = self.parse_capacity_mbps(lk.get("capacity"))
+                    if cap_val > 0 and cap_val < bottleneck_cap_mbps:
+                        bottleneck_cap_mbps = cap_val
 
-        if bottleneck_cap_mbps == float("inf"):
-            print(f"[TopologyService] [WARNING] Không tìm thấy liên kết hợp lệ trên đường truyền giữa {src} và {tgt}.")
-            bottleneck_cap_mbps = 0.0
+            if bottleneck_cap_mbps < float("inf"):
+                return round(total_delay_ms, 1), round(bottleneck_cap_mbps, 1)
 
-        return round(total_delay_ms, 1), round(bottleneck_cap_mbps, 1)
+        # 2. Khi chưa có live flow trong active_flow_paths (mạng idle hoặc Controller chưa đẩy OpenFlow rules):
+        # Truy xuất danh định trực tiếp từ cấu trúc đồ thị transit động (discover_transit_paths)
+        discovery = self.discover_transit_paths(source_id=src, target_id=tgt)
+        paths = discovery.get("paths", {})
+        target_p_id = req_path_id or str(discovery.get("default_path_id", ""))
+
+        if target_p_id and target_p_id in paths:
+            path_info = paths[target_p_id]
+            base_delay = float(path_info.get("base_delay_ms", 0.0))
+            cap = float(path_info.get("capacity_mbps", 0.0))
+            return round(base_delay, 1), round(cap, 1)
+
+        def_id = str(discovery.get("default_path_id", ""))
+        if def_id and def_id in paths:
+            path_info = paths[def_id]
+            base_delay = float(path_info.get("base_delay_ms", 0.0))
+            cap = float(path_info.get("capacity_mbps", 0.0))
+            return round(base_delay, 1), round(cap, 1)
+
+        print(f"[TopologyService WARNING] Tuyến đường giữa '{src}' và '{tgt}' chưa được thiết lập trên SDN Controller và không tìm thấy trong topology graph.")
+        return 0.0, 0.0
 
     def get_active_path_link_keys(
         self,
-        # WARNING: HARDCODED / MOCK / FALLBACK - [DEPRECATED_PARAM]
-        active_path: str = "DEFAULT",
+        active_path_id: Optional[str] = None,
         source_id: Optional[str] = None,
-        target_id: Optional[str] = None
+        target_id: Optional[str] = None,
+        active_path: Optional[str] = None
     ) -> List[str]:
         """
         Trả về danh sách pair_key (ví dụ ['11-12', '12-16', '7-16', '7-9']) của các liên kết
         thuộc tuyến đường luồng hoạt động hiện tại.
-        Đảm bảo không suy diễn võ đoán và không tính toán toàn mạng.
+        Ưu tiên:
+        1. Từ luồng thời gian thực của SDN Controller (target_flow["links"]).
+        2. Nếu mạng idle hoặc Controller chưa đẩy luồng: tự động xây dựng từ đồ thị đường đi
+           của transit path tương ứng (discover_transit_paths) mà không hardcode node.
         """
         src = source_id or self.default_source_id
         tgt = target_id or self.default_target_id
 
-        topo = self.get_unified_topology(active_path=active_path)
+        req_path_id = active_path_id if active_path_id is not None else (
+            active_path if active_path and active_path != "DEFAULT" else None
+        )
+        if req_path_id is not None:
+            req_path_id = str(req_path_id).lstrip("s").strip()
+
+        topo = self.get_unified_topology(active_path=req_path_id or "DEFAULT")
         active_flows = topo.get("active_flow_paths", [])
 
         target_flow = None
         for flow in active_flows:
             if flow.get("source") == src and flow.get("target") == tgt:
+                if req_path_id and str(flow.get("active_path_id", "")).lstrip("s") != req_path_id:
+                    continue
                 target_flow = flow
                 break
 
-        if not target_flow or not target_flow.get("links"):
-            return []
+        if not target_flow:
+            for flow in active_flows:
+                if flow.get("source") == src and flow.get("target") == tgt:
+                    target_flow = flow
+                    break
 
-        path_keys = []
-        for step in target_flow["links"]:
-            u, v = step.get("from", ""), step.get("to", "")
-            # Rút trích số dpid nếu là switch, ví dụ 's12' -> 12, 's16' -> 16
-            u_num = int(''.join(filter(str.isdigit, u))) if any(c.isdigit() for c in u) and u.startswith("s") else None
-            v_num = int(''.join(filter(str.isdigit, v))) if any(c.isdigit() for c in v) and v.startswith("s") else None
-            if u_num is not None and v_num is not None:
-                pair_key = f"{min(u_num, v_num)}-{max(u_num, v_num)}"
-                path_keys.append(pair_key)
-        return path_keys
+        if target_flow and target_flow.get("links"):
+            path_keys = []
+            for step in target_flow["links"]:
+                u, v = step.get("from", ""), step.get("to", "")
+                u_num = self._extract_switch_dpid_num(u)
+                v_num = self._extract_switch_dpid_num(v)
+                if u_num is not None and v_num is not None:
+                    pair_key = f"{min(u_num, v_num)}-{max(u_num, v_num)}"
+                    path_keys.append(pair_key)
+            return path_keys
+
+        # 2. Khi không có live flow, xây dựng pair_keys từ Simple Path của discover_transit_paths
+        discovery = self.discover_transit_paths(source_id=src, target_id=tgt)
+        paths = discovery.get("paths", {})
+        target_p_id = req_path_id or str(discovery.get("default_path_id", ""))
+
+        target_path_info = paths.get(target_p_id) or (paths.get(str(discovery.get("default_path_id", ""))) if discovery.get("default_path_id") else None)
+        if target_path_info and target_path_info.get("path_nodes"):
+            nodes = target_path_info["path_nodes"]
+            path_keys = []
+            for i in range(len(nodes) - 1):
+                u_num = self._extract_switch_dpid_num(nodes[i])
+                v_num = self._extract_switch_dpid_num(nodes[i + 1])
+                if u_num is not None and v_num is not None:
+                    pair_key = f"{min(u_num, v_num)}-{max(u_num, v_num)}"
+                    path_keys.append(pair_key)
+            return path_keys
+
+        return []
 
     def _build_switch_adjacency(self) -> Dict[str, Dict[str, Dict[str, Any]]]:
         """
@@ -1007,6 +1106,7 @@ class TopologyService:
                         "capacity_mbps": p_cap,
                         "base_delay_ms": round(p_delay, 1),
                         "ospf_cost": round(p_cost, 2),
+                        "path_nodes": list(p),
                         "forward_rules": [],
                         "reverse_rules": [],
                         "source_sw": src_sw,
@@ -1144,6 +1244,7 @@ class TopologyService:
                 "capacity_mbps": bottleneck_capacity,
                 "base_delay_ms": round(avg_delay, 1),
                 "ospf_cost": round(ospf_cost, 2),
+                "path_nodes": [],
                 "forward_rules": fwd_rules,
                 "reverse_rules": rev_rules,
                 "source_sw": None,

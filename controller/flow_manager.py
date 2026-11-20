@@ -184,15 +184,28 @@ class FlowManager:
             self.last_status = {"success": False, "error": msg}
             return False
 
+    def get_all_switches(self) -> List[Any]:
+        """Truy vấn danh sách tất cả Switch DPID đang kết nối tới Ryu Controller (Zero Hardcoding)."""
+        url = f"{self.base_url}/stats/switches"
+        try:
+            res = self.session.get(url, timeout=1.5)
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, list):
+                    return data
+        except Exception as e:
+            logger.warning(f"Không thể truy vấn danh sách switch từ {url}: {e}")
+        return []
+
     def clear_all_reroute_flows(self, dpids: Optional[list] = None) -> bool:
         """
         Fail-safe cleanup (Principle IX - Zombie State Cleanup & Crash Recovery):
         Dọn sạch toàn bộ flow điều phối có cookie=REROUTE_COOKIE trên switch để đảm bảo
         không bị kẹt flow rác khi Backend AI khởi động lại hoặc khi Controller reconnect sau sự cố.
+        Nếu dpids không truyền, tự động khám phá tất cả các switch đang kết nối tới Controller.
         """
         if dpids is None:
-            from network.config import EDGE_SWITCH_A, EDGE_SWITCH_B
-            dpids = [EDGE_SWITCH_A, EDGE_SWITCH_B]
+            dpids = self.get_all_switches()
 
         all_ok = True
         for dp in dpids:
@@ -263,7 +276,6 @@ class FlowManager:
 
 
 if __name__ == "__main__":
-    from network.config import EDGE_SWITCH_A, BACKUP_PATH_PORT
     fm = FlowManager()
-    success = fm.reroute_path(dpid=EDGE_SWITCH_A, target_port=BACKUP_PATH_PORT, match_fields={"in_port": 1})
-    print(f"Thử nghiệm kết nối tới Ryu Controller: {'THÀNH CÔNG' if success else 'THẤT BẠI (Ryu Offline)'}")
+    switches = fm.get_all_switches()
+    print(f"Kết nối tới Ryu Controller: {'THÀNH CÔNG' if switches else 'THẤT BẠI (Ryu Offline)'} | Switches: {switches}")
