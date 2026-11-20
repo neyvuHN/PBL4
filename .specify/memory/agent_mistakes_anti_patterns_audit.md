@@ -23,7 +23,10 @@
 
 ### Các Anti-Patterns Bị Nghiêm Cấm:
 - **Cấm định kiến nhị phân `PRIMARY` / `BACKUP`:** Tuyệt đối không giả định mạng chỉ có 2 đường đi cố định. Mọi cấu trúc mạng phải được xử lý như một đồ thị đa tuyến tổng quát ($P_1, P_2, \dots, P_N$).
+- **Cấm bẫy tư duy đơn tuyến & bỏ quên đa đồ thị (No Single-Link Trap / Multi-Graph Blindspot):** Tuyệt đối không gom các đường đi hoặc các liên kết song song giữa cùng một cặp switch vào một nhãn chung chung (như `"DIRECT"`). Trong thực tế (Parallel Links, LAG, Multi-Link Trunking), giữa 2 switch có thể có nhiều sợi cáp với băng thông và độ trễ khác biệt nhau hoàn toàn (ví dụ Port 1 là 10G/1ms, Port 2 là 1G/5ms). Đường đi phải được định danh và phân giải tới cấp độ cặp cổng bước nhảy: $Path_k = [(u_1, p_{out}^{(1)}, v_1, p_{in}^{(1)}), \dots]$ với `path_id` động riêng biệt (ví dụ `PATH_sA:1_sB:1` và `PATH_sA:2_sB:2`), đọc trực tiếp từ `actions=[OUTPUT:port]` của OpenFlow Flow Rules để đo đạc và điều phối chuyển tải chính xác giữa các đường song song.
+- **Cấm đóng khung tư duy vào bài toán Multi-WAN (No Multi-WAN Tunnel Vision):** Tuyệt đối không được giả định mọi topology đều bắt buộc phải có phân đoạn WAN, switch WAN, hoặc nhãn `type: "wan"` / `"transit"`. Không được viết các hàm chỉ hoạt động khi có `wan_profiles` hoặc ném lỗi/tê liệt hệ thống khi `wan_profiles` rỗng. Hệ thống là Universal SDN AI Orchestrator, phải xử lý bình đẳng mọi cấu trúc mạng (Data Center Leaf-Spine, Enterprise Campus LAN, Ring, Mesh, Tree...) dựa trên lý thuyết đồ thị thuần túy ($G = (V, E)$, Simple Paths, Dijkstra).
 - **Cấm hardcode định danh thiết bị và cổng switch:** Không được fix cứng bất kỳ switch name/DPID (`s12`, `s16`, `s17`), số hiệu cổng kết nối (`port=3`, `port=4`), hay địa chỉ IP/MAC trong mã nguồn.
+- **Cấm phụ thuộc vào tên hoặc nhãn thiết bị (No Device Name / Label Dependency):** Tuyệt đối không phỏng đoán chức năng, vai trò (Core, Gateway, WAN, Edge, Server, Host) hoặc cách xử lý đường đi của switch/host dựa trên tên gọi, nhãn (label) hay chuỗi ký tự. Mọi quyết định kỹ thuật phải dựa trên cấu trúc đồ thị (bậc liên kết, ma trận kề, ma trận trọng số link) và các thuộc tính khai báo tường minh trong metadata.
 - **Cấm suy luận vai trò thiết bị bằng từ khóa chuỗi (String Heuristics):** Tuyệt đối không dùng so sánh chuỗi như `"traf" in node_name.lower()`, `"web" in node_name.lower()`, `"srv" in ip` để đoán biết vai trò của host hay switch.
 - **Cấm lọc tiền tố chuỗi giòn (Brittle Prefix Assumption):** Tuyệt đối không viết `if u.startswith("s")` để kiểm tra switch. Phải hỗ trợ chuẩn hóa đa hình DPID (số nguyên `12`, chuỗi số `"12"`, chuỗi tên `"s12"`, chuỗi hex `"0x0c"`).
 - **Cấm tạo các luồng mẫu cố định (`default_flow`):** Không được tự ý đưa các cặp luồng cố định vào metadata hoặc khởi tạo trong service để làm "luồng đo lường mặc định".
@@ -133,12 +136,13 @@ Sau mỗi lần chỉnh sửa mã nguồn hoặc cấu hình, Agent bắt buộc
 - [ ] **1. Có số ma thuật / fallback ngầm nào không?** (Đã loại bỏ hết `get(..., default)`, `threshold = 0.85`, `capacity = 50.0` chưa? Đã fail-fast bằng `KeyError` chưa?)
 - [ ] **2. Có phụ thuộc vào tên chuỗi cụ thể nào không?** (Có lệnh `if "xyz" in name` nào không? Có ép buộc tên host cụ thể nào không?)
 - [ ] **3. Code có chạy được trên topology khác không?** (Có hardcode DPID, switch port, link cố định nào không?)
-- [ ] **4. Dữ liệu có lấy từ SSOT không?** (Có tạo dictionary trùng lặp với `topology_metadata.json` không?)
-- [ ] **5. Có để lại code rác, dummy data hay hàm legacy không?**
-- [ ] **6. Có đang dùng 'Or-Fallback' (`||`, `? :`) để che đậy code cũ không?** (Tuyệt đối không viết `isSteered = routingState === 'STEERED' || activePath === 'BACKUP'`).
-- [ ] **7. Có sửa thật sự phần logic không, hay chỉ xóa mỗi comment che mắt người dùng?** (Cấm tuyệt đối việc chỉ xóa thẻ `# WARNING` mà để nguyên tham số và logic lỗi bên dưới).
-- [ ] **8. Đã quét `grep -rn` để kiểm toán chéo trên toàn bộ workspace chưa?** (Tuyệt đối không báo cáo "đã xong" dựa trên suy đoán mà chưa có kết quả quét `grep` độc lập chứng minh).
-- [ ] **9. Đã chạy test tự động chưa và kết quả ra sao?**
+- [ ] **4. Có bị đóng khung tư duy Multi-WAN không?** (Nếu xóa sạch toàn bộ nhãn 'wan' khỏi metadata, hệ thống có chạy trơn tru bình thường không? Có hàm nào ném lỗi khi `wan_profiles` rỗng không?)
+- [ ] **5. Dữ liệu có lấy từ SSOT không?** (Có tạo dictionary trùng lặp với `topology_metadata.json` không?)
+- [ ] **6. Có để lại code rác, dummy data hay hàm legacy không?**
+- [ ] **7. Có đang dùng 'Or-Fallback' (`||`, `? :`) để che đậy code cũ không?** (Tuyệt đối không viết `isSteered = routingState === 'STEERED' || activePath === 'BACKUP'`).
+- [ ] **8. Có sửa thật sự phần logic không, hay chỉ xóa mỗi comment che mắt người dùng?** (Cấm tuyệt đối việc chỉ xóa thẻ `# WARNING` mà để nguyên tham số và logic lỗi bên dưới).
+- [ ] **9. Đã quét `grep -rn` để kiểm toán chéo trên toàn bộ workspace chưa?** (Tuyệt đối không báo cáo "đã xong" dựa trên suy đoán mà chưa có kết quả quét `grep` độc lập chứng minh).
+- [ ] **10. Đã chạy test tự động chưa và kết quả ra sao?**
 
 ---
 

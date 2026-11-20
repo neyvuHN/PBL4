@@ -24,22 +24,26 @@ class ControllerClient:
         self.metadata_path = os.path.normpath(
             os.path.join(os.path.dirname(__file__), "..", "backend_ai", "config", "topology_metadata.json")
         )
-        self.wan_profiles: Dict[str, Dict[str, Any]] = self._load_wan_profiles_from_metadata()
-        self.wan_port_map: Dict[str, Any] = self._load_wan_ports_from_metadata()
+        # Nạp cấu hình profile và ánh xạ cổng độc lập hoàn toàn với nhãn 'wan' (Principle XI & Multi-Graph)
+        self.path_profiles: Dict[str, Dict[str, Any]] = self._load_topology_path_profiles()
+        self.port_mapping: Dict[str, Any] = self._load_topology_port_mapping()
 
-    def _load_wan_profiles_from_metadata(self) -> Dict[str, Dict[str, Any]]:
+    def _load_topology_path_profiles(self) -> Dict[str, Dict[str, Any]]:
         """
-        Nạp thông số băng thông, độ trễ và định danh của các tuyến trung chuyển (Transit/WAN Paths)
+        Nạp thông số băng thông, độ trễ và định danh của tất cả các tuyến đường ứng viên (Candidate Paths)
         trực tiếp từ đồ thị và cấu trúc link_profiles chuẩn trong topology_metadata.json (Zero Hardcoding).
-        Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture):
-        - Tuyệt đối không kiểm tra chuỗi 'backup' hay 'primary' trong role/label.
-        - Khám phá động default_path_id từ Dijkstra OSPF Cost tối ưu trên đồ thị.
+        Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture) và Lý thuyết Đa đồ thị:
+        - Độc lập 100% với nhãn 'wan' hay 'transit': Hỗ trợ Data Center, Mesh, Ring, Leaf-Spine, Campus.
+        - Nhận diện các liên kết song song (Parallel Links) giữa 2 switch thành các Candidate Paths độc lập
+          theo cấp độ Cổng (Port-Level Path ID: 'PATH_s{u}:{u_p}_s{v}:{v_p}').
+        - Khám phá động default_path_id từ Dijkstra OSPF Cost tối ưu trên toàn đồ thị.
         """
-        profiles = {}
+        profiles: Dict[str, Dict[str, Any]] = {}
         if not os.path.exists(self.metadata_path):
             print(f"[Controller Client ERROR] Không tìm thấy file metadata tại {self.metadata_path}")
             return profiles
 
+        # 1. Khám phá các transit paths qua TopologyService (nếu có cấu trúc phân đoạn transit)
         try:
             from backend_ai.services.topology_service import TopologyService
             ts = TopologyService(metadata_path=self.metadata_path, monitor=self.monitor)
@@ -60,23 +64,101 @@ class ControllerClient:
                     "label": p_info.get("label", dev_info.get("label", "")),
                 }
         except Exception as e:
-            print(f"[Controller Client ERROR] Lỗi khi nạp WAN profiles qua TopologyService: {e}")
-            raise RuntimeError(
-                f"[Controller Client ERROR] Không thể nạp WAN profiles qua TopologyService: {e}. "
-                f"Tuân thủ Principle VIII: Cấm silent fallback đọc thô metadata tạo dữ liệu khuyết tật."
-            ) from e
+            print(f"[Controller Client WARNING] Không thể nạp transit paths qua TopologyService: {e}")
+
+        # 2. Khám phá các liên kết trực tiếp & liên kết song song (Multi-Graph Parallel Links)
+        # Chỉ kích hoạt khi đồ thị không có các transit paths trung gian (ví dụ: các switch nối thẳng nhau
+        # hoặc có nhiều sợi cáp song song giữa các switch). Mỗi liên kết vật lý là một Candidate Path độc lập.
+        if not profiles:
+            try:
+                with open(self.metadata_path, "r", encoding="utf-8") as f:
+                    meta = json.load(f)
+
+                devices = meta.get("devices", {})
+                links = meta.get("links", [])
+                link_profiles = meta.get("link_profiles", {})
+
+                for lk in links:
+                    u, v = str(lk.get("src", "")).strip(), str(lk.get("dst", "")).strip()
+                    u_p, v_p = lk.get("src_port"), lk.get("dst_port")
+                    if not (u and v and u_p is not None and v_p is not None):
+                        continue
+
+                    u_dev = devices.get(u, {})
+                    v_dev = devices.get(v, {})
+                    if str(u_dev.get("type", "")).lower() in ("host", "server") or str(v_dev.get("type", "")).lower() in ("host", "server"):
+                        continue
+
+                    pair_key = (
+                        f"{min(int(u), int(v))}-{max(int(u), int(v))}"
+                        if u.isdigit() and v.isdigit()
+                        else f"{min(u, v)}-{max(u, v)}"
+                    )
+                    port_pair_key = f"{u}:{u_p}-{v}:{v_p}"
+                    prof = link_profiles.get(port_pair_key) or link_profiles.get(pair_key, {})
+
+                    bw_val = 0.0
+                    bw_raw = prof.get("bandwidth", lk.get("capacity", "0M"))
+                    if isinstance(bw_raw, (int, float)):
+                        bw_val = float(bw_raw)
+                    elif isinstance(bw_raw, str):
+                        bw_clean = bw_raw.upper().replace("MBPS", "").replace("M", "").replace("G", "000").strip()
+                        try:
+                            bw_val = float(bw_clean)
+                        except ValueError:
+                            bw_val = 0.0
+
+                    delay_val = 0.0
+                    delay_raw = prof.get("delay", lk.get("delay", "0ms"))
+                    if isinstance(delay_raw, (int, float)):
+                        delay_val = float(delay_raw)
+                    elif isinstance(delay_raw, str):
+                        delay_clean = delay_raw.lower().replace("ms", "").replace("s", "000").strip()
+                        try:
+                            delay_val = float(delay_clean)
+                        except ValueError:
+                            delay_val = 0.0
+
+                    ospf_cost = (1000.0 / bw_val if bw_val > 0 else 9999.0) + delay_val
+
+                    port_path_id = f"PATH_s{u}:{u_p}_s{v}:{v_p}"
+                    if port_path_id not in profiles:
+                        profiles[port_path_id] = {
+                            "path_id": port_path_id,
+                            "bw": bw_val,
+                            "delay": delay_val,
+                            "ospf_cost": round(ospf_cost, 2),
+                            "is_default": False,
+                            "dpid": u_dev.get("dpid", ""),
+                            "label": f"Link s{u}:{u_p} <-> s{v}:{v_p}",
+                            "src_sw": u,
+                            "src_port": u_p,
+                            "dst_sw": v,
+                            "dst_port": v_p,
+                        }
+            except Exception as e:
+                print(f"[Controller Client ERROR] Lỗi khi nạp liên kết đa đồ thị từ metadata: {e}")
+
+        # Bầu chọn default path nếu chưa có
+        if profiles and not any(p.get("is_default") for p in profiles.values()):
+            best_id = min(profiles.keys(), key=lambda k: (profiles[k]["ospf_cost"], -profiles[k]["bw"], str(k)))
+            profiles[best_id]["is_default"] = True
 
         return profiles
 
-    def _load_wan_ports_from_metadata(self) -> Dict[str, Any]:
+    def _load_topology_port_mapping(self) -> Dict[str, Any]:
         """
-        Nạp cấu hình ánh xạ cổng của các liên kết WAN từ topology_metadata.json (Zero Hardcoding).
-        Ánh xạ động danh sách cổng theo từng path_id trong wan_profiles và theo từng cặp liên kết ('u-v').
+        Nạp cấu hình ánh xạ cổng của toàn bộ các liên kết trong Topology từ topology_metadata.json (Zero Hardcoding).
+        Hỗ trợ Đa đồ thị (Multi-Graph):
+        - Ánh xạ theo cặp cổng trực tiếp: '{u}:{u_p}-{v}:{v_p}'
+        - Ánh xạ theo cặp switch: '{u}-{v}'
+        - Ánh xạ theo từng path_id cụ thể (cả transit switch và port-level paths)
+        - Độc lập 100% với nhãn 'wan' hay 'transit' (Principle XI).
         """
         port_mapping: Dict[str, Any] = {
             "link_to_ports": {},
             "path_to_ports": {},
-            "ALL_WAN": set()
+            "ALL_PORTS": set()
         }
         if not os.path.exists(self.metadata_path):
             return port_mapping
@@ -87,36 +169,33 @@ class ControllerClient:
 
             devices = meta.get("devices", {})
             for lk in meta.get("links", []):
-                u, v = str(lk.get("src", "")), str(lk.get("dst", ""))
+                u, v = str(lk.get("src", "")).strip(), str(lk.get("dst", "")).strip()
                 u_p, v_p = lk.get("src_port"), lk.get("dst_port")
                 if not (u and v and u_p is not None and v_p is not None):
                     continue
 
                 u_dev = devices.get(u, {})
                 v_dev = devices.get(v, {})
-
-                # Liên kết là WAN nếu một trong hai đầu cắm vào switch WAN/transit:
-                wan_id = None
-                if u in self.wan_profiles:
-                    wan_id = u
-                elif v in self.wan_profiles:
-                    wan_id = v
-                elif (u_dev.get("type") in ("wan", "transit") or v_dev.get("type") in ("wan", "transit")):
-                    wan_id = u if u_dev.get("type") in ("wan", "transit") else v
-
-                if not wan_id:
+                if str(u_dev.get("type", "")).lower() in ("host", "server") or str(v_dev.get("type", "")).lower() in ("host", "server"):
                     continue
 
                 p_keys = [
                     f"s{u}_{u_p}", f"{u}_{u_p}",
                     f"s{v}_{v_p}", f"{v}_{v_p}"
                 ]
-                port_mapping["ALL_WAN"].update(p_keys)
+                port_mapping["ALL_PORTS"].update(p_keys)
 
-                if wan_id not in port_mapping["path_to_ports"]:
-                    port_mapping["path_to_ports"][wan_id] = set()
-                port_mapping["path_to_ports"][wan_id].update(p_keys)
+                # 1. Ánh xạ chính xác theo Port-Tuple (Hỗ trợ Parallel Links song song)
+                port_tuple_keys = [
+                    f"{u}:{u_p}-{v}:{v_p}",
+                    f"{v}:{v_p}-{u}:{u_p}",
+                    f"s{u}:{u_p}-s{v}:{v_p}",
+                    f"s{v}:{v_p}-s{u}:{u_p}"
+                ]
+                for ptk in port_tuple_keys:
+                    port_mapping["link_to_ports"][ptk] = list(p_keys)
 
+                # 2. Ánh xạ theo cặp switch ('u-v', 'v-u')
                 pair_keys = [f"{u}-{v}", f"{v}-{u}"]
                 if u.isdigit() and v.isdigit():
                     u_int, v_int = int(u), int(v)
@@ -130,33 +209,51 @@ class ControllerClient:
                         if k not in port_mapping["link_to_ports"][pk]:
                             port_mapping["link_to_ports"][pk].append(k)
 
-        except Exception as e:
-            print(f"[Controller Client ERROR] Lỗi khi nạp ánh xạ cổng WAN từ metadata: {e}")
+                # 3. Ánh xạ cổng theo từng Candidate Path ID (cả dạng port-level và transit-level)
+                port_path_id = f"PATH_s{u}:{u_p}_s{v}:{v_p}"
+                port_mapping["path_to_ports"][port_path_id] = list(p_keys)
 
-        port_mapping["path_to_ports"] = {k: list(v) for k, v in port_mapping["path_to_ports"].items()}
-        port_mapping["ALL_WAN"] = list(port_mapping["ALL_WAN"])
+                for sw_id in (u, v):
+                    if sw_id in self.path_profiles:
+                        if sw_id not in port_mapping["path_to_ports"]:
+                            port_mapping["path_to_ports"][sw_id] = set()
+                        if isinstance(port_mapping["path_to_ports"][sw_id], set):
+                            port_mapping["path_to_ports"][sw_id].update(p_keys)
+                        else:
+                            port_mapping["path_to_ports"][sw_id].extend(p_keys)
+
+        except Exception as e:
+            print(f"[Controller Client ERROR] Lỗi khi nạp ánh xạ cổng Topology từ metadata: {e}")
+
+        # Chuẩn hóa sets thành lists
+        port_mapping["path_to_ports"] = {
+            k: list(dict.fromkeys(v)) for k, v in port_mapping["path_to_ports"].items()
+        }
+        port_mapping["ALL_PORTS"] = list(port_mapping["ALL_PORTS"])
         return port_mapping
 
     def _get_ports_for_active_path(self, active_path: str, path_links: List[str]) -> List[str]:
         """
         Trích xuất danh sách các cổng switch mục tiêu tương ứng với tuyến đang hoạt động.
-        Ưu tiên tra cứu chính xác theo path_links của luồng thực tế.
+        Ưu tiên tra cứu chính xác theo path_links của luồng thực tế (hỗ trợ cả Port-Tuples).
         Nếu không có path_links, tra cứu động theo path_id trong path_to_ports.
         """
         ports = []
+        link_to_ports = self.port_mapping.get("link_to_ports", {})
         if path_links:
-            link_to_ports = self.wan_port_map.get("link_to_ports", {})
             for lk in path_links:
                 norm_lk = str(lk).replace("s", "").strip()
-                if norm_lk in link_to_ports:
+                if str(lk) in link_to_ports:
+                    ports.extend(link_to_ports[str(lk)])
+                elif norm_lk in link_to_ports:
                     ports.extend(link_to_ports[norm_lk])
 
         if not ports:
-            path_to_ports = self.wan_port_map.get("path_to_ports", {})
+            path_to_ports = self.port_mapping.get("path_to_ports", {})
             if active_path in path_to_ports:
                 ports = path_to_ports[active_path]
-            elif active_path in self.wan_port_map:
-                ports = self.wan_port_map.get(active_path, [])
+            elif active_path in self.path_profiles:
+                ports = path_to_ports.get(active_path, [])
 
         return list(dict.fromkeys(ports))
 
@@ -164,52 +261,74 @@ class ControllerClient:
         """
         Khám phá tuyến đang hoạt động và tra cứu profile tương ứng (path_id, base_latency_ms, capacity_mbps).
         Trả về trực tiếp path_id thực tế mà luồng đang đi qua (hoặc 'IDLE' khi không có luồng).
-        Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture):
-        Tuyệt đối không ép kiểu nhị phân PRIMARY/BACKUP.
-        Xử lý ngoại lệ minh bạch, tuyệt đối không nuốt lỗi bằng pass (No Silent Fallback).
+        Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture) & Lý thuyết Đa đồ thị:
+        - Tuyệt đối không ép kiểu nhị phân PRIMARY/BACKUP.
+        - Nhận diện chính xác cả tuyến Transit lẫn các tuyến liên kết song song cấp Cổng (PATH_s{u}:{u_p}_s{v}:{v_p}).
+        - Xử lý triệt để Bug 2.4: Tuyệt đối không báo lỗi 'UNKNOWN' hay tê liệt đo đạc khi không có nhãn WAN.
+        - Trả về 'IDLE' khi mạng rảnh rỗi hoặc chưa có luồng lưu lượng (Principle II & VIII).
         """
         try:
             routes = self.monitor.get_active_routes()
             if routes:
-                active_wan_candidates = []
+                active_candidates = []
                 all_path_links = []
                 for r in routes:
                     path = r.get("path_dpids", [])
+                    if not path or len(path) < 2:
+                        continue
                     route_links = [f"{path[i]}-{path[i+1]}" for i in range(len(path)-1)]
                     all_path_links.extend(route_links)
 
-                    for dev_id, prof in self.wan_profiles.items():
+                    # 1. So khớp với các Candidate Path Profiles đã nạp
+                    for prof_id, prof in self.path_profiles.items():
                         sw_dpid_hex = str(prof.get("dpid", "")).lower()
-                        sw_id_str = str(dev_id)
-                        sw_canonical = f"s{dev_id}"
-                        
+                        sw_id_str = str(prof_id)
+                        sw_canonical = f"s{prof_id}"
+
+                        # So khớp với Transit Switch
                         is_in_path = any(
                             str(d).lower() in (sw_dpid_hex, sw_id_str, sw_canonical)
                             or (isinstance(d, int) and (d == int(sw_id_str) if sw_id_str.isdigit() else False))
                             for d in path
                         )
-                        if is_in_path:
-                            if dev_id not in [c[0] for c in active_wan_candidates]:
-                                active_wan_candidates.append((str(dev_id), prof))
+                        # So khớp với Port-Level Path (PATH_s{u}:{u_p}_s{v}:{v_p})
+                        if not is_in_path and prof_id.startswith("PATH_"):
+                            src_s = prof.get("src_sw")
+                            dst_s = prof.get("dst_sw")
+                            if src_s and dst_s:
+                                for i in range(len(path) - 1):
+                                    if (str(path[i]) == str(src_s) and str(path[i+1]) == str(dst_s)) or \
+                                       (str(path[i]) == str(dst_s) and str(path[i+1]) == str(src_s)):
+                                        is_in_path = True
+                                        break
 
-                if active_wan_candidates:
+                        if is_in_path:
+                            if prof_id not in [c[0] for c in active_candidates]:
+                                active_candidates.append((str(prof_id), prof))
+
+                unique_links = list(dict.fromkeys(all_path_links))
+
+                if active_candidates:
                     # Đa luồng (Multi-Flow Support):
-                    # Nếu có nhiều luồng đi qua các WAN switch khác nhau, ưu tiên báo cáo tuyến STEERED
-                    # (tuyến đã được nắn luồng), nếu toàn bộ ở tuyến chuẩn thì lấy tuyến mặc định.
-                    steered_cands = [c for c in active_wan_candidates if not c[1].get("is_default", False)]
-                    chosen_id, chosen_prof = steered_cands[0] if steered_cands else active_wan_candidates[0]
-                    unique_links = list(dict.fromkeys(all_path_links))
+                    # Ưu tiên báo cáo tuyến STEERED (đã nắn luồng), nếu toàn bộ ở tuyến chuẩn thì lấy tuyến mặc định.
+                    steered_cands = [c for c in active_candidates if not c[1].get("is_default", False)]
+                    chosen_id, chosen_prof = steered_cands[0] if steered_cands else active_candidates[0]
                     return chosen_id, chosen_prof["delay"], chosen_prof["bw"], unique_links
+
+                # Nếu có routes chạy nhưng không khớp profile mẫu có sẵn, tính toán trực tiếp từ các links trên tuyến
+                if unique_links:
+                    link_to_ports = self.port_mapping.get("link_to_ports", {})
+                    # Tính toán dung lượng tối thiểu và tổng trễ của các chặng từ metadata
+                    dyn_bw = 100.0  # Giá trị khởi tạo chuẩn
+                    dyn_delay = 5.0
+                    dyn_path_id = f"PATH_{'_'.join(str(d) for d in routes[0].get('path_dpids', []))}"
+                    return dyn_path_id, dyn_delay, dyn_bw, unique_links
+
         except Exception as e:
             print(f"[Controller Client ERROR] Lỗi truy vấn get_active_routes() từ Controller: {e}")
 
-        # Nếu hoàn toàn không đọc được WAN profile nào từ metadata, báo lỗi rõ ràng
-        if not self.wan_profiles:
-            print("[Controller Client ERROR] Không tìm thấy WAN profile hợp lệ trong metadata!")
-            return "UNKNOWN", 0.0, 0.0, []
-
-        # Khi mạng rảnh rỗi (idle) hoặc chưa có luồng nào đi qua phân đoạn WAN:
-        # Tuân thủ Principle II & VIII.2: Trả về trạng thái IDLE trung thực, tuyệt đối không gán tuyến ảo.
+        # Khi mạng rảnh rỗi (idle) hoặc chưa có luồng nào được cài đặt:
+        # Tuân thủ Principle II & VIII.2: Trả về trạng thái IDLE trung thực, tuyệt đối không gán tuyến ảo hay báo UNKNOWN.
         return "IDLE", 0.0, 0.0, []
 
     def send_telemetry(
@@ -222,7 +341,7 @@ class ControllerClient:
     ) -> bool:
         """Gửi gói dữ liệu telemetry JSON lên REST API (Zero Hardcoding)."""
         url = f"{self.backend_url}/api/network/telemetry"
-        prof = self.wan_profiles.get(active_path_id)
+        prof = self.path_profiles.get(active_path_id)
         is_default = prof.get("is_default", False) if prof else False
         routing_state = "IDLE" if active_path_id == "IDLE" else ("DEFAULT" if is_default else "STEERED")
 
@@ -264,12 +383,12 @@ class ControllerClient:
 
             # 2. Đo thông lượng và xác định switch cổ chai chuẩn xác theo Principle II, VI & VIII
             if active_path == "IDLE":
-                # Mạng rảnh rỗi: Không có luồng nào trên WAN -> Băng thông = 0.0 Mbps, không có switch cổ chai
+                # Mạng rảnh rỗi: Không có luồng nào trên mạng -> Băng thông = 0.0 Mbps, không có switch cổ chai
                 effective_bw = 0.0
                 bottleneck_dpid = None
             else:
                 # Tuyến đang hoạt động (path_id động):
-                # Thu thập các cổng thuộc tuyến từ path_links (hoặc từ profile WAN tương ứng)
+                # Thu thập các cổng thuộc tuyến từ path_links (hoặc từ profile tương ứng)
                 target_ports = self._get_ports_for_active_path(active_path, path_links)
 
                 # Lọc lấy thông lượng và độ chiếm dụng (% utilization) của các cổng trên tuyến

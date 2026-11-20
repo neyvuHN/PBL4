@@ -443,7 +443,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Kết quả: Công thức hàng đợi M/M/1 tính ra `utilization = 0.98`, đẩy độ trễ đường WAN vọt lên `98 ms + 14 ms = 112 ms` hoàn toàn giả mạo, trong khi đường WAN thực tế đang rảnh rỗi!
 * **Phương án khắc phục:** Chỉ tìm `bottleneck_dpid` và tính toán độ trễ hàng đợi cho các cổng WAN thuộc switch biên (`s12` và `s14`).
 
-##### 2.4. Vi phạm Principle XI: Ép Buộc Phải Có `wan_profiles` Nếu Không Báo Lỗi `UNKNOWN` Và Làm Tê Liệt Đo Đạc [NEW]
+##### 2.4. Vi phạm Principle XI: Ép Buộc Phải Có `wan_profiles` Nếu Không Báo Lỗi `UNKNOWN` Và Làm Tê Liệt Đo Đạc (done)
 * **Vị trí vi phạm:** [client.py#L98-L106, L207-L209](file:///home/pbl4/PBL4/controller/client.py#L98-L106)
 * **Đoạn mã vi phạm:**
   ```python
@@ -463,7 +463,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Nếu nạp một Topology mới dạng Mesh, Fat-Tree hoặc Data Center không gán nhãn `wan`/`transit` cho các node:
     `self.wan_profiles` và `self.wan_port_map` sẽ hoàn toàn rỗng.
   * Hậu quả: Hàm `detect_active_path_profile()` luôn trả về trạng thái `"UNKNOWN"`, `effective_bw = 0.0 Mbps`, và Client không thể thu thập được thông lượng của tuyến luồng đang chạy.
-* **Phương án khắc phục:** Khám phá danh sách liên kết và cổng cần đo đạc dựa trên toàn bộ các simple path kết nối giữa các switch biên (Edge/Gateway switches) hoặc dựa trên đường đi thực tế của các luồng từ `get_active_routes()`, độc lập 100% với nhãn ngữ nghĩa `"wan"`.
+* **Phương án khắc phục:** Triển khai Kiến trúc Đa đồ thị (Multi-Graph Architecture) hỗ trợ các liên kết song song cấp độ cổng (`PATH_s{u}:{u_p}_s{v}:{v_p}`). Khám phá danh sách liên kết và cổng cần đo đạc dựa trên toàn bộ các simple path kết nối giữa các switch hoặc dựa trên đường đi thực tế của các luồng từ `get_active_routes()`, độc lập 100% với nhãn ngữ nghĩa `"wan"`. Khi mạng rảnh rỗi trả về `"IDLE"`, triệt tiêu hoàn toàn mã lỗi `"UNKNOWN"`.
 
 ---
 

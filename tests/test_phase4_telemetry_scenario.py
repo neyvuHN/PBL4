@@ -31,10 +31,10 @@ class TestPhase4TelemetryClient(unittest.TestCase):
         self.client = ControllerClient()
 
     def test_01_wan_profiles_dynamic_and_topology_agnostic(self):
-        """Xác thực wan_profiles nạp động các tuyến trung chuyển từ đồ thị, không phụ thuộc chuỗi backup."""
-        profiles = self.client.wan_profiles
+        """Xác thực path_profiles nạp động các tuyến từ đồ thị, không phụ thuộc chuỗi backup hay nhãn wan."""
+        profiles = self.client.path_profiles
         self.assertIsInstance(profiles, dict)
-        self.assertGreaterEqual(len(profiles), 2, "Topology hiện tại phải có ít nhất 2 tuyến WAN/transit")
+        self.assertGreaterEqual(len(profiles), 2, "Topology hiện tại phải có ít nhất 2 tuyến ứng viên")
         
         # Kiểm tra các trường chuẩn hóa trong profile
         for path_id, prof in profiles.items():
@@ -50,17 +50,17 @@ class TestPhase4TelemetryClient(unittest.TestCase):
         self.assertEqual(len(default_paths), 1, "Phải có duy nhất 1 tuyến mặc định tối ưu theo Dijkstra OSPF")
 
     def test_02_wan_ports_mapped_by_path_id(self):
-        """Xác thực wan_port_map ánh xạ động danh sách cổng switch theo từng path_id."""
-        port_map = self.client.wan_port_map
+        """Xác thực port_mapping ánh xạ động danh sách cổng switch theo từng path_id."""
+        port_map = self.client.port_mapping
         self.assertIn("path_to_ports", port_map)
         path_to_ports = port_map["path_to_ports"]
 
-        for path_id in self.client.wan_profiles:
+        for path_id in self.client.path_profiles:
             self.assertIn(path_id, path_to_ports, f"path_id '{path_id}' phải có danh sách cổng trong path_to_ports")
             self.assertGreater(len(path_to_ports[path_id]), 0)
 
         # Kiểm tra hàm _get_ports_for_active_path
-        first_path_id = list(self.client.wan_profiles.keys())[0]
+        first_path_id = list(self.client.path_profiles.keys())[0]
         ports = self.client._get_ports_for_active_path(first_path_id, [])
         self.assertEqual(ports, path_to_ports[first_path_id])
 
@@ -118,6 +118,78 @@ class TestPhase4TelemetryClient(unittest.TestCase):
             self.assertEqual(payload["routing_state"], "DEFAULT")
             self.assertNotIn("active_path", payload)  # Phase 5: legacy active_path field eliminated
             self.assertEqual(payload["bandwidth_mbps"], 35.5)
+
+    def test_05_multigraph_parallel_links_and_no_wan_domain(self):
+        """
+        Xác thực kiến trúc Đa đồ thị (Multi-Graph Architecture):
+        1. Hỗ trợ đầy đủ Topology không có nhãn 'wan' hay 'transit' (Zero 'UNKNOWN' failure).
+        2. Tự động nhận diện các liên kết song song (Parallel Links) cấp độ cổng (PATH_s{u}:{u_p}_s{v}:{v_p}).
+        3. Phân biệt chính xác băng thông, độ trễ và cổng switch cho từng sợi cáp song song.
+        """
+        multigraph_topo = {
+            "devices": {
+                "1": {"label": "Leaf SW 1", "type": "leaf", "dpid": "0000000000000001"},
+                "2": {"label": "Spine SW 2", "type": "spine", "dpid": "0000000000000002"}
+            },
+            "links": [
+                {"src": "1", "dst": "2", "src_port": 1, "dst_port": 1, "capacity": "10000M", "delay": "1ms"},
+                {"src": "1", "dst": "2", "src_port": 2, "dst_port": 2, "capacity": "1000M", "delay": "5ms"}
+            ],
+            "link_profiles": {
+                "1:1-2:1": {"bandwidth": "10000M", "delay": "1ms"},
+                "1:2-2:2": {"bandwidth": "1000M", "delay": "5ms"}
+            }
+        }
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
+            json.dump(multigraph_topo, f)
+            tmp_path = f.name
+
+        try:
+            client = ControllerClient()
+            client.metadata_path = tmp_path
+            profiles = client._load_topology_path_profiles()
+            client.path_profiles = profiles
+            port_map = client._load_topology_port_mapping()
+            client.port_mapping = port_map
+
+            # 1. Không bị lỗi UNKNOWN, phát hiện đủ 2 liên kết song song
+            self.assertIn("PATH_s1:1_s2:1", profiles)
+            self.assertIn("PATH_s1:2_s2:2", profiles)
+
+            # 2. Tuyến 1 (10G/1ms) có OSPF cost = 1.1 -> phải là default path
+            p1 = profiles["PATH_s1:1_s2:1"]
+            p2 = profiles["PATH_s1:2_s2:2"]
+            self.assertEqual(p1["bw"], 10000.0)
+            self.assertEqual(p1["delay"], 1.0)
+            self.assertTrue(p1["is_default"])
+
+            # 3. Tuyến 2 (1G/5ms) có OSPF cost = 6.0 -> là alternative path
+            self.assertEqual(p2["bw"], 1000.0)
+            self.assertEqual(p2["delay"], 5.0)
+            self.assertFalse(p2["is_default"])
+
+            # 4. Ánh xạ cổng phân biệt rõ ràng giữa 2 sợi cáp song song
+            ports_p1 = port_map["path_to_ports"]["PATH_s1:1_s2:1"]
+            ports_p2 = port_map["path_to_ports"]["PATH_s1:2_s2:2"]
+            self.assertIn("s1_1", ports_p1)
+            self.assertIn("s2_1", ports_p1)
+            self.assertNotIn("s1_2", ports_p1)
+            self.assertIn("s1_2", ports_p2)
+            self.assertIn("s2_2", ports_p2)
+
+            # 5. detect_active_path_profile không bao giờ trả về UNKNOWN khi rảnh
+            with patch.object(client.monitor, "get_active_routes", return_value=[]):
+                p_id, d, b, lks = client.detect_active_path_profile()
+                self.assertEqual(p_id, "IDLE")
+
+            # 6. Khi có luồng chạy giữa Leaf 1 và Spine 2
+            with patch.object(client.monitor, "get_active_routes", return_value=[{"path_dpids": [1, 2]}]):
+                p_id, d, b, lks = client.detect_active_path_profile()
+                self.assertNotEqual(p_id, "UNKNOWN")
+                self.assertTrue(p_id.startswith("PATH_"))
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
 
 
 class TestPhase4ScenarioEngine(unittest.TestCase):
@@ -210,9 +282,9 @@ class TestPhase4ArbitraryTopologyProof(unittest.TestCase):
         """ControllerClient tự động nhận dạng 3 tuyến 201, 202, 203 và chọn 201 làm default path."""
         client = ControllerClient()
         client.metadata_path = self.tmp_file.name
-        profiles = client._load_wan_profiles_from_metadata()
-        client.wan_profiles = profiles
-        port_map = client._load_wan_ports_from_metadata()
+        profiles = client._load_topology_path_profiles()
+        client.path_profiles = profiles
+        port_map = client._load_topology_port_mapping()
 
         self.assertEqual(len(profiles), 3)
         self.assertIn("201", profiles)

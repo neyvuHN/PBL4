@@ -1,11 +1,11 @@
 <!--
 Sync Impact Report
-- Version change: 1.6.0 -> 1.7.0
-- Modified principles: None
-- Added sections:
-  - Core Principles: XII. Dead Code Elimination & Refactoring Hygiene (NON-NEGOTIABLE) — Mandates the purge of obsolete entities, legacy structures, unused variables, and orphaned code whenever a file is modified.
+- Version change: 1.8.0 -> 1.9.0
+- Modified principles:
+  - Core Principles: XI. Topology-Agnostic Zero-Code-Modification Architecture (NON-NEGOTIABLE) — Added Section XI.6 strictly banning any dependency on device names, hostnames, or substring patterns; expanded Section XI.2 to mandate dynamic multi-path handling for arbitrary topologies including multi-link direct and parallel paths.
+- Added sections: None
 - Removed sections: None
-- Follow-up TODOs: Audit and clean up remaining legacy WAN tracking collections across controller/monitor.py.
+- Follow-up TODOs: Ensure path discovery and client telemetry handle arbitrary N-path topologies with parallel links and zero device-name dependencies.
 -->
 # PBL4 SDN AI Network Orchestrator Constitution
 
@@ -152,7 +152,15 @@ The entire system (SDN Controller, Telemetry Monitor, AI Prediction Engine, Traf
    Any path steering operation (`STEER` / `REROUTE`, `RESTORE`) MUST dynamically generate symmetric OpenFlow rules for both Forward directions (source edge switches to the selected transit path) and Reverse directions (destination core/edge switches to the selected transit path with inverted 5-tuple match fields), preventing asymmetric routing on any arbitrary network topology.
 4. **Zero-Code Topology Migration Verification**:
    If an operator replaces the topology with any arbitrary new topology (changing switch IDs, adding/removing sites, varying the number of WAN/transit paths from 3 to $N$, or altering port allocations), the entire system MUST adapt automatically at runtime based solely on the configuration files. Requiring code changes to support a valid metadata-compliant topology constitutes an immediate critical architectural violation.
-Rationale: Eliminating both hardcoded node/port identifiers and binary `PRIMARY`/`BACKUP` state assumptions transforms the platform from a fixed-scenario prototype into a true universal SDN Orchestrator capable of operating on any network topology.
+5. **Absolute Prohibition of Multi-WAN Domain Framing & Architectural Bias**:
+   Architects, developers, and AI agents MUST NOT frame system architecture, metric telemetry, path discovery, or decision logic around a fixed "Multi-WAN" mindset. The system MUST NOT assume or require network nodes to be labeled `"wan"` or `"transit"`, nor assume the existence of a segregated WAN bottleneck. All routing, path profiling, telemetry scoping, and steering logic MUST operate strictly on generalized Graph Theory primitives ($G = (V, E)$, Simple Paths, Hop-by-Hop Adjacencies, Dijkstra Shortest Path, Min-Cut Bottlenecks), functioning with 100% equivalence on Data Center (Leaf-Spine, Fat-Tree), Enterprise Campus LAN, Ring, Mesh, Star, and Arbitrary topologies without behavioral degradation or error states.
+6. **Absolute Prohibition of Device Name, Label, or Substring Dependency (Device-Name-Agnostic)**:
+   Source code, algorithms, services, and daemons MUST NOT inspect, match, or depend on device names, hostnames, switch labels, or substring naming conventions (such as checking `"s"` prefix, `"leaf"`, `"spine"`, `"wan"`, `"core"`, `"srv"`, `"host"`, `"h_"`). All device role determination, port mapping, telemetry isolation, and path discovery MUST be strictly structural and graph-topological (derived mathematically from graph degree, adjacency matrices, link capacities, explicit SSOT attribute declarations, and OpenFlow flow matches). Assuming a device's function from its name or label constitutes an immediate critical architectural violation.
+7. **Multi-Graph Port-Tuple Path Identification & Parallel Link Support**:
+   When multiple physical links connect the same pair of nodes (Parallel Links / Multi-Link Trunking / LAG) or when paths share the same sequence of nodes, paths MUST NOT collapse into a single coarse node sequence or generic label (such as `"DIRECT"`). Every candidate path MUST be identified, profiled, and distinguished at the hop-by-hop port-tuple level:
+   $$Path_k = [(u_1, p_{out}^{(1)}, v_1, p_{in}^{(1)}), (u_2, p_{out}^{(2)}, v_2, p_{in}^{(2)}), \dots]$$
+   with an explicit, deterministic path identifier (e.g., `PATH_sA:1_sB:1` vs `PATH_sA:2_sB:2`). Flow rules and telemetry scoping MUST resolve directly to the active egress port (`actions=[OUTPUT:port]`) from OpenFlow installed routes, enabling the system to independently measure throughput, calculate queueing delay, and steer traffic between parallel physical links without ambiguity.
+Rationale: Eliminating hardcoded node/port identifiers, binary `PRIMARY`/`BACKUP` state assumptions, Multi-WAN domain framing, device-name heuristics, and single-link approximations transforms the platform from a fixed-scenario prototype into a true universal SDN Orchestrator capable of operating on any arbitrary multi-graph network topology.
 
 ### XII. Dead Code Elimination & Refactoring Hygiene (NON-NEGOTIABLE)
 Whenever modifying, refactoring, or repairing any file in the repository, developers and AI agents MUST aggressively eliminate obsolete code, abandoned artifacts, and unused structures.
@@ -213,4 +221,4 @@ Amendments follow semantic versioning (`MAJOR` for incompatible principle remova
 redefinitions, `MINOR` for new principles or material expansions, `PATCH` for clarifications) and
 MUST update `Version` and `Last Amended` using `YYYY-MM-DD` dates.
 
-**Version**: 1.7.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-20
+**Version**: 1.9.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-20
