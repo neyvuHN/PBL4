@@ -4,6 +4,7 @@ This project integrates **GitHub Spec-Kit** for Spec-Driven Development (SDD) al
 
 ## Core Rules & Constitution
 - **Ratified Constitution**: Adhere strictly to the project constitution defined in [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
+- **Agent Anti-Pattern Prevention Guide**: Adhere strictly to the self-restraint rules and lessons learned defined in [`.specify/memory/agent_mistakes_anti_patterns_audit.md`](.specify/memory/agent_mistakes_anti_patterns_audit.md). Before writing code or proposing plans, the agent MUST review these rules to prevent silent fallbacks, string heuristics, default flow assumptions, shadow mappings, and premature file edits.
   - **Principle I**: Separation of Scenario Definition and Routing (No hardcoding switch paths in scenarios).
   - **Principle II**: Topology Truthfulness & Device Capability Discipline (Check `network/topo_v1.py` and `backend_ai/config/topology_metadata.json`).
   - **Principle III**: Orchestration-First Scope (SDN AI resource orchestration; no out-of-scope cyber-attack scenarios).

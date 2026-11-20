@@ -450,7 +450,7 @@ export function computeDynamicLayout(
 }
 
 export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
-  activePath = 'PRIMARY',
+  activePath = 'DEFAULT',
   activePathId,
   routingState,
   activePolicy,
@@ -890,7 +890,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           const currentX = pFrom.x + (pTo.x - pFrom.x) * stepFraction;
           const currentY = pFrom.y + (pTo.y - pFrom.y) * stepFraction;
 
-          const isFlowSteered = flow.state === 'STEERED_PATH' || flow.routing_state === 'STEERED' || flow.state === 'REROUTED_BACKUP';
+          const isFlowSteered = flow.state === 'STEERED_PATH' || flow.routing_state === 'STEERED';
           const particleColor = isFlowSteered
             ? '#f59e0b'
             : flow.state === 'CONGESTED'
@@ -962,11 +962,8 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
         } else if (node.type === 'wan') {
           radius = 10;
           const isTraversed = activeFlowPaths.some(f => (f.path_nodes || []).includes(node.id));
-          const isSteered = activeFlowPaths.some(f => f.state === 'STEERED_PATH' || f.routing_state === 'STEERED') || routingState === 'STEERED' || activePath === 'BACKUP';
-          const isSelected = isTraversed || (activePathId ? (node.id === activePathId || node.id === `s${activePathId}`) : (
-            (activePath === 'BACKUP' && node.id.includes('17')) ||
-            (activePath === 'PRIMARY' && (node.id.includes('16') || node.id.includes('15')))
-          ));
+          const isSteered = activeFlowPaths.some(f => f.state === 'STEERED_PATH' || f.routing_state === 'STEERED') || routingState === 'STEERED';
+          const isSelected = isTraversed || (Boolean(activePathId) && (node.id === activePathId || node.id === `s${activePathId}`));
           fillColor = isSelected
             ? isSteered
               ? (isLightMode ? '#d97706' : '#78350f')
