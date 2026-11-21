@@ -21,7 +21,7 @@ from backend_ai.decision.policy import policy_engine
 from backend_ai.services.topology_service import topology_service
 from controller.monitor import ControllerMonitor
 from typing import Optional, Dict, Any, List
-from controller.flow_manager import FlowManager
+from controller.flow_manager import FlowManager, invert_match_fields
 
 router = APIRouter(prefix="/api/network", tags=["Network Telemetry & Control"])
 
@@ -179,36 +179,16 @@ def apply_path_steering(
             print(f"[Backend Path Steering ERROR] Không tìm thấy quy tắc nắn luồng cho tuyến '{target_str}'.")
             return False
 
-        all_ok = True
         fwd_match = match_fields if match_fields is not None else {}
         rev_match = invert_match_fields(fwd_match)
-
-        # 1. Cài đặt chiều đi trên các Switch phân kỳ (Forward Rules)
-        for rule in forward_rules:
-            ok = flow_manager_instance.reroute_path(
-                dpid=rule["dpid"],
-                target_port=rule["target_port"],
-                match_fields=fwd_match,
-                priority=200,
-                idle_timeout=0,
-                hard_timeout=0
-            )
-            if not ok:
-                all_ok = False
-
-        # 2. Cài đặt chiều về trên các Switch hội tụ (Reverse Rules)
-        if rev_match is not None and reverse_rules:
-            for rule in reverse_rules:
-                ok = flow_manager_instance.reroute_path(
-                    dpid=rule["dpid"],
-                    target_port=rule["target_port"],
-                    match_fields=rev_match,
-                    priority=200,
-                    idle_timeout=0,
-                    hard_timeout=0
-                )
-                if not ok:
-                    all_ok = False
+        all_ok = flow_manager_instance.reroute_symmetric_path(
+            forward_rules=forward_rules,
+            reverse_rules=reverse_rules,
+            match_fields=fwd_match,
+            priority=200,
+            idle_timeout=0,
+            hard_timeout=0
+        )
 
         if all_ok:
             fwd_names = [f"{r['switch_name']}(p{r['target_port']})" for r in forward_rules]

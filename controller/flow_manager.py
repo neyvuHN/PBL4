@@ -23,6 +23,52 @@ REROUTE_COOKIE = 100
 EXACT_COOKIE_MASK = 0xFFFFFFFFFFFFFFFF
 
 
+def invert_match_fields(match: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """
+    Đảo ngược các trường match 5-tuple (src <-> dst) phục vụ luồng chiều về (Return Traffic).
+    Đảm bảo định tuyến đối xứng hai chiều (Full Symmetric Bidirectional Routing),
+    triệt tiêu hoàn toàn rủi ro Asymmetric Routing theo Nguyên tắc XI.
+    Nếu match là None: trả về None.
+    Nếu match là {} (match-all coarse steering): chiều về cũng là {} tương ứng.
+    """
+    if match is None:
+        return None
+    if not match:
+        return {}
+    rev = dict(match)
+    if "ipv4_src" in match and "ipv4_dst" in match:
+        rev["ipv4_src"] = match["ipv4_dst"]
+        rev["ipv4_dst"] = match["ipv4_src"]
+    elif "ipv4_src" in match:
+        rev["ipv4_dst"] = match["ipv4_src"]
+        del rev["ipv4_src"]
+    elif "ipv4_dst" in match:
+        rev["ipv4_src"] = match["ipv4_dst"]
+        del rev["ipv4_dst"]
+
+    if "tcp_src" in match and "tcp_dst" in match:
+        rev["tcp_src"] = match["tcp_dst"]
+        rev["tcp_dst"] = match["tcp_src"]
+    elif "tcp_dst" in match:
+        rev["tcp_src"] = match["tcp_dst"]
+        del rev["tcp_dst"]
+    elif "tcp_src" in match:
+        rev["tcp_dst"] = match["tcp_src"]
+        del rev["tcp_src"]
+
+    if "udp_src" in match and "udp_dst" in match:
+        rev["udp_src"] = match["udp_dst"]
+        rev["udp_dst"] = match["udp_src"]
+    elif "udp_dst" in match:
+        rev["udp_src"] = match["udp_dst"]
+        del rev["udp_dst"]
+    elif "udp_src" in match:
+        rev["udp_dst"] = match["udp_src"]
+        del rev["udp_src"]
+
+    return rev
+
+
 class FlowManager:
     """Quản lý các thao tác điều phối Flow Mod và QoS xuống OpenFlow Switch qua Ryu REST API."""
 
@@ -132,6 +178,89 @@ class FlowManager:
             logger.error(msg)
             self.last_status = {"success": False, "error": msg}
             return False
+
+    def reroute_symmetric_path(
+        self,
+        forward_rules: List[Dict[str, Any]],
+        reverse_rules: Optional[List[Dict[str, Any]]] = None,
+        match_fields: Optional[Dict[str, Any]] = None,
+        priority: int = 200,
+        idle_timeout: int = 0,
+        hard_timeout: int = 0,
+        meter_id: Optional[int] = None
+    ) -> bool:
+        """
+        Cài đặt nắn tuyến đối xứng hai chiều (Full Symmetric Bidirectional Steering).
+        Tuân thủ Nguyên tắc XI.3 (Bidirectional Symmetric Steering) và Tiêu chí 4:
+        1. Cài đặt các luật chiều đi (Forward Rules) trên các switch chuyển tiếp.
+        2. Cài đặt các luật chiều về (Reverse Rules) với 5-tuple được tự động đảo ngược
+           (ipv4_src <-> ipv4_dst, tcp_src <-> tcp_dst, udp_src <-> udp_dst).
+        Trả về True khi toàn bộ flowmod hai chiều được cài đặt thành công, False nếu có bất kỳ lỗi nào.
+        """
+        if match_fields is None:
+            msg = "Thiếu match_fields khi gọi reroute_symmetric_path. Yêu cầu match_fields tường minh."
+            logger.error(f"[FlowManager] [ERROR] {msg}")
+            self.last_status = {"success": False, "error": msg}
+            return False
+
+        if not forward_rules and not reverse_rules:
+            msg = "Cả forward_rules và reverse_rules đều rỗng khi gọi reroute_symmetric_path."
+            logger.error(f"[FlowManager] [ERROR] {msg}")
+            self.last_status = {"success": False, "error": msg}
+            return False
+
+        all_ok = True
+        fwd_match = match_fields
+        rev_match = invert_match_fields(fwd_match)
+
+        # 1. Cài đặt Forward Rules
+        for rule in forward_rules:
+            dpid = rule.get("dpid")
+            target_port = rule.get("target_port")
+            rule_meter_id = rule.get("meter_id", meter_id)
+            ok = self.reroute_path(
+                dpid=dpid,
+                target_port=target_port,
+                match_fields=fwd_match,
+                priority=priority,
+                idle_timeout=idle_timeout,
+                hard_timeout=hard_timeout,
+                meter_id=rule_meter_id,
+            )
+            if not ok:
+                all_ok = False
+
+        # 2. Cài đặt Reverse Rules với rev_match
+        if reverse_rules and rev_match is not None:
+            for rule in reverse_rules:
+                dpid = rule.get("dpid")
+                target_port = rule.get("target_port")
+                rule_meter_id = rule.get("meter_id", meter_id)
+                ok = self.reroute_path(
+                    dpid=dpid,
+                    target_port=target_port,
+                    match_fields=rev_match,
+                    priority=priority,
+                    idle_timeout=idle_timeout,
+                    hard_timeout=hard_timeout,
+                    meter_id=rule_meter_id,
+                )
+                if not ok:
+                    all_ok = False
+
+        if all_ok:
+            self.last_status = {
+                "success": True,
+                "forward_rules_count": len(forward_rules),
+                "reverse_rules_count": len(reverse_rules or [])
+            }
+        else:
+            self.last_status = {
+                "success": False,
+                "error": "Một hoặc nhiều switch thất bại khi cài đặt flowmod đối xứng."
+            }
+
+        return all_ok
 
     def delete_reroute_path(
         self,

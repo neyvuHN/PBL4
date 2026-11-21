@@ -28,6 +28,38 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         self.assertFalse(success)
         self.assertIn("Thiếu match_fields", self.fm.last_status.get("error", ""))
 
+    @patch("controller.flow_manager.FlowManager.reroute_path")
+    def test_02b_reroute_symmetric_path(self, mock_reroute):
+        """Principle XI.3 & Tiêu chí 4: Nắn tuyến đối xứng 2 chiều tự động đảo 5-tuple."""
+        mock_reroute.return_value = True
+        fwd_rules = [{"dpid": "12", "target_port": 4}]
+        rev_rules = [{"dpid": "7", "target_port": 6}, {"dpid": "8", "target_port": 6}]
+        match_data = {"eth_type": 0x0800, "ipv4_src": "10.0.1.2", "ipv4_dst": "10.0.4.1", "tcp_dst": 5001}
+
+        ok = self.fm.reroute_symmetric_path(
+            forward_rules=fwd_rules,
+            reverse_rules=rev_rules,
+            match_fields=match_data,
+            priority=200
+        )
+        self.assertTrue(ok)
+        self.assertEqual(mock_reroute.call_count, 3)
+
+        # Kiểm tra cuộc gọi thứ 1 (Forward)
+        first_call = mock_reroute.call_args_list[0]
+        self.assertEqual(first_call.kwargs["dpid"], "12")
+        self.assertEqual(first_call.kwargs["target_port"], 4)
+        self.assertEqual(first_call.kwargs["match_fields"]["ipv4_src"], "10.0.1.2")
+        self.assertEqual(first_call.kwargs["match_fields"]["ipv4_dst"], "10.0.4.1")
+
+        # Kiểm tra cuộc gọi thứ 2 (Reverse - đảo ngược src/dst)
+        second_call = mock_reroute.call_args_list[1]
+        self.assertEqual(second_call.kwargs["dpid"], "7")
+        self.assertEqual(second_call.kwargs["target_port"], 6)
+        self.assertEqual(second_call.kwargs["match_fields"]["ipv4_src"], "10.0.4.1")
+        self.assertEqual(second_call.kwargs["match_fields"]["ipv4_dst"], "10.0.1.2")
+        self.assertEqual(second_call.kwargs["match_fields"]["tcp_src"], 5001)
+
     @patch("requests.Session.post")
     def test_02_reroute_path_posts_with_zero_timeout(self, mock_post):
         """Chống Flapping: hard_timeout và idle_timeout mặc định bằng 0."""
@@ -52,6 +84,38 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         self.assertEqual(payload["match"], match_data)
         self.assertEqual(payload["cookie"], 100)
         self.assertEqual(payload["actions"], [{"type": "OUTPUT", "port": TEST_PORT}])
+
+    @patch("controller.flow_manager.FlowManager.reroute_path")
+    def test_02b_reroute_symmetric_path(self, mock_reroute):
+        """Principle XI.3 & Tiêu chí 4: Nắn tuyến đối xứng 2 chiều tự động đảo 5-tuple."""
+        mock_reroute.return_value = True
+        fwd_rules = [{"dpid": "12", "target_port": 4}]
+        rev_rules = [{"dpid": "7", "target_port": 6}, {"dpid": "8", "target_port": 6}]
+        match_data = {"eth_type": 0x0800, "ipv4_src": "10.0.1.2", "ipv4_dst": "10.0.4.1", "tcp_dst": 5001}
+
+        ok = self.fm.reroute_symmetric_path(
+            forward_rules=fwd_rules,
+            reverse_rules=rev_rules,
+            match_fields=match_data,
+            priority=200
+        )
+        self.assertTrue(ok)
+        self.assertEqual(mock_reroute.call_count, 3)
+
+        # Kiểm tra cuộc gọi thứ 1 (Forward)
+        first_call = mock_reroute.call_args_list[0]
+        self.assertEqual(first_call.kwargs["dpid"], "12")
+        self.assertEqual(first_call.kwargs["target_port"], 4)
+        self.assertEqual(first_call.kwargs["match_fields"]["ipv4_src"], "10.0.1.2")
+        self.assertEqual(first_call.kwargs["match_fields"]["ipv4_dst"], "10.0.4.1")
+
+        # Kiểm tra cuộc gọi thứ 2 (Reverse - đảo ngược src/dst)
+        second_call = mock_reroute.call_args_list[1]
+        self.assertEqual(second_call.kwargs["dpid"], "7")
+        self.assertEqual(second_call.kwargs["target_port"], 6)
+        self.assertEqual(second_call.kwargs["match_fields"]["ipv4_src"], "10.0.4.1")
+        self.assertEqual(second_call.kwargs["match_fields"]["ipv4_dst"], "10.0.1.2")
+        self.assertEqual(second_call.kwargs["match_fields"]["tcp_src"], 5001)
 
     @patch("requests.Session.post")
     def test_03_delete_reroute_path(self, mock_post):
@@ -140,6 +204,38 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         success = self.fm.reroute_path(dpid=TEST_DPID_A, target_port=0, match_fields={"in_port": 1})
         self.assertFalse(success)
         self.assertIn("target_port không hợp lệ", self.fm.last_status.get("error", ""))
+
+    @patch("controller.flow_manager.FlowManager.reroute_path")
+    def test_02b_reroute_symmetric_path(self, mock_reroute):
+        """Principle XI.3 & Tiêu chí 4: Nắn tuyến đối xứng 2 chiều tự động đảo 5-tuple."""
+        mock_reroute.return_value = True
+        fwd_rules = [{"dpid": "12", "target_port": 4}]
+        rev_rules = [{"dpid": "7", "target_port": 6}, {"dpid": "8", "target_port": 6}]
+        match_data = {"eth_type": 0x0800, "ipv4_src": "10.0.1.2", "ipv4_dst": "10.0.4.1", "tcp_dst": 5001}
+
+        ok = self.fm.reroute_symmetric_path(
+            forward_rules=fwd_rules,
+            reverse_rules=rev_rules,
+            match_fields=match_data,
+            priority=200
+        )
+        self.assertTrue(ok)
+        self.assertEqual(mock_reroute.call_count, 3)
+
+        # Kiểm tra cuộc gọi thứ 1 (Forward)
+        first_call = mock_reroute.call_args_list[0]
+        self.assertEqual(first_call.kwargs["dpid"], "12")
+        self.assertEqual(first_call.kwargs["target_port"], 4)
+        self.assertEqual(first_call.kwargs["match_fields"]["ipv4_src"], "10.0.1.2")
+        self.assertEqual(first_call.kwargs["match_fields"]["ipv4_dst"], "10.0.4.1")
+
+        # Kiểm tra cuộc gọi thứ 2 (Reverse - đảo ngược src/dst)
+        second_call = mock_reroute.call_args_list[1]
+        self.assertEqual(second_call.kwargs["dpid"], "7")
+        self.assertEqual(second_call.kwargs["target_port"], 6)
+        self.assertEqual(second_call.kwargs["match_fields"]["ipv4_src"], "10.0.4.1")
+        self.assertEqual(second_call.kwargs["match_fields"]["ipv4_dst"], "10.0.1.2")
+        self.assertEqual(second_call.kwargs["match_fields"]["tcp_src"], 5001)
 
     @patch("requests.Session.post")
     def test_09_set_meter_qos(self, mock_post):
