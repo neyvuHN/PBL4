@@ -360,7 +360,8 @@ class ControllerMonitor:
         if isinstance(val, int):
             return val
         s = str(val).strip()
-        if s in ("LOCAL", "LOCAL_PORT", "4294967294", "fffffffe"):
+        s_lower = s.lower()
+        if s in ("LOCAL", "LOCAL_PORT") or s_lower in ("4294967294", "fffffffe", "0xfffffffe"):
             return -1
         try:
             if s.startswith("0x") or (len(s) == 8 and all(c in "0123456789abcdefABCDEF" for c in s)):
@@ -449,9 +450,6 @@ class ControllerMonitor:
         Bổ sung Zero-Config Fallback & Cache Topology nếu Ryu Controller chưa sẵn sàng hoặc bị mất kết nối.
         """
         now = time.time()
-        if not force_refresh and self.is_connected and self.cached_topology and (now - self.last_topology_fetch < self.topology_cache_ttl):
-            return self.cached_topology
-
         raw_switches = self.get_topology_switches()
         raw_links = self.get_topology_links()
         raw_hosts = self.get_topology_hosts()
@@ -611,11 +609,7 @@ class ControllerMonitor:
         return {"timestamp": time.time(), "total_probed_links": 0, "links": {}}
 
     def get_switches(self, force_refresh: bool = False) -> List[str]:
-        """Lấy danh sách các DPID của Switch đang kết nối tới Ryu Controller (chỉ dùng cache 5s khi is_connected=True)."""
-        now = time.time()
-        if not force_refresh and self.is_connected and (now - self.last_switches_fetch < 5.0) and self.cached_switches:
-            return self.cached_switches
-
+        """Lấy danh sách các DPID của Switch đang kết nối tới Ryu Controller."""
         # Thử lấy từ /v1.0/topology/switches trước
         url_topo = f"{self.base_url}/v1.0/topology/switches"
         try:
@@ -629,7 +623,7 @@ class ControllerMonitor:
                         dpids.append(str(int_id))
                     self.is_connected = True
                     self.cached_switches = dpids
-                    self.last_switches_fetch = now
+                    self.last_switches_fetch = time.time()
                     return dpids
         except Exception as e:
             logger.warning(f"[Telemetry Warning] Không thể lấy danh sách switch từ {url_topo}: {e}. Đang thử endpoint dự phòng...")
@@ -642,7 +636,7 @@ class ControllerMonitor:
                 if isinstance(switches, list) and len(switches) > 0:
                     self.is_connected = True
                     self.cached_switches = [str(s) for s in switches]
-                    self.last_switches_fetch = now
+                    self.last_switches_fetch = time.time()
                     return self.cached_switches
         except Exception as e:
             logger.error(f"[Telemetry Error] Không thể lấy danh sách switch từ endpoint dự phòng {url}: {e}")
@@ -771,9 +765,16 @@ class ControllerMonitor:
                     new_active_dpids.append(dpid)
 
                 for stat in port_stats:
-                    port_no = str(stat.get("port_no", ""))
-                    if port_no in ("4294967294", "LOCAL", "LOCAL_PORT", ""):
+                    raw_port_no = stat.get("port_no", "")
+                    if raw_port_no is None or str(raw_port_no).strip() == "":
                         continue
+                    try:
+                        parsed_port = self._parse_port(raw_port_no)
+                    except ValueError:
+                        continue
+                    if parsed_port <= 0:
+                        continue
+                    port_no = str(parsed_port)
 
                     rx_bytes = stat.get("rx_bytes", 0)
                     tx_bytes = stat.get("tx_bytes", 0)
@@ -797,9 +798,10 @@ class ControllerMonitor:
                             port_mbps = max(rx_mbps, tx_mbps)
                             self.port_bandwidth_map[port_key] = port_mbps
                             # Lưu thêm các định dạng key để tra cứu linh hoạt
-                            _, int_dp, sw_name = self._parse_dpid(dpid)
+                            hex_dp, int_dp, sw_name = self._parse_dpid(dpid)
                             self.port_bandwidth_map[f"{sw_name}_{port_no}"] = port_mbps
                             self.port_bandwidth_map[f"{int_dp}_{port_no}"] = port_mbps
+                            self.port_bandwidth_map[f"{hex_dp}_{port_no}"] = port_mbps
 
                             # Tính % Utilization tức thời của port
                             try:
@@ -809,29 +811,38 @@ class ControllerMonitor:
                                 self.port_utilization_map[port_key] = port_util
                                 self.port_utilization_map[f"{sw_name}_{port_no}"] = port_util
                                 self.port_utilization_map[f"{int_dp}_{port_no}"] = port_util
+                                self.port_utilization_map[f"{hex_dp}_{port_no}"] = port_util
                             except KeyError as e:
                                 logger.error(f"[Telemetry Error] Không thể tính port utilization cho {dpid}_{port_no}: {e}")
 
                             if port_mbps > max_bw:
                                 max_bw = port_mbps
                         else:
-                            _, int_dp, sw_name = self._parse_dpid(dpid)
+                            hex_dp, int_dp, sw_name = self._parse_dpid(dpid)
                             self.port_bandwidth_map[port_key] = 0.0
                             self.port_bandwidth_map[f"{sw_name}_{port_no}"] = 0.0
                             self.port_bandwidth_map[f"{int_dp}_{port_no}"] = 0.0
+                            self.port_bandwidth_map[f"{hex_dp}_{port_no}"] = 0.0
                             self.port_utilization_map[port_key] = 0.0
                             self.port_utilization_map[f"{sw_name}_{port_no}"] = 0.0
                             self.port_utilization_map[f"{int_dp}_{port_no}"] = 0.0
+                            self.port_utilization_map[f"{hex_dp}_{port_no}"] = 0.0
                             self.port_loss_map[port_key] = 0.0
                             self.port_loss_map[f"{sw_name}_{port_no}"] = 0.0
                             self.port_loss_map[f"{int_dp}_{port_no}"] = 0.0
+                            self.port_loss_map[f"{hex_dp}_{port_no}"] = 0.0
 
                         if len(prev_entry) >= 7:
                             prev_rx_pkts, prev_tx_pkts = prev_entry[3], prev_entry[4]
                             prev_rx_drop, prev_tx_drop = prev_entry[5], prev_entry[6]
-                            if rx_pkts >= prev_rx_pkts and tx_pkts >= prev_tx_pkts:
+                            if (
+                                rx_pkts >= prev_rx_pkts
+                                and tx_pkts >= prev_tx_pkts
+                                and rx_drop >= prev_rx_drop
+                                and tx_drop >= prev_tx_drop
+                            ):
                                 p_delta = (rx_pkts - prev_rx_pkts) + (tx_pkts - prev_tx_pkts)
-                                d_delta = max(0, rx_drop - prev_rx_drop) + max(0, tx_drop - prev_tx_drop)
+                                d_delta = (rx_drop - prev_rx_drop) + (tx_drop - prev_tx_drop)
 
                                 # Tính tỷ lệ mất gói tức thời trên từng cổng riêng biệt
                                 port_loss = 0.0
@@ -841,6 +852,7 @@ class ControllerMonitor:
                                 self.port_loss_map[port_key] = port_loss
                                 self.port_loss_map[f"{sw_name}_{port_no}"] = port_loss
                                 self.port_loss_map[f"{int_dp}_{port_no}"] = port_loss
+                                self.port_loss_map[f"{hex_dp}_{port_no}"] = port_loss
 
                                 # Topology-Agnostic: Ghi nhận tỷ lệ rớt gói cao nhất trên các cổng có phát sinh lưu lượng (Principle VI, VIII, XI)
                                 if (p_delta + d_delta) > 0 and port_loss > max_active_loss:
@@ -848,18 +860,27 @@ class ControllerMonitor:
 
                                 total_packets_delta += max(0, p_delta)
                                 total_dropped_delta += max(0, d_delta)
+                            else:
+                                hex_dp, int_dp, sw_name = self._parse_dpid(dpid)
+                                self.port_loss_map[port_key] = 0.0
+                                self.port_loss_map[f"{sw_name}_{port_no}"] = 0.0
+                                self.port_loss_map[f"{int_dp}_{port_no}"] = 0.0
+                                self.port_loss_map[f"{hex_dp}_{port_no}"] = 0.0
                     else:
                         # Khởi tạo snapshot lần đầu tiên cho cổng
-                        _, int_dp, sw_name = self._parse_dpid(dpid)
+                        hex_dp, int_dp, sw_name = self._parse_dpid(dpid)
                         self.port_bandwidth_map[port_key] = 0.0
                         self.port_bandwidth_map[f"{sw_name}_{port_no}"] = 0.0
                         self.port_bandwidth_map[f"{int_dp}_{port_no}"] = 0.0
+                        self.port_bandwidth_map[f"{hex_dp}_{port_no}"] = 0.0
                         self.port_utilization_map[port_key] = 0.0
                         self.port_utilization_map[f"{sw_name}_{port_no}"] = 0.0
                         self.port_utilization_map[f"{int_dp}_{port_no}"] = 0.0
+                        self.port_utilization_map[f"{hex_dp}_{port_no}"] = 0.0
                         self.port_loss_map[port_key] = 0.0
                         self.port_loss_map[f"{sw_name}_{port_no}"] = 0.0
                         self.port_loss_map[f"{int_dp}_{port_no}"] = 0.0
+                        self.port_loss_map[f"{hex_dp}_{port_no}"] = 0.0
 
                     self.prev_port_map[port_key] = (rx_bytes, tx_bytes, now, rx_pkts, tx_pkts, rx_drop, tx_drop)
 
@@ -1119,9 +1140,16 @@ class ControllerMonitor:
         has_delta = False
 
         for stat in port_stats:
-            p_str = str(stat.get("port_no", "")).strip()
-            if p_str in ("4294967294", "LOCAL", "LOCAL_PORT", ""):
+            raw_p = stat.get("port_no", "")
+            if raw_p is None or str(raw_p).strip() == "":
                 continue
+            try:
+                parsed_p = self._parse_port(raw_p)
+            except ValueError:
+                continue
+            if parsed_p <= 0:
+                continue
+            p_str = str(parsed_p)
 
             # Nếu dữ liệu đã được tính sẵn delta_packets và delta_dropped
             if "delta_packets" in stat or "delta_dropped" in stat:
@@ -1200,6 +1228,7 @@ class ControllerMonitor:
                     u_raw = parts[0].split(":", 1)[0].strip()
                     v_raw = parts[1].split(":", 1)[0].strip()
 
+            found_in_ssot = False
             if u_raw and v_raw:
                 try:
                     _, u_int, u_name = self._parse_dpid(u_raw)
@@ -1211,9 +1240,19 @@ class ControllerMonitor:
                     ):
                         if ck in _LINK_DELAY_MAP:
                             total_delay += _LINK_DELAY_MAP[ck]
+                            found_in_ssot = True
                             break
                 except ValueError as e:
-                    logger.warning(f"[Telemetry Latency Warning] Không thể phân giải độ trễ danh định cho link '{lk}': {e}")
+                    logger.error(f"[Telemetry Latency Error] Không thể phân giải DPID trong link '{lk}': {e}")
+                    raise KeyError(f"[Telemetry Latency Error] DPID không hợp lệ trong link '{lk}': {e}") from e
+
+            if not found_in_ssot:
+                err_msg = (
+                    f"[Telemetry Latency Error] Liên kết '{lk}' không tồn tại trong bảng _LINK_DELAY_MAP "
+                    f"(topology_metadata.json - SSOT)! Cấm fallback im lặng về 0.0 ms theo Principle VIII.2 & X."
+                )
+                logger.error(err_msg)
+                raise KeyError(err_msg)
         return round(total_delay, 1)
 
     def calculate_latency_ms(

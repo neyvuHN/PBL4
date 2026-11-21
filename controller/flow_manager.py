@@ -368,14 +368,34 @@ class FlowManager:
             return False
 
         all_ok = True
+        failed_dpids: List[Any] = []
+        cleared_dpids: List[Any] = []
         for dp in dpids:
             try:
                 ok = self.delete_reroute_path(dpid=dp, match_fields=None, priority=200)
-                if not ok:
+                if ok:
+                    cleared_dpids.append(dp)
+                else:
                     all_ok = False
+                    failed_dpids.append(dp)
             except Exception as e:
                 logger.error(f"Lỗi khi clear reroute flows trên dpid={dp}: {e}")
                 all_ok = False
+                failed_dpids.append(dp)
+
+        if all_ok:
+            self.last_status = {
+                "success": True,
+                "action": "clear_all_reroute_flows",
+                "cleared_count": len(cleared_dpids)
+            }
+        else:
+            self.last_status = {
+                "success": False,
+                "error": f"Một hoặc nhiều switch thất bại khi xóa reroute flows: {failed_dpids}",
+                "failed_dpids": failed_dpids,
+                "cleared_count": len(cleared_dpids)
+            }
         return all_ok
 
     def set_meter_qos(self, dpid: Any, meter_id: int, rate_limit_mbps: float) -> bool:

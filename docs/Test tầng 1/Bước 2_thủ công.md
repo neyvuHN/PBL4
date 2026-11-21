@@ -114,13 +114,13 @@ sw1 = mon.get_switches()
 print("1. Khi Ryu tắt từ đầu:", sw1)
 assert sw1 == [], f"VI PHẠM: Ryu tắt mà lại trả về switch giả: {sw1}"
 
-# TH2: Giả lập vừa lấy được cache cách đây 1 giây (< 5s), nhưng Ryu vừa mất kết nối (is_connected=False) hoặc force_refresh=True
+# TH2: Giả lập vừa mới kết nối thành công 1 giây trước (is_connected=True, có cached_switches), sau đó Ryu đột ngột sập!
 mon.cached_switches = ["12", "16"]
 mon.last_switches_fetch = time.time()
-mon.is_connected = False
+mon.is_connected = True  # Đang ở trạng thái True trước khi phát hiện Ryu sập!
 sw2 = mon.get_switches()
-print("2. Khi có cache < 5s nhưng Ryu đã mất kết nối:", sw2, "| cached_switches còn lại:", mon.cached_switches)
-assert sw2 == [] and mon.cached_switches == [], f"VI PHẠM: Ryu đã sập mà vẫn trả về cache cũ: {sw2}"
+print("2. Khi đang is_connected=True và có cache < 5s nhưng Ryu đột ngột sập:", sw2, "| is_connected:", mon.is_connected, "| cached_switches:", mon.cached_switches)
+assert sw2 == [] and mon.is_connected is False and mon.cached_switches == [], f"VI PHẠM: Ryu đã sập mà vẫn trả về cache cũ: {sw2}"
 
 print("=> KẾT LUẬN TC-A5: ĐẠT (PASS)!")
 '
@@ -187,13 +187,13 @@ topo1 = mon.get_raw_topology()
 print("1. Khi chưa có cache:", {k: topo1[k] for k in ("is_live_connected", "is_stale", "raw_switches_count")})
 assert topo1["is_live_connected"] is False and topo1["is_stale"] is False and topo1["switches"] == []
 
-# TH2: Giả lập đã có cache từ lần kết nối trước (< 2s TTL), sau đó Ryu bị tắt (KHÔNG cần mớm force_refresh=True khi is_connected=False)
+# TH2: Giả lập đang kết nối bình thường (is_connected=True, đã có cache < 2s), sau đó Ryu đột ngột bị tắt (KHÔNG gán mớm is_connected=False và KHÔNG truyền force_refresh=True)
 mon.cached_topology = {"switches": [{"name": "s12"}], "links": [], "hosts": [], "raw_switches_count": 1, "raw_links_count": 0, "raw_hosts_count": 0, "is_live_connected": True, "is_stale": False}
 mon.last_topology_fetch = time.time()
-mon.is_connected = False
+mon.is_connected = True  # Đang True trước khi gọi hàm!
 topo2 = mon.get_raw_topology()
-print("2. Khi có cache < 2s nhưng Ryu sập:", {k: topo2[k] for k in ("is_live_connected", "is_stale", "raw_switches_count")})
-assert topo2["is_live_connected"] is False and topo2["is_stale"] is True
+print("2. Khi đang is_connected=True nhưng Ryu đột ngột sập:", {k: topo2[k] for k in ("is_live_connected", "is_stale", "raw_switches_count")})
+assert topo2["is_live_connected"] is False and topo2["is_stale"] is True and mon.is_connected is False
 assert mon.cached_topology["is_live_connected"] is False and mon.cached_topology["is_stale"] is True
 
 print("=> KẾT LUẬN TC-A7: ĐẠT (PASS)!")
@@ -466,12 +466,13 @@ fm = FlowManager("http://127.0.0.1:8080")
 with patch.object(fm.session, "post") as mock_post:
     mock_post.return_value = MagicMock(status_code=200)
 
-    # Thử truyền 4 định dạng DPID khác nhau của cùng switch 12
-    for raw_dpid in ["s12", "12", 12, "000000000000000c"]:
+    # Thử truyền cả 5 định dạng DPID khác nhau của cùng switch 12 (theo đúng mô tả)
+    for raw_dpid in ["s12", "12", 12, "0x0c", "000000000000000c"]:
         ok = fm.delete_reroute_path(dpid=raw_dpid, match_fields={"ipv4_dst": "10.0.4.1"}, priority=200)
         assert ok is True
 
     print("1. Số lần gọi POST /stats/flowentry/delete:", mock_post.call_count)
+    assert mock_post.call_count == 5
     payload = mock_post.call_args.kwargs["json"]
     print("2. JSON Payload lệnh xóa gửi sang Ryu:", payload)
 
@@ -532,7 +533,7 @@ print("=> KẾT LUẬN TC-C2: ĐẠT (PASS)!")
 ---
 
 ### 3. Test TC-C3: `FlowManager.clear_all_reroute_flows()` khi 1 switch bị lỗi giữa chừng (Partial Failure Resilience)
-* **Mục đích:** Giả sử cần dọn dẹp 3 switch `['s12', 's7', 's8']`, nhưng switch ở giữa (`s7`) bị lỗi `HTTP 500`. Hàm **không được dừng đột ngột** (phải tiếp tục dọn nốt `s8`), nhưng kết quả tổng hợp cuối cùng bắt buộc phải trả về `False` để báo cảnh báo.
+* **Mục đích:** Giả sử cần dọn dẹp 3 switch `['s12', 's7', 's8']`, nhưng switch ở giữa (`s7`) bị lỗi `HTTP 500`. Hàm **không được dừng đột ngột** (phải tiếp tục dọn nốt `s8`), nhưng kết quả tổng hợp cuối cùng bắt buộc phải trả về `False` và **`fm.last_status["success"]` phải là `False`** (tuyệt đối không để kết quả thành công của `s8` ở cuối vòng lặp ghi đè `last_status` thành `True`!).
 * **Lệnh chạy trên Terminal:**
 ```bash
 /home/pbl4/PBL4/.venv/bin/python -c '
@@ -551,9 +552,10 @@ with patch.object(fm.session, "post") as mock_post:
     deleted_dpids = [c.kwargs["json"]["dpid"] for c in mock_post.call_args_list]
 
     print("1. Các switch đã được gửi lệnh xóa:", deleted_dpids)
-    print("2. Kết quả tổng hợp trả về:", ok)
+    print("2. Kết quả tổng hợp trả về:", ok, "| last_status:", fm.last_status)
     assert deleted_dpids == [12, 7, 8], "Lỗi: Không được bỏ sót switch s8 phía sau khi s7 lỗi!"
-    assert ok is False, "Lỗi: Có 1 switch thất bại thì kết quả tổng hợp phải là False!"
+    assert ok is False and fm.last_status["success"] is False, "Lỗi: Có 1 switch thất bại thì cả ok và last_status[\"success\"] phải là False!"
+    assert fm.last_status.get("failed_dpids") == ["s7"]
 
 print("=> KẾT LUẬN TC-C3: ĐẠT (PASS)!")
 '
@@ -599,16 +601,20 @@ with patch.object(mon, "get_switches", return_value=["12"]), \
         assert t_idle["max_bandwidth_mbps"] == 0.0
 
     # Chu kỳ 3 (TH2 - Mạng Active): Sau 1.0s, tx_bytes tăng thêm 2,500,000 bytes (-> 3,500,000 bytes = 20.0 Mbps)
-    mon.prev_port_map["12_4"] = (1000000, 1000000, time.time() - 1.0, 100, 100, 0, 0)
-    with patch.object(mon, "get_port_stats", return_value=[
-        {"port_no": 4, "rx_bytes": 1000000, "tx_bytes": 3500000, "rx_packets": 100, "tx_packets": 2000, "rx_dropped": 0, "tx_dropped": 0}
-    ]):
+    # Mock time.time() cách mốc prev đúng 1.000000s để kiểm tra công thức chính xác tuyệt đối 20.0 Mbps (không dùng dung sai 19.5..20.5)
+    t0 = 1000.0
+    mon.prev_port_map["12_4"] = (1000000, 1000000, t0, 100, 100, 0, 0)
+    with patch("controller.monitor.time.time", return_value=t0 + 1.0), \
+         patch.object(mon, "get_port_stats", return_value=[
+             {"port_no": 4, "rx_bytes": 1000000, "tx_bytes": 3500000, "rx_packets": 100, "tx_packets": 2000, "rx_dropped": 0, "tx_dropped": 0}
+         ]):
         t_active = mon.get_network_telemetry()
         bw_s12 = t_active["port_bandwidth_map"]["s12_4"]
         bw_12  = t_active["port_bandwidth_map"]["12_4"]
+        bw_hex = t_active["port_bandwidth_map"]["000000000000000c_4"]
         util   = t_active["port_utilization_map"]["s12_4"]
-        print(f"3. Chu kỳ 3 (+2.5MB sau 1.0s)  : s12_4 = {bw_s12} Mbps | 12_4 = {bw_12} Mbps | Utilization = {util}%")
-        assert 19.5 <= bw_s12 <= 20.5 and bw_s12 == bw_12
+        print(f"3. Chu kỳ 3 (+2.5MB sau đúng 1.0s): s12_4 = {bw_s12} Mbps | 12_4 = {bw_12} Mbps | hex_4 = {bw_hex} Mbps | Utilization = {util}%")
+        assert bw_s12 == 20.0 and bw_12 == 20.0 and bw_hex == 20.0 and util == 100.0
 
 print("=> KẾT LUẬN TC-D1: ĐẠT (PASS)!")
 '
@@ -619,10 +625,11 @@ print("=> KẾT LUẬN TC-D1: ĐẠT (PASS)!")
 
 ---
 
-### 5. Test TC-D2: `ControllerMonitor.get_network_telemetry()` (Lọc bỏ cổng ảo `LOCAL` & Chống số âm khi Counter Reset)
-* **Mục đích:** Kiểm tra 2 bẫy dữ liệu phần cứng OpenFlow tại [monitor.py#L762-L816](file:///home/pbl4/PBL4/controller/monitor.py#L762-L816):
-  1. Mỗi OVS switch luôn trả về cổng quản trị nội bộ có `port_no: "LOCAL"` hoặc `"4294967294"` (`OFPP_LOCAL`). Hệ thống phải bỏ qua hoàn toàn cổng này.
-  2. Nếu OVS switch bị khởi động lại, bộ đếm `rx_bytes`/`tx_bytes` sẽ bị reset về `0` (nhỏ hơn `prev_bytes` của chu kỳ trước). Hệ thống **tuyệt đối không được lấy `current - prev` ra số Mbps âm**, mà phải đưa về `0.0 Mbps` và cập nhật lại mốc mới.
+### 5. Test TC-D2: `ControllerMonitor.get_network_telemetry()` (Lọc bỏ mọi định dạng cổng ảo `LOCAL` & Chống số âm / Zombie Loss khi Counter Reset)
+* **Mục đích:** Kiểm tra 3 bẫy dữ liệu phần cứng OpenFlow tại [monitor.py#L773-L865](file:///home/pbl4/PBL4/controller/monitor.py#L773-L865):
+  1. Mỗi OVS switch có thể trả về cổng quản trị nội bộ ở mọi dạng của `OFPP_LOCAL`: `"LOCAL"`, `"LOCAL_PORT"`, `"4294967294"`, `"fffffffe"`, hoặc `"0xfffffffe"`. Hệ thống phải chuẩn hóa qua `_parse_port()` và bỏ qua hoàn toàn mọi định dạng cổng `LOCAL` này.
+  2. Nếu OVS switch bị reset bộ đếm `rx_bytes`/`tx_bytes` về giá trị nhỏ hơn `prev_bytes`, hệ thống **tuyệt đối không được sinh ra số Mbps âm**, mà phải đưa về `0.0 Mbps` và cập nhật lại mốc mới.
+  3. Ngay cả khi `rx_bytes` vẫn tăng nhưng bộ đếm gói (`rx_packets` hoặc `rx_dropped`) bị reset về số nhỏ hơn chu kỳ trước, `port_loss_map` phải lập tức được reset về `0.0%` chứ không được giữ lại con số `% loss` Zombie của chu kỳ trước.
 * **Lệnh chạy trên Terminal:**
 ```bash
 /home/pbl4/PBL4/.venv/bin/python -c '
@@ -631,23 +638,36 @@ from unittest.mock import patch
 from controller.monitor import ControllerMonitor
 
 mon = ControllerMonitor("http://127.0.0.1:8080")
-# Giả lập chu kỳ trước cổng 12_4 đang có bộ đếm rất lớn (5,000,000 bytes)
-mon.prev_port_map["12_4"] = (5000000, 5000000, time.time() - 1.0, 5000, 5000, 10, 10)
+# Giả lập chu kỳ trước cổng 12_4 đang có bộ đếm rất lớn (5,000,000 bytes, 5000 pkts, 500 drops) và loss cũ 25.0%
+mon.prev_port_map["12_4"] = (5000000, 5000000, time.time() - 1.0, 5000, 5000, 500, 500)
+mon.port_loss_map["s12_4"] = 25.0
 
 with patch.object(mon, "get_switches", return_value=["12"]), \
      patch.object(mon, "get_flow_stats", return_value=[]), \
      patch.object(mon, "get_port_stats", return_value=[
          {"port_no": "LOCAL", "rx_bytes": 999999999, "tx_bytes": 999999999},
          {"port_no": "4294967294", "rx_bytes": 999999999, "tx_bytes": 999999999},
+         {"port_no": "fffffffe", "rx_bytes": 999999999, "tx_bytes": 999999999},
+         {"port_no": "0xfffffffe", "rx_bytes": 999999999, "tx_bytes": 999999999},
          {"port_no": 4, "rx_bytes": 100, "tx_bytes": 100, "rx_packets": 1, "tx_packets": 1, "rx_dropped": 0, "tx_dropped": 0}
      ]):
     tele = mon.get_network_telemetry()
     print("1. Các cổng được ghi nhận trong port_bandwidth_map:", list(tele["port_bandwidth_map"].keys()))
-    print("2. Giá trị Mbps của s12_4 khi counter bị reset (100 < 5,000,000):", tele["port_bandwidth_map"]["s12_4"])
+    print("2. Giá trị Mbps và Loss của s12_4 khi counter bị reset:", tele["port_bandwidth_map"]["s12_4"], "Mbps | Loss:", tele["port_loss_map"]["s12_4"], "%")
 
-    assert "12_LOCAL" not in tele["port_bandwidth_map"] and "12_4294967294" not in tele["port_bandwidth_map"]
-    assert tele["port_bandwidth_map"]["s12_4"] == 0.0, "VI PHẠM: Counter reset mà sinh ra số âm hoặc số rác!"
-    assert mon.prev_port_map["12_4"][0] == 100, "Lỗi: Phải cập nhật lại mốc snapshot mới (100 bytes)"
+    assert set(tele["port_bandwidth_map"].keys()) == {"12_4", "s12_4", "000000000000000c_4"}, "VI PHẠM: Để lọt cổng ảo LOCAL/fffffffe hoặc thiếu định dạng key!"
+    assert tele["port_bandwidth_map"]["s12_4"] == 0.0 and tele["port_loss_map"]["s12_4"] == 0.0
+    assert mon.prev_port_map["12_4"][0] == 100
+
+    # Kiểm tra thêm: Nếu chu kỳ kế tiếp rx_bytes tăng (100 -> 200) nhưng rx_packets lại bị reset (1 -> 0)
+    mon.prev_port_map["12_4"] = (100, 100, time.time() - 1.0, 500, 500, 50, 50)
+    mon.port_loss_map["s12_4"] = 25.0
+    with patch.object(mon, "get_port_stats", return_value=[
+        {"port_no": 4, "rx_bytes": 200, "tx_bytes": 200, "rx_packets": 10, "tx_packets": 10, "rx_dropped": 0, "tx_dropped": 0}
+    ]):
+        tele2 = mon.get_network_telemetry()
+        print("3. Khi chỉ packet counter reset -> Loss của s12_4 được reset về:", tele2["port_loss_map"]["s12_4"], "%")
+        assert tele2["port_loss_map"]["s12_4"] == 0.0, "VI PHẠM: Giữ lại Zombie Loss 25.0% khi packet counter reset!"
 
 print("=> KẾT LUẬN TC-D2: ĐẠT (PASS)!")
 '
@@ -696,7 +716,7 @@ print("=> KẾT LUẬN TC-D3: ĐẠT (PASS)!")
 ### 7. Test TC-D4: `ControllerMonitor.calculate_latency_ms()` (Path-Scoped RTT từ Probe vs. Cảnh báo thiếu Hop)
 * **Mục đích:** Kiểm tra thuật toán tính độ trễ theo tuyến đường (Path-Scoped RTT) tại [monitor.py#L1201-L1294](file:///home/pbl4/PBL4/controller/monitor.py#L1201-L1294):
   1. **Khi Active Probe đo đủ mọi chặng (hop) trên tuyến `['s12-s16', 's16-s7']`:** Ví dụ hop `12-16` đo được `14.2 ms` và hop `16-7` đo được `3.1 ms` $\rightarrow$ Hàm phải trả về tổng thực nghiệm $14.2 + 3.1 = 17.3\text{ ms}$ (không lấy trung bình cộng toàn mạng).
-  2. **Khi Active Probe bị thiếu số đo của 1 hop trên tuyến:** Hàm phải in `logger.warning` chỉ rõ hop nào bị thiếu (`missing_hops: ['s16-s7']`) và trả về tổng độ trễ danh định tĩnh của tuyến đó từ `_LINK_DELAY_MAP` (`10.0ms + 2.0ms = 12.0ms`).
+  2. **Khi Active Probe bị thiếu số đo của 1 hop trên tuyến:** Hàm phải in `logger.warning` chỉ rõ hop nào bị thiếu (`missing_hops: ['s16-s7']`) và trả về tổng độ trễ danh định tĩnh của tuyến đó từ `_LINK_DELAY_MAP` (`10.0ms + 10.0ms = 20.0ms`, theo đúng khai báo `"delay": "10ms"` cho cả hai chặng `12-16` và `16-7` trong [topology_metadata.json](file:///home/pbl4/PBL4/backend_ai/config/topology_metadata.json#L610-L698)).
 * **Lệnh chạy trên Terminal:**
 ```bash
 /home/pbl4/PBL4/.venv/bin/python -c '
@@ -714,25 +734,46 @@ with patch.object(mon, "get_active_probe_metrics", return_value={
     }
 }):
     rtt_live = mon.calculate_latency_ms(path_links=path)
-    print("1. Khi Probe đủ mọi hop trên tuyến ['s12-s16', 's16-s7'] -> RTT thực tế:", rtt_live, "ms")
+    print("1. Khi Probe đủ mọi hop trên tuyến [\"s12-s16\", \"s16-s7\"] -> RTT thực tế:", rtt_live, "ms")
     assert rtt_live == 17.3
 
-# TH2: Active Probe bị thiếu chặng 's16-s7' -> Phải log warning chỉ rõ missing_hops và trả về tổng delay danh định (10ms + 2ms = 12.0ms)
+# TH2: Active Probe bị thiếu chặng "s16-s7" -> Phải log warning chỉ rõ missing_hops và trả về tổng delay danh định (10ms + 10ms = 20.0ms)
 with patch.object(mon, "get_active_probe_metrics", return_value={
     "links": {
         "12-16": {"avg_rtt_ms": 14.2}
     }
 }):
     rtt_fallback = mon.calculate_latency_ms(path_links=path)
-    print("2. Khi Probe thiếu chặng 's16-s7' -> RTT danh định từ SSOT:", rtt_fallback, "ms")
-    assert rtt_fallback == 12.0
+    print("2. Khi Probe thiếu chặng \"s16-s7\" -> RTT danh định từ SSOT:", rtt_fallback, "ms")
+    assert rtt_fallback == 20.0
+
+# TH3: Active Probe CÓ bản ghi của chặng "s16-s7" nhưng avg_rtt_ms = 0.0 (Nhánh 1 của missing_hops)
+with patch.object(mon, "get_active_probe_metrics", return_value={
+    "links": {
+        "12-16": {"avg_rtt_ms": 14.2},
+        "7-16":  {"avg_rtt_ms": 0.0}
+    }
+}):
+    rtt_zero = mon.calculate_latency_ms(path_links=path)
+    print("3. Khi Probe có bản ghi \"7-16\" nhưng avg_rtt_ms=0.0 -> RTT danh định từ SSOT:", rtt_zero, "ms")
+    assert rtt_zero == 20.0
+
+# TH4: Truyền chặng không tồn tại trong SSOT ("s12-s7" không nối trực tiếp) -> Bắt buộc ném KeyError Fail-Fast (cấm trả về 0.0 ms ngầm)
+da_chan_link_ao = False
+with patch.object(mon, "get_active_probe_metrics", return_value={"links": {}}):
+    try:
+        mon.calculate_latency_ms(path_links=["s12-s7"])
+    except KeyError as e:
+        da_chan_link_ao = True
+        print("4. Đã chặn liên kết không có trong SSOT [\"s12-s7\"] bằng KeyError:", e)
+assert da_chan_link_ao is True, "VI PHẠM: Liên kết không có trong SSOT mà lại trả về 0.0ms ngầm định!"
 
 print("=> KẾT LUẬN TC-D4: ĐẠT (PASS)!")
 '
 ```
 * **Giải thích code trong Terminal:**
   * Ở TH1, dù chuỗi đầu vào viết là `"s12-s16"` và `"s16-s7"` nhưng bảng probe lưu key chuẩn hóa là `"12-16"` và `"7-16"`, hàm `calculate_latency_ms` vẫn tự phân giải DPID hai đầu để khớp chính xác và cộng tổng $14.2 + 3.1 = 17.3\text{ ms}$.
-  * Ở TH2, khi chặng `"s16-s7"` bị thiếu trong dữ liệu probe, dòng [monitor.py#L1276](file:///home/pbl4/PBL4/controller/monitor.py#L1276) (`if path_rtts and len(path_rtts) == len(path_links):`) phát hiện mới chỉ có $1/2$ hop nên không trả về con số nửa vời `14.2 ms`, mà in cảnh báo `[Telemetry Latency Warning] Tuyến ['s12-s16', 's16-s7'] không thể đo đủ RTT thực nghiệm (thiếu 1/2 hops: ['s16-s7'])` rồi trả về tổng độ trễ danh định của cả 2 chặng từ `topology_metadata.json` ($10\text{ ms} + 2\text{ ms} = 12.0\text{ ms}$).
+  * Ở TH2 và TH3, khi chặng `"s16-s7"` bị thiếu bản ghi trong dữ liệu probe (Nhánh 2) hoặc có bản ghi nhưng `avg_rtt_ms <= 0.0` (Nhánh 1), dòng [monitor.py#L1294](file:///home/pbl4/PBL4/controller/monitor.py#L1294) (`if path_rtts and len(path_rtts) == len(path_links):`) phát hiện mới chỉ có $1/2$ hop hợp lệ nên không trả về con số nửa vời `14.2 ms`, mà in cảnh báo `[Telemetry Latency Warning] Tuyến ['s12-s16', 's16-s7'] không thể đo đủ RTT thực nghiệm (thiếu 1/2 hops: ['s16-s7'])` rồi trả về tổng độ trễ danh định của cả 2 chặng từ `topology_metadata.json` ($10\text{ ms} + 10\text{ ms} = 20.0\text{ ms}$).
 
 ---
 
