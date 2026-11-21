@@ -249,7 +249,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Hỗ trợ tự động tính delta giữa các snapshot chu kỳ hoặc tiếp nhận delta tính sẵn; khi lưu lượng hồi phục không còn rớt gói mới, tỷ lệ mất gói tức thời trở về chuẩn xác `0.0%`, triệt tiêu hoàn toàn hiện tượng Cumulative Bias vi phạm **Principle V & VIII.2**.
   * Loại bỏ nhánh fallback sang số tích lũy lũy kế lịch sử `total_packets_cum` trong `get_network_telemetry()`.
 
-##### 1.6. Vi phạm Principle VI & VIII.2: Gộp Chung Packet Loss Toàn Mạng Làm Pha Loãng Nghẽn WAN & Fallback Số Cũ Khi Idle
+##### 1.6. Vi phạm Principle VI & VIII.2: Gộp Chung Packet Loss Toàn Mạng Làm Pha Loãng Nghẽn WAN & Fallback Số Cũ Khi Idle (DONE)
 * **Vị trí vi phạm:** [monitor.py#L766-L772](file:///home/pbl4/PBL4/controller/monitor.py#L766-L772)
 * **Đoạn mã vi phạm:**
   ```python
@@ -270,7 +270,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Trong `get_network_telemetry()`: phân lập biến đếm gói và rớt gói trên các cổng WAN (`wan_packets_delta`, `wan_dropped_delta`) tách biệt hoàn toàn khỏi lưu lượng Core/LAN; tính tỷ lệ mất gói `packet_loss` ưu tiên theo điểm nghẽn WAN (`max_wan_loss` kết hợp WAN delta loss), triệt tiêu hoàn toàn sự pha loãng theo **Principle VI (Scoped Bottleneck Measurement)**.
   * Loại bỏ hoàn toàn nhánh fallback sang bộ đếm tích lũy lịch sử (`total_packets_cum`); khi delta = 0 (mạng IDLE), trả về chuẩn xác `0.0%`.
 
-##### 1.7. Vi phạm Principle VIII.2 & VIII.3: `get_switches()` Tự Sinh 17 Switch Ảo Từ Metadata Khi Mất Kết Nối Controller
+##### 1.7. Vi phạm Principle VIII.2 & VIII.3: `get_switches()` Tự Sinh 17 Switch Ảo Từ Metadata Khi Mất Kết Nối Controller (DONE)
 * **Vị trí vi phạm:** [monitor.py#L525-L570](file:///home/pbl4/PBL4/controller/monitor.py#L525-L570)
 * **Đoạn mã vi phạm:**
   ```python
@@ -412,7 +412,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 
 #### 3. [controller/flow_manager.py](file:///home/pbl4/PBL4/controller/flow_manager.py)
 
-##### 3.1. Vi phạm Principle V & VI: Nguy Cơ Flapping Tuyến Do Hết Hạn Hard Timeout
+##### 3.1. Vi phạm Principle V & VI: Nguy Cơ Flapping Tuyến Do Hết Hạn Hard Timeout (DONE)
 * **Vị trí vi phạm:** [flow_manager.py#L46-L47](file:///home/pbl4/PBL4/controller/flow_manager.py#L46-L47) và [flow_manager.py#L70-L71](file:///home/pbl4/PBL4/controller/flow_manager.py#L70-L71)
 * **Đoạn mã vi phạm:**
   ```python
@@ -429,7 +429,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 * **Phân tích kỹ thuật & Hậu quả:** Cài đặt `hard_timeout = 120` giây cho flow nắn luồng bẻ tuyến. Trong các kịch bản nghẽn kéo dài (như Scenario 5 - Golden Benchmark kéo dài 190s), khi vượt quá 120s, rule trên switch sẽ tự động bị xóa, luồng sẽ tự động nhảy ngược lại (flap) về tuyến Primary đang nghẽn do Backend AI không có vòng lặp định kỳ gia hạn rule (proactive keep-alive flow renewal).
 * **Phương án khắc phục (Đã thực hiện):** Thiết lập cấu hình mặc định `hard_timeout = 0` và `idle_timeout = 0` (vô hạn) trong `flow_manager.py` để ngăn chặn hoàn toàn nguy cơ đập nhả tuyến giữa chừng. Đồng thời bổ sung hàm `delete_reroute_path` để chủ động gỡ bỏ flow khi AI phát lệnh `RESTORE` và `clear_all_reroute_flows` để dọn sạch Zombie state khi khởi động/reconnect.
 
-##### 3.2. Vi phạm Principle I, VIII.1 & VIII.2: Silent Fallback `in_port: 1` Không Phân Biệt Luồng & Gây Asymmetric Routing Ngoài Tầm Kiểm Soát
+##### 3.2. Vi phạm Principle I, VIII.1 & VIII.2: Silent Fallback `in_port: 1` Không Phân Biệt Luồng & Gây Asymmetric Routing Ngoài Tầm Kiểm Soát (DONE)
 * **Vị trí vi phạm:** [flow_manager.py#L53-L78](file:///home/pbl4/PBL4/controller/flow_manager.py#L53-L78) đối chiếu với [routes.py#L32-L33](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L32-L33)
 * **Đoạn mã vi phạm:**
   ```python
@@ -454,7 +454,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   2. Bổ sung hàm `extract_elephant_flow_match` trong `routes.py` trích xuất động 5-tuple từ danh sách `top_flows` để thực hiện Selective Elephant Flow Steering cho `AUTO_AI`. Với `BASELINE_1`, caller chủ động truyền rõ ràng `match_fields={"in_port": 1}` theo đúng bản chất thô sơ của Least-Loaded.
   3. Bổ sung cơ chế `delete_reroute_path` khi `RESTORE` và fail-safe cleanup dọn sạch zombie flow rules.
 
-##### 3.3. Vi phạm OpenFlow 1.3 Bitwise Cookie Matching: `cookie_mask = 1` Gây Xóa Nhầm Toàn Bộ Flow Mặc Định (cookie=0)
+##### 3.3. Vi phạm OpenFlow 1.3 Bitwise Cookie Matching: `cookie_mask = 1` Gây Xóa Nhầm Toàn Bộ Flow Mặc Định (cookie=0) (DONE)
 * **Vị trí vi phạm:** [flow_manager.py#L77, L133](file:///home/pbl4/PBL4/controller/flow_manager.py#L77)
 * **Đoạn mã vi phạm:**
   ```python
@@ -472,7 +472,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Hậu quả: Khi phát lệnh gỡ flow bẻ tuyến hoặc dọn dẹp, lệnh này xóa sạch sành sanh toàn bộ flow table của switch kể cả flow định tuyến mặc định, làm sập mạng toàn diện!
 * **Phương án khắc phục (Đã thực hiện):** Cấu hình `cookie_mask = 0xFFFFFFFFFFFFFFFF` (mặt nạ 64-bit toàn 1) để khớp chính xác tuyệt đối duy nhất `cookie = 100`.
 
-##### 3.4. Vi phạm Principle VIII.2 & IX.3: `_parse_dpid_int` Nuốt Lỗi và Fallback Sang `dpid = 0`
+##### 3.4. Vi phạm Principle VIII.2 & IX.3: `_parse_dpid_int` Nuốt Lỗi và Fallback Sang `dpid = 0` (DONE)
 * **Vị trí vi phạm:** [flow_manager.py#L31-L38](file:///home/pbl4/PBL4/controller/flow_manager.py#L31-L38)
 * **Đoạn mã vi phạm:**
   ```python
@@ -487,7 +487,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Khi caller truyền một DPID không tồn tại (ví dụ `"s99"`), hàm nuốt lỗi và trả về `0`. Caller không bắt được lỗi mà tiếp tục đóng gói payload gửi HTTP request tới Ryu với `dpid: 0`.
 * **Phương án khắc phục (Đã thực hiện):** `_parse_dpid_int` ném `ValueError` ngay khi `dpid_int <= 0`, giúp caller fail-fast và từ chối thực thi ngay từ đầu.
 
-##### 3.5. Vi phạm Principle X (SSOT): Hardcode URL Ryu Controller Trong `FlowManager.__init__`
+##### 3.5. Vi phạm Principle X (SSOT): Hardcode URL Ryu Controller Trong `FlowManager.__init__` (DONE)
 * **Vị trí vi phạm:** [flow_manager.py#L23](file:///home/pbl4/PBL4/controller/flow_manager.py#L23)
 * **Đoạn mã vi phạm:**
   ```python
@@ -571,7 +571,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 
 #### 5. [network/config.py](file:///home/pbl4/PBL4/network/config.py)
 
-##### 5.1. Vi phạm Principle II & VIII.1: Khai Báo Sai Switch Biên Site B (Xung Đột Với topo_v1.py)
+##### 5.1. Vi phạm Principle II & VIII.1: Khai Báo Sai Switch Biên Site B (Xung Đột Với topo_v1.py) (DONE)
 * **Vị trí vi phạm:** [config.py#L141](file:///home/pbl4/PBL4/network/config.py#L141) đối chiếu với [topo_v1.py#L149-L150](file:///home/pbl4/PBL4/network/topo_v1.py#L149-L150)
 * **Đoạn mã vi phạm:**
   ```python
@@ -587,13 +587,13 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Switch `s13` là Access Switch của Site B (chỉ nối với host `h_b1`, `h_b2`, `h_traf_b` và nối lên `s14`), không hề có kết nối trực tiếp vào các switch WAN (`s15`, `s16`, `s17`).
   * Switch biên thực sự của Site B là `s14` (`s_edge_b`).
   * Khai báo sai trong `config.py` làm cho lập trình viên Backend phải hardcode `dpid="14"` trong `routes.py`, tạo ra sự bất nhất (inconsistency) giữa các tầng và phá vỡ vai trò Single Source of Truth của `config.py`.
-* **Phương án khắc phục (Đã thực hiện):** Đã sửa `EDGE_SWITCH_B = "s14"` trong `network/config.py` để đồng bộ hoàn toàn với `topo_v1.py` và `topology_metadata.json`.
+* **Phương án khắc phục (Đã thực hiện):** Đã xóa bỏ hoàn toàn toàn bộ các biến switch và định nghĩa topology khỏi `network/config.py` (`EDGE_SWITCH_A`, `EDGE_SWITCH_B`), quy tụ 100% thuộc tính mạng vào Nguồn chân lý duy nhất (SSOT) `backend_ai/config/topology_metadata.json` theo Principle X & XI.
 
 ---
 
-#### 6. [network/topo_v1.py](file:///home/pbl4/PBL4/network/topo_v1.py)
+#### 6. [network/topo_v1.py](file:///home/pbl4/PBL4/network/topo_v1.py) (DONE)
 
-##### 6.1. Rà Soát Tính Đồng Bộ Cấu Hình Mininet TCLink Với Topology Metadata
+##### 6.1. Rà Soát Tính Đồng Bộ Cấu Hình Mininet TCLink Với Topology Metadata (DONE)
 * **Vị trí rà soát:** [topo_v1.py#L158-L178](file:///home/pbl4/PBL4/network/topo_v1.py#L158-L178)
 * **Phân tích kỹ thuật:**
   * Cần đảm bảo các tham số `bw` và `delay` trong lệnh `self.addLink()` của Mininet khớp từng bit với `link_profiles` trong `topology_metadata.json`:
@@ -601,12 +601,15 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
     - WAN2 (`s12 <-> s16` và `s16 <-> s14`): `bw=50, delay='10ms'`
     - WAN3 (`s12 <-> s17` và `s17 <-> s14`): `bw=10, delay='30ms'`
   * Bất kỳ sự lệch pha nào giữa băng thông cấu hình ảo TCLink và metadata cũng sẽ làm sai lệch ngưỡng kích hoạt của AI Policy Engine.
-
+* **Phương án khắc phục (Đã thực hiện):**
+  * Tái cấu trúc toàn bộ `network/topo_v1.py` thành **PBL4DynamicTopo** (Dynamic IaC Loader).
+  * 100% thiết bị (Switch, Host, Server) và liên kết (Bandwidth, Delay, Max Queue Size) được đọc động trực tiếp từ `backend_ai/config/topology_metadata.json`.
+  * Tích hợp Runtime Gatekeeper thẩm định 13 định luật đồ thị trước khi khởi tạo Mininet, loại bỏ hoàn toàn nguy cơ lệch pha cấu hình.
 ---
 
 #### 7. [network/scenario_engine.py](file:///home/pbl4/PBL4/network/scenario_engine.py)
 
-##### 7.1. Vi phạm Principle I, II & VIII.3: `_sync_telemetry_to_backend()` Tự Chế Số Liệu Lý Thuyết M/M/1 & Loss Rồi Bắn Trực Tiếp Vào Backend
+##### 7.1. Vi phạm Principle I, II & VIII.3: `_sync_telemetry_to_backend()` Tự Chế Số Liệu Lý Thuyết M/M/1 & Loss Rồi Bắn Trực Tiếp Vào Backend (DONE)
 * **Vị trí vi phạm:** [scenario_engine.py#L380-L432](file:///home/pbl4/PBL4/network/scenario_engine.py#L380-L432)
 * **Đoạn mã vi phạm:**
   ```python

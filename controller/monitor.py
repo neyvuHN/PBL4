@@ -661,14 +661,17 @@ class ControllerMonitor:
         if not switches:
             self.is_connected = False
             self.active_dpids = []
+            self.port_bandwidth_map.clear()
+            self.port_utilization_map.clear()
+            self.port_loss_map.clear()
             return {
                 "max_bandwidth_mbps": 0.0,
                 "active_switches": 0,
                 "is_connected": False,
                 "packet_loss": 0.0,
-                "port_bandwidth_map": dict(self.port_bandwidth_map),
-                "port_utilization_map": dict(self.port_utilization_map),
-                "port_loss_map": dict(self.port_loss_map),
+                "port_bandwidth_map": {},
+                "port_utilization_map": {},
+                "port_loss_map": {},
                 "top_heavy_flows": []
             }
 
@@ -684,8 +687,6 @@ class ControllerMonitor:
 
         total_dropped_delta = 0
         total_packets_delta = 0
-        total_dropped_cum = 0
-        total_packets_cum = 0
         max_active_loss = 0.0
 
         for dpid, port_stats in stats_results:
@@ -705,9 +706,6 @@ class ControllerMonitor:
                     tx_pkts = stat.get("tx_packets", 0)
                     rx_drop = stat.get("rx_dropped", 0) + stat.get("rx_errors", 0)
                     tx_drop = stat.get("tx_dropped", 0) + stat.get("tx_errors", 0)
-
-                    total_dropped_cum += (rx_drop + tx_drop)
-                    total_packets_cum += (rx_pkts + tx_pkts)
 
                     port_key = f"{dpid}_{port_no}"
 
@@ -812,15 +810,20 @@ class ControllerMonitor:
             top_flows = self.get_top_heavy_flows(top_n=3, dpids=target_flow_dpids)
 
         self.is_connected = (active_switch_count > 0)
+        if not self.is_connected:
+            self.port_bandwidth_map.clear()
+            self.port_utilization_map.clear()
+            self.port_loss_map.clear()
+
         return {
-            "max_bandwidth_mbps": max_bw,
+            "max_bandwidth_mbps": max_bw if self.is_connected else 0.0,
             "active_switches": active_switch_count,
             "is_connected": self.is_connected,
-            "packet_loss": round(calc_loss, 2),
-            "port_bandwidth_map": dict(self.port_bandwidth_map),
-            "port_utilization_map": dict(self.port_utilization_map),
-            "port_loss_map": dict(self.port_loss_map),
-            "top_heavy_flows": top_flows
+            "packet_loss": round(calc_loss, 2) if self.is_connected else 0.0,
+            "port_bandwidth_map": dict(self.port_bandwidth_map) if self.is_connected else {},
+            "port_utilization_map": dict(self.port_utilization_map) if self.is_connected else {},
+            "port_loss_map": dict(self.port_loss_map) if self.is_connected else {},
+            "top_heavy_flows": top_flows if self.is_connected else []
         }
 
     def get_port_capacity(self, dpid: Any, port_no: Any) -> float:
@@ -1088,10 +1091,8 @@ class ControllerMonitor:
 
     def calculate_latency_ms(
         self,
-        throughput_mbps: float = 0.0,
         base_latency_ms: float = 0.0,
-        path_links: Optional[List[str]] = None,
-        link_capacity_mbps: Optional[float] = None
+        path_links: Optional[List[str]] = None
     ) -> float:
         """
         Tính toán độ trễ RTT thực tế theo từng tuyến đường (Path-Scoped RTT).
@@ -1126,10 +1127,14 @@ class ControllerMonitor:
                     if rtt_val and float(rtt_val) > 0.0:
                         path_rtts.append(float(rtt_val))
 
-            if path_rtts:
+            # Chỉ trả về tổng RTT thực nghiệm khi TẤT CẢ các hop trong path_links đều đã có số đo hợp lệ
+            # Nếu chỉ mới có số đo của một phần các hop, không cộng thiếu (tránh báo cáo trễ thấp ảo),
+            # mà chuyển sang fallback danh định base_latency_ms
+            if path_rtts and len(path_rtts) == len(path_links):
                 return round(sum(path_rtts), 1)
 
         # 2. Khi chưa có dữ liệu probe cho tuyến, trả về độ trễ danh định của tuyến từ metadata
+        # WARNING: HARDCODED / MOCK / FALLBACK - Fallback sang độ trễ danh định tĩnh base_latency_ms khi chưa có dữ liệu Active Probing thực nghiệm
         return round(base_latency_ms, 1)
 
 

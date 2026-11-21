@@ -72,9 +72,13 @@ def invert_match_fields(match: Optional[Dict[str, Any]]) -> Optional[Dict[str, A
     Đảo ngược các trường match 5-tuple (src <-> dst) phục vụ luồng chiều về (Return Traffic).
     Đảm bảo định tuyến đối xứng hai chiều (Full Symmetric Bidirectional Routing),
     triệt tiêu hoàn toàn rủi ro Asymmetric Routing theo Nguyên tắc XI.
+    Nếu match là None: trả về None.
+    Nếu match là {} (match-all coarse steering): chiều về cũng là {} tương ứng.
     """
-    if not match:
+    if match is None:
         return None
+    if not match:
+        return {}
     rev = dict(match)
     if "ipv4_src" in match and "ipv4_dst" in match:
         rev["ipv4_src"] = match["ipv4_dst"]
@@ -176,8 +180,8 @@ def apply_path_steering(
             return False
 
         all_ok = True
-        fwd_match = match_fields or {"in_port": 1}
-        rev_match = invert_match_fields(match_fields)
+        fwd_match = match_fields if match_fields is not None else {}
+        rev_match = invert_match_fields(fwd_match)
 
         # 1. Cài đặt chiều đi trên các Switch phân kỳ (Forward Rules)
         for rule in forward_rules:
@@ -193,7 +197,7 @@ def apply_path_steering(
                 all_ok = False
 
         # 2. Cài đặt chiều về trên các Switch hội tụ (Reverse Rules)
-        if rev_match and reverse_rules:
+        if rev_match is not None and reverse_rules:
             for rule in reverse_rules:
                 ok = flow_manager_instance.reroute_path(
                     dpid=rule["dpid"],
@@ -211,7 +215,7 @@ def apply_path_steering(
             rev_names = [f"{r['switch_name']}(p{r['target_port']})" for r in reverse_rules]
             print(f"[Backend Path Steering] Nắn tuyến {target_str} THÀNH CÔNG ĐỐI XỨNG:")
             print(f"  -> Chiều đi (Forward): {', '.join(fwd_names)}")
-            if rev_names and rev_match:
+            if rev_names and rev_match is not None:
                 print(f"  -> Chiều về (Reverse): {', '.join(rev_names)}")
         else:
             print(f"[Backend Warning] Nắn luồng sang {target_str} chưa thành công hoàn toàn.")
@@ -284,9 +288,7 @@ async def ryu_polling_loop():
 
                 # 1. Tính độ trễ RTT thực tế theo từng tuyến đường (Path-Scoped RTT)
                 system_state["latency_ms"] = monitor_instance.calculate_latency_ms(
-                    throughput_mbps=bw,
                     base_latency_ms=base_latency,
-                    link_capacity_mbps=path_capacity,
                     path_links=path_link_keys
                 )
 
@@ -309,8 +311,8 @@ async def ryu_polling_loop():
                 active_path_loss = max(path_probe_losses) if path_probe_losses else 0.0
 
                 of_loss = telemetry.get("packet_loss", 0.0)
-                congestion_loss = round(((bw - path_capacity) / bw) * 100.0, 2) if bw > path_capacity else 0.0
-                system_state["packet_loss"] = max(active_path_loss, of_loss, congestion_loss)
+                # Packet loss thực tế từ Active Probing và OpenFlow switch port stats (Principle VIII.3: Không dùng công thức mock lý thuyết)
+                system_state["packet_loss"] = max(active_path_loss, of_loss)
 
                 # 3. Cập nhật danh sách Top Heavy Flows
                 system_state["top_flows"] = telemetry.get("top_heavy_flows", [])
@@ -364,35 +366,29 @@ async def ryu_polling_loop():
                         alt_target = str(alt_cands[0]["path_id"]) if alt_cands else default_path_id
                         system_state["active_path_id"] = alt_target
                         system_state["routing_state"] = "STEERED"
-                        apply_path_steering(alt_target, match_fields={"in_port": 1})
+                        elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
+                        apply_path_steering(alt_target, match_fields=elephant_match or {})
                     elif bw <= (path_capacity * 0.6) and system_state["routing_state"] == "STEERED":
                         system_state["active_path_id"] = default_path_id
                         system_state["routing_state"] = "DEFAULT"
-                        apply_path_steering(default_path_id, match_fields={"in_port": 1})
+                        apply_path_steering(default_path_id)
 
                 log_counter += 1
                 if log_counter % 2 == 0:  # In log thông số mỗi 1 giây
                     sw_cnt = telemetry.get("active_switches", 0)
                     print(f"[Backend Telemetry] BW: {bw:.2f} Mbps | Pred: {predicted:.2f} Mbps | Path: {system_state['active_path_id']} ({system_state['routing_state']}) | Switches: {sw_cnt}", flush=True)
             else:
-                import time as _time_mod
-                has_recent_simulation = (_time_mod.time() - system_state.get("last_telemetry_post_time", 0.0)) < 3.0
-                if has_recent_simulation:
-                    system_state["status"] = "online"
-                    system_state["is_controller_connected"] = True
-                    system_state["active_switches"] = topology_service.get_total_switch_count()
-                else:
-                    system_state["status"] = "controller_disconnected"
-                    system_state["is_controller_connected"] = False
-                    system_state["active_switches"] = 0
-                    system_state["current_bandwidth"] = 0.0
-                    system_state["predicted_bandwidth"] = 0.0
-                    system_state["packet_loss"] = 0.0
-                    system_state["active_flows"] = []
-                    system_state["down_links"] = []
-                    log_counter += 1
-                    if log_counter % 4 == 0:  # In cảnh báo chưa kết nối Ryu mỗi 2 giây
-                        print("[Backend Telemetry] Warning: Ryu Controller (http://localhost:8080) not connected yet.", flush=True)
+                system_state["status"] = "controller_disconnected"
+                system_state["is_controller_connected"] = False
+                system_state["active_switches"] = 0
+                system_state["current_bandwidth"] = 0.0
+                system_state["predicted_bandwidth"] = 0.0
+                system_state["packet_loss"] = 0.0
+                system_state["active_flows"] = []
+                system_state["down_links"] = []
+                log_counter += 1
+                if log_counter % 4 == 0:  # In cảnh báo chưa kết nối Ryu mỗi 2 giây
+                    print("[Backend Telemetry] Warning: Ryu Controller (http://localhost:8080) not connected yet.", flush=True)
         except Exception as e:
             print(f"[Backend Telemetry Error] {e}", flush=True)
         await asyncio.sleep(0.5)
@@ -469,12 +465,6 @@ def get_network_topology(force_refresh: bool = False):
 @router.post("/telemetry")
 def receive_telemetry(telemetry: TelemetryData):
     """Tiếp nhận dữ liệu đo đạc telemetry từ Controller hoặc Client."""
-    import time as _time_mod
-    system_state["last_telemetry_post_time"] = _time_mod.time()
-    system_state["status"] = "online"
-    system_state["is_controller_connected"] = True
-    system_state["active_switches"] = topology_service.get_total_switch_count()
-
     system_state["current_bandwidth"] = telemetry.bandwidth_mbps
     system_state["latency_ms"] = telemetry.latency_ms
     system_state["packet_loss"] = telemetry.packet_loss
@@ -529,7 +519,7 @@ def receive_telemetry(telemetry: TelemetryData):
                 system_state["active_path_id"] = target_p
                 system_state["routing_state"] = "STEERED"
                 elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
-                match_to_use = elephant_match if elephant_match else {"in_port": 1}
+                match_to_use = elephant_match if elephant_match is not None else {}
                 system_state["steered_match"] = match_to_use
                 apply_path_steering(target_p, match_fields=match_to_use)
         elif action == "RESTORE":
@@ -581,7 +571,7 @@ def control_network(req: ControlRequest):
         system_state["routing_state"] = "STEERED" if target_p != default_path_id else "DEFAULT"
 
         elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
-        match_to_use = elephant_match if elephant_match else {"in_port": 1}
+        match_to_use = elephant_match if elephant_match is not None else {}
         system_state["steered_match"] = match_to_use
         apply_path_steering(target_p, match_fields=match_to_use)
 

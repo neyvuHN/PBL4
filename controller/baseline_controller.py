@@ -44,8 +44,13 @@ class Baseline0DijkstraController(AutonomousSdnController):
         """
         path = self.routing_strategy.calculate_path(src_dpid, dst_dpid, context=self)
         if path:
-            # Tính tổng cost để log nhất quán
-            total_cost = sum(self.link_costs.get((path[i], path[i+1]), 0) for i in range(len(path)-1))
+            # Tính tổng cost để log nhất quán (Fail-Fast nếu thiếu link cost theo Principle VIII.2 & X.3)
+            total_cost = 0
+            for i in range(len(path) - 1):
+                link_pair = (path[i], path[i + 1])
+                if link_pair not in self.link_costs:
+                    raise KeyError(f"Thiếu link cost cho cặp nút {link_pair} trong link_costs (Principle VIII.2 & X.3)!")
+                total_cost += self.link_costs[link_pair]
             print(f"[Baseline 0 Static Dijkstra] Tuyến tĩnh s{src_dpid} -> s{dst_dpid}: {path} (Tổng Cost: {total_cost})")
         else:
             print(f"[Baseline 0 ERROR] Không tìm thấy tuyến đường giữa s{src_dpid} và s{dst_dpid}")

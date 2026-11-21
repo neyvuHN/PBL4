@@ -27,6 +27,57 @@ class ControllerClient:
         # Nạp cấu hình profile và ánh xạ cổng độc lập hoàn toàn với nhãn 'wan' (Principle XI & Multi-Graph)
         self.path_profiles: Dict[str, Dict[str, Any]] = self._load_topology_path_profiles()
         self.port_mapping: Dict[str, Any] = self._load_topology_port_mapping()
+        self.link_metrics: Dict[Tuple[str, str], Dict[str, float]] = self._load_topology_link_metrics()
+
+    @staticmethod
+    def _normalize_node_id(node: Any) -> str:
+        """Chuẩn hóa node ID sang chuỗi số nguyên đại diện (hỗ trợ cả int, 's12', '12', hex)."""
+        s = str(node).strip()
+        if s.startswith("s") and len(s) > 1 and s[1:].isdigit():
+            return s[1:]
+        if s.isdigit():
+            return str(int(s))
+        try:
+            return str(int(s, 16))
+        except ValueError:
+            return s
+
+    def _load_topology_link_metrics(self) -> Dict[Tuple[str, str], Dict[str, float]]:
+        """
+        Nạp thông số băng thông (capacity) và độ trễ (delay) cho từng cặp liên kết switch-switch
+        từ topology_metadata.json (Zero Hardcoding).
+        """
+        link_metrics: Dict[Tuple[str, str], Dict[str, float]] = {}
+        if not os.path.exists(self.metadata_path):
+            return link_metrics
+
+        try:
+            with open(self.metadata_path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+
+            from backend_ai.services.topology_service import TopologyService
+            for lk in meta.get("links", []):
+                u = self._normalize_node_id(lk.get("src", ""))
+                v = self._normalize_node_id(lk.get("dst", ""))
+                if not u or not v:
+                    continue
+                if "capacity" not in lk and "bandwidth" not in lk:
+                    raise KeyError(f"Link ({u}, {v}) thiếu thuộc tính capacity/bandwidth trong metadata (Principle VIII.1 & X.3)!")
+                if "delay" not in lk:
+                    raise KeyError(f"Link ({u}, {v}) thiếu thuộc tính delay trong metadata (Principle VIII.1 & X.3)!")
+
+                cap_raw = lk.get("capacity") or lk.get("bandwidth")
+                cap = TopologyService.parse_capacity_mbps(cap_raw)
+                if cap <= 0:
+                    raise ValueError(f"Dung lượng không hợp lệ ({cap_raw}) cho link ({u}, {v})")
+                delay = TopologyService.parse_delay_ms(lk["delay"])
+
+                # Lưu trữ hai chiều cho cặp nút u, v
+                link_metrics[(u, v)] = {"bw": cap, "delay": delay}
+                link_metrics[(v, u)] = {"bw": cap, "delay": delay}
+        except Exception as e:
+            print(f"[Controller Client ERROR] Lỗi nạp link metrics từ {self.metadata_path}: {e}")
+        return link_metrics
 
     def _load_topology_path_profiles(self) -> Dict[str, Dict[str, Any]]:
         """
@@ -88,29 +139,18 @@ class ControllerClient:
                     if ("ip" in u_dev and "mac" in u_dev) or ("ip" in v_dev and "mac" in v_dev):
                         continue
 
-                    bw_val = 0.0
-                    bw_raw = lk.get("capacity") or lk.get("bandwidth", "0M")
-                    if isinstance(bw_raw, (int, float)):
-                        bw_val = float(bw_raw)
-                    elif isinstance(bw_raw, str):
-                        bw_clean = bw_raw.upper().replace("MBPS", "").replace("M", "").replace("G", "000").strip()
-                        try:
-                            bw_val = float(bw_clean)
-                        except ValueError:
-                            bw_val = 0.0
+                    if "capacity" not in lk and "bandwidth" not in lk:
+                        raise KeyError(f"Link s{u}:{u_p}-s{v}:{v_p} thiếu thuộc tính capacity/bandwidth trong metadata (Principle VIII.1 & X.3)!")
+                    if "delay" not in lk:
+                        raise KeyError(f"Link s{u}:{u_p}-s{v}:{v_p} thiếu thuộc tính delay trong metadata (Principle VIII.1 & X.3)!")
 
-                    delay_val = 0.0
-                    delay_raw = lk.get("delay", "0ms")
-                    if isinstance(delay_raw, (int, float)):
-                        delay_val = float(delay_raw)
-                    elif isinstance(delay_raw, str):
-                        delay_clean = delay_raw.lower().replace("ms", "").replace("s", "000").strip()
-                        try:
-                            delay_val = float(delay_clean)
-                        except ValueError:
-                            delay_val = 0.0
+                    cap_raw = lk.get("capacity") or lk.get("bandwidth")
+                    bw_val = TopologyService.parse_capacity_mbps(cap_raw)
+                    if bw_val <= 0:
+                        raise ValueError(f"Dung lượng không hợp lệ ({cap_raw}) cho link s{u}:{u_p}-s{v}:{v_p}")
 
-                    ospf_cost = (1000.0 / bw_val if bw_val > 0 else 9999.0) + delay_val
+                    delay_val = TopologyService.parse_delay_ms(lk["delay"])
+                    ospf_cost = (1000.0 / bw_val) + delay_val
 
                     port_path_id = f"PATH_s{u}:{u_p}_s{v}:{v_p}"
                     if port_path_id not in profiles:
@@ -309,12 +349,29 @@ class ControllerClient:
 
                 # Nếu có routes chạy nhưng không khớp profile mẫu có sẵn, tính toán trực tiếp từ các links trên tuyến
                 if unique_links:
-                    link_to_ports = self.port_mapping.get("link_to_ports", {})
-                    # Tính toán dung lượng tối thiểu và tổng trễ của các chặng từ metadata
-                    dyn_bw = 100.0  # Giá trị khởi tạo chuẩn
-                    dyn_delay = 5.0
-                    dyn_path_id = f"PATH_{'_'.join(str(d) for d in routes[0].get('path_dpids', []))}"
-                    return dyn_path_id, dyn_delay, dyn_bw, unique_links
+                    path_dpids = routes[0].get("path_dpids", [])
+                    if len(path_dpids) >= 2:
+                        route_caps = []
+                        route_delays = []
+                        for i in range(len(path_dpids) - 1):
+                            u_norm = self._normalize_node_id(path_dpids[i])
+                            v_norm = self._normalize_node_id(path_dpids[i + 1])
+                            metrics = self.link_metrics.get((u_norm, v_norm))
+                            if metrics:
+                                if metrics["bw"] > 0:
+                                    route_caps.append(metrics["bw"])
+                                route_delays.append(metrics["delay"])
+                            else:
+                                # Fail-fast theo Principle VIII & X: Không ngầm giả định thông số khi thiếu metadata
+                                raise KeyError(f"Không tìm thấy cấu hình link ({u_norm}, {v_norm}) trong topology_metadata.json")
+
+                        if not route_caps:
+                            raise KeyError(f"Không thể xác định dung lượng bottleneck cho tuyến {path_dpids} từ metadata")
+
+                        dyn_bw = min(route_caps)
+                        dyn_delay = round(sum(route_delays), 2)
+                        dyn_path_id = f"PATH_{'_'.join(str(d) for d in path_dpids)}"
+                        return dyn_path_id, dyn_delay, dyn_bw, unique_links
 
         except Exception as e:
             print(f"[Controller Client ERROR] Lỗi truy vấn get_active_routes() từ Controller: {e}")
@@ -405,10 +462,8 @@ class ControllerClient:
             packet_loss = float(telemetry.get("packet_loss", 0.0))
 
             latency = self.monitor.calculate_latency_ms(
-                throughput_mbps=effective_bw,
                 base_latency_ms=base_lat,
-                path_links=path_links,
-                link_capacity_mbps=path_cap if path_cap > 0.0 else None
+                path_links=path_links
             )
 
             success = self.send_telemetry(

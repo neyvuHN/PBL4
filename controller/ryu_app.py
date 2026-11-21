@@ -240,7 +240,9 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 ip = str(dev_v.get("ip", "")).strip()
                 mac = str(dev_v.get("mac", "")).strip()
                 sw = dev_v.get("attached_switch", "")
-                port = dev_v.get("attached_port", 1)
+                if "attached_port" not in dev_v:
+                    raise KeyError(f"Thiết bị endpoint '{dev_k}' thiếu thuộc tính bắt buộc 'attached_port' trong metadata (Principle VIII.1 & X.3)!")
+                port = int(dev_v["attached_port"])
                 if ip and mac:
                     clean_ip = ip.split("/")[0]
                     self.ip_to_mac[clean_ip] = mac.lower()
@@ -248,7 +250,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 if mac and sw:
                     try:
                         sw_num = _normalize_dpid(sw)
-                        self.host_locations[mac.lower()] = (sw_num, int(port))
+                        self.host_locations[mac.lower()] = (sw_num, port)
                     except ValueError as e:
                         print(f"[Ryu App Warning] Bỏ qua host location do DPID không hợp lệ: {e}")
             elif "dpid" in dev_v:
@@ -258,7 +260,9 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     clean_gw = str(gw_ip).strip().split("/")[0]
                     try:
                         sw_num = _normalize_dpid(dev_k)
-                        gw_mac = f"00:00:00:00:{int(sw_num):02x}:fe"
+                        sw_int = int(sw_num)
+                        # Format MAC 6-octet an toàn hỗ trợ DPID vượt quá 255 (Principle XI)
+                        gw_mac = f"00:00:{(sw_int >> 16) & 0xff:02x}:{(sw_int >> 8) & 0xff:02x}:{sw_int & 0xff:02x}:fe"
                         self.ip_to_mac[clean_gw] = gw_mac
                         self.ip_to_mac[str(gw_ip).strip()] = gw_mac
                     except ValueError as e:
@@ -556,8 +560,9 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
     # --------------------------------------------------------------------------
     def _build_probe_packet(self, src_dpid, dst_dpid, seq):
         """Tạo gói tin Ethernet tùy biến đo RTT và Loss (Ethertype 0x07C3)."""
-        src_mac = f"02:00:00:00:{src_dpid:02x}:01"
-        dst_mac = f"02:00:00:00:{dst_dpid:02x}:02"
+        # Format MAC 6-octet an toàn hỗ trợ DPID vượt quá 255 (Principle XI)
+        src_mac = f"02:00:{(src_dpid >> 16) & 0xff:02x}:{(src_dpid >> 8) & 0xff:02x}:{src_dpid & 0xff:02x}:01"
+        dst_mac = f"02:00:{(dst_dpid >> 16) & 0xff:02x}:{(dst_dpid >> 8) & 0xff:02x}:{dst_dpid & 0xff:02x}:02"
         pkt = packet.Packet()
         pkt.add_protocol(ethernet.ethernet(
             ethertype=self.PROBE_ETHERTYPE,
