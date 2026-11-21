@@ -114,7 +114,7 @@ class CostBasedRoutingStrategy(BaseRoutingStrategy):
                 return float('inf'), 1.0, float('inf'), 1.0
 
             # 1. Utilisation U_p (Nút thắt cổ chai lớn nhất)
-            current_bw = self.get_port_metric(port_bw_map, u, out_port)
+            current_bw = self.get_port_metric(port_bw_map, u, out_port, default_val=0.0, allow_fallback=True)
             util = max(0.0, current_bw / float(cap))
             if util > max_util:
                 max_util = util
@@ -129,7 +129,7 @@ class CostBasedRoutingStrategy(BaseRoutingStrategy):
 
             # 3. Packet Loss L_p (Xác suất rớt gói tích lũy)
             # loss_val trích xuất từ OpenFlow port stats (0.0 -> 1.0 hoặc dạng % từ monitor 0.0 -> 100.0)
-            raw_loss = self.get_port_metric(port_loss_map, u, out_port)
+            raw_loss = self.get_port_metric(port_loss_map, u, out_port, default_val=0.0, allow_fallback=True)
             loss_rate = float(raw_loss)
             if loss_rate > 1.0:
                 # Nếu tỷ lệ rớt gói biểu diễn ở thang phần trăm 0 -> 100%, chuẩn hóa về 0.0 -> 1.0

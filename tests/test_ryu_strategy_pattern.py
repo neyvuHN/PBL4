@@ -81,18 +81,18 @@ class TestRyuAppStrategyPattern(unittest.TestCase):
         self.assertEqual(BaseRoutingStrategy.get_port_metric(metric_str1, 12, 3), 50.0)
         self.assertEqual(BaseRoutingStrategy.get_port_metric(metric_str2, 12, 3), 55.0)
 
-        # 2. Khi allow_fallback=True (mặc định có log warning), trả về default_val khi rỗng hoặc thiếu
-        self.assertEqual(BaseRoutingStrategy.get_port_metric({}, 12, 3, default_val=0.0), 0.0)
-        self.assertEqual(BaseRoutingStrategy.get_port_metric(None, 12, 3, default_val=10.0), 10.0)
-        self.assertEqual(BaseRoutingStrategy.get_port_metric(metric_tuple, 12, 99, default_val=0.0), 0.0)
+        # 2. Khi bật allow_fallback=True (có log warning), trả về default_val khi rỗng hoặc thiếu
+        self.assertEqual(BaseRoutingStrategy.get_port_metric({}, 12, 3, default_val=0.0, allow_fallback=True), 0.0)
+        self.assertEqual(BaseRoutingStrategy.get_port_metric(None, 12, 3, default_val=10.0, allow_fallback=True), 10.0)
+        self.assertEqual(BaseRoutingStrategy.get_port_metric(metric_tuple, 12, 99, default_val=0.0, allow_fallback=True), 0.0)
 
-        # 3. Khi allow_fallback=False (chế độ nghiêm ngặt fail-fast theo Principle VIII), ném KeyError
+        # 3. Mặc định allow_fallback=False (chế độ nghiêm ngặt fail-fast theo Principle VIII), ném KeyError
         with self.assertRaises(KeyError):
-            BaseRoutingStrategy.get_port_metric({}, 12, 3, allow_fallback=False)
+            BaseRoutingStrategy.get_port_metric({}, 12, 3)
         with self.assertRaises(KeyError):
-            BaseRoutingStrategy.get_port_metric(None, 12, 3, allow_fallback=False)
+            BaseRoutingStrategy.get_port_metric(None, 12, 3)
         with self.assertRaises(KeyError):
-            BaseRoutingStrategy.get_port_metric(metric_tuple, 12, 99, allow_fallback=False)
+            BaseRoutingStrategy.get_port_metric(metric_tuple, 12, 99)
 
 
 if __name__ == "__main__":

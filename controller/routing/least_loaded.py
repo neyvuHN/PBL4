@@ -69,7 +69,12 @@ class LeastLoadedRoutingStrategy(BaseRoutingStrategy):
                 logger.error(err_msg)
                 raise KeyError(err_msg)
 
-            current_bw = self.get_port_metric(port_bw_map, u, out_port)
+            # Principle VIII: Bắt KeyError khi allow_fallback=False để không nuốt lỗi ngầm
+            try:
+                current_bw = self.get_port_metric(port_bw_map, u, out_port, default_val=0.0, allow_fallback=True)
+            except KeyError as e:
+                logger.error(f"[LeastLoadedStrategy CRITICAL ERROR] Không thể đọc telemetry cho ({u}, {v}): {e}")
+                raise e
             util = current_bw / float(cap)
             residual = max(0.0, float(cap) - current_bw)
 

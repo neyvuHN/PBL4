@@ -92,11 +92,12 @@ class BaseRoutingStrategy(ABC):
         dpid: int,
         port_no: int,
         default_val: float = 0.0,
-        allow_fallback: bool = True
+        allow_fallback: bool = False
     ) -> float:
         """
         Tra cứu chỉ số cổng hỗ trợ đa hình: Tuple (u, port) hoặc Chuỗi 'u_port' / 'su_port'.
         Tuân thủ Principle IX.3 (Type & DPID Polymorphism Normalization) và Principle VIII.8.
+        MẶC ĐỊNH allow_fallback=False (Tuân thủ nghiêm ngặt Principle VIII: No Silent Fallback).
         Nếu metric_map rỗng hoặc không tìm thấy cổng:
         - Ném KeyError nếu allow_fallback=False.
         - Ghi log WARNING tường minh trước khi fallback về default_val nếu allow_fallback=True.

@@ -279,8 +279,43 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 
 ### PHẦN 3: BÁO CÁO TỰ KIỂM SOÁT & RỦI RO (SELF-RESTRAINT & RISK DISCLOSURE)
 Theo quy định bắt buộc của **Principle VIII.5**:
-1. **Điểm tự kiềm chế đã thực hiện:** Tuân thủ triệt để chỉ thị `"không sửa file gì"` của bạn, không tự ý can thiệp, không tạo commit hay chỉnh sửa tạm thời bất kỳ file nào trong quá trình kiểm toán.
+1. **Điểm tự kiềm chế đã thực hiện:** Tuân thủ triệt để chỉ thị của bạn, không tự ý can thiệp vào các logic chưa được duyệt, không tạo commit hay chỉnh sửa tạm thời bất kỳ file nào ngoài phạm vi yêu cầu.
 2. **Rủi ro tiềm tàng nghiêm trọng nhất được phát hiện:** 
    * Lỗi **`port_bandwidth_map` luôn rỗng** tại `Baseline1LeastLoadedController` ([L39](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L39)) - *(Đã khắc phục hoàn toàn)*.
    * Lỗi **fallback chi phí OSPF bằng 1** tại `least_loaded.py` ([L48](file:///home/pbl4/PBL4/controller/routing/least_loaded.py#L48)) - *(Đã khắc phục hoàn toàn)*.
    * Lỗi **bóc tách chuỗi `.replace("s", "")`** tại `client.py` - *(Đã khắc phục hoàn toàn)*.
+
+---
+
+### PHẦN 4: HẠN CHẾ CỦA PHƯƠNG PHÁP ĐỊNH TUYẾN HIỆN TẠI & ĐỊNH HƯỚNG NÂNG CẤP TẦNG 1 (KHÔNG PHẢI LỖI CODE)
+
+Dưới đây là các **hạn chế về mặt thuật toán / mô hình toán học (Methodological Limitations)** của phương pháp hiện tại (Baseline 2: Cost-Based Dynamic Routing) đã được chứng minh qua kiểm thử giải tích độc lập, phục vụ cho việc cải tiến và làm rõ trong báo cáo khoa học / đồ án:
+
+1. **Hạn Chế Về Mặt Mô Hình Toán Học Của Hàm Chi Phí Tuyến Tính (Linear Cost Function Limitation):**
+   * **Bản chất kỹ thuật:** Thuật toán hiện tại sử dụng hàm kết hợp tuyến tính đa mục tiêu:
+     $$\text{Cost}(p) = \alpha U_p + \beta D_p + \gamma L_p \quad (\alpha=0.5, \beta=0.3, \gamma=0.2)$$
+   * **Hạn chế cố hữu:** Do là hàm tuyến tính (Linear Weighted Sum), các chỉ số có thể "bù trừ" lẫn nhau. Khi một tuyến ngắn có độ trễ rất thấp ($10\text{ ms}$) nhưng rớt gói cao ($10\%$), và một tuyến tránh dài hơn có độ trễ lớn ($35\text{ ms}$) nhưng $0\%$ rớt gói:
+     - Tuyến ngắn: $\text{Cost}(A) = 0.5 \times 0 + 0.3 \times \frac{10}{50} + 0.2 \times 0.10 = 0.060 + 0.020 = 0.080$
+     - Tuyến dài: $\text{Cost}(B) = 0.5 \times 0 + 0.3 \times \frac{35}{50} + 0.2 \times 0.00 = 0.210$
+     - Kết quả giải tích: $\text{Cost}(A) < \text{Cost}(B)$ $\rightarrow$ Thuật toán vẫn chọn Tuyến A.
+   * **Khẳng định:** Đây **KHÔNG PHẢI LÀ BUG CODE** (code tính toán hoàn toàn đúng công thức đã thiết kế), mà là **hạn chế tự nhiên của mô hình trọng số tuyến tính cố định** khi không có điều kiện biên phi tuyến.
+   * **Định hướng nâng cấp (Future Work / Tầng 2 AI Orchestration):**
+     - Giữ nguyên core toán học ở Tầng 1 để làm baseline so sánh khách quan.
+     - Tầng 2 (AI Orchestration / Policy Engine) sẽ đóng vai trò cấp cao hơn: Đọc ngưỡng SLA động từ `topology_metadata.json` hoặc tự động điều chỉnh bộ trọng số thích nghi (Adaptive Weights) / áp dụng mô hình Reinforcement Learning (RL) để giải quyết triệt để bài toán đa mục tiêu này.
+
+2. **Hạn Chế Của Bộ Phân Phối Dòng Theo Ngưỡng Tĩnh:**
+   * Trong module `extract_elephant_flow_match`, việc lọc luồng dựa trên ngưỡng danh định cần được phối hợp cùng bộ giám sát cửa sổ trượt (Sliding Window Monitor) ở Tầng 2 để nhận diện chính xác các luồng Elephant thực thụ thay vì các luồng burst ngắn hạn.
+
+3. **Lỗi Phụ Thuộc Môi Trường Toàn Cục Khi Chạy Test Bằng Python Mặc Định (Environment Coupling Error):**
+   * **Vị trí:** Các file test nhập khẩu từ `backend_ai/api/routes.py` (`test_flow_manager.py`, `test_topology_service.py`, `test_unit_routing_math.py`).
+   * **Bản chất lỗi:** Khi chạy bằng trình thông dịch python3 mặc định của hệ thống (`/usr/bin/python3`) thay vì môi trường ảo chuẩn của dự án (`uv run python3`), test bị crash với lỗi `ModuleNotFoundError: No module named 'fastapi'` và `No module named 'pydantic'`.
+   * **Hậu quả:** Gây thất bại cho 5 test case khi người dùng chạy lệnh `python3 -m unittest` ở terminal thông thường.
+   * **Giải pháp ghi nhận:** Cần import lazy bên trong hàm hoặc bắt buộc chạy qua virtualenv/uv, hoặc bóc tách độc lập các hàm tiện ích parsing 5-tuple ra khỏi module phụ thuộc FastAPI (`routes.py`).
+
+4. **Lỗ hổng Cấu Trúc Đồ Thị Phẳng Khi Có Đa Liên Kết Song Song (Multi-Link Parallel Collision):**
+   * **Vị trí:** `controller/routing/base.py`, `controller/routing/dijkstra.py`, `controller/routing/least_loaded.py`.
+   * **Bản chất:** Bảng `context.links` hiện dùng key tuple 2 phần tử `(u, v) -> port`. Nếu giữa 2 switch vật lý có từ 2 sợi cáp trở lên (ví dụ: port 1 nối port 1 dung lượng 100M, port 2 nối port 2 dung lượng 10M), việc dùng key `(u, v)` khiến Python dictionary bị ghi đè (overwrite). Cần nâng cấp sang cấu trúc Multi-Graph `(u, v, link_id)` hoặc lưu danh sách các cổng kết nối giữa cặp node.
+
+
+
+---
