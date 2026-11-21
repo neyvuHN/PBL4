@@ -254,10 +254,10 @@ class TrafficGenerator:
             hosts = getattr(net, 'hosts', [])
             for host in hosts:
                 try:
-                    host.cmd("killall -9 iperf3 2>/dev/null")
+                    host.cmd("killall -9 iperf3 ping 2>/dev/null")
                 except Exception as e:
                     logger.error(
-                        f"[Traffic Generator Cleanup Error] Lỗi khi dọn dẹp iperf3 trên host {host}: {e}",
+                        f"[Traffic Generator Cleanup Error] Lỗi khi dọn dẹp iperf3/ping trên host {host}: {e}",
                         exc_info=True
                     )
 

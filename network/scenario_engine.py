@@ -65,15 +65,33 @@ class ScenarioEngine:
         # 1. Đọc và phân tích file YAML
         self.config = self.load_scenario(self.scenario_path)
         
-        # 2. Xác định Random Seed (Ưu tiên tham số truyền vào > Seed trong YAML > 42)
-        effective_seed = seed if seed is not None else self.config.get("seed", 42)
-        self.seed = effective_seed
+        # 2. Xác định Random Seed (Ưu tiên tham số truyền vào > Seed trong YAML; Fail-Fast theo Principle IV & VIII)
+        effective_seed = seed if seed is not None else self.config.get("seed")
+        if effective_seed is None:
+            err_msg = (
+                f"[Scenario Engine ERROR] Kịch bản '{self.scenario_path}' thiếu thuộc tính bắt buộc 'seed' "
+                f"và không được truyền tham số '--seed'! (Principle IV & VIII nghiêm cấm fallback seed mặc định)."
+            )
+            logger.error(err_msg)
+            raise KeyError(err_msg)
+        self.seed = int(effective_seed)
         self.traffic_gen = TrafficGenerator(seed=self.seed, dry_run=self.dry_run)
         
-        # 3. Trích xuất các phân đoạn cấu hình
+        # 3. Trích xuất các phân đoạn cấu hình (Fail-Fast khi thiếu total_duration_sec theo Principle VIII & X)
         self.name = self.config.get("scenario_name", "unnamed_scenario")
         self.description = self.config.get("description", "")
-        self.total_duration = int(self.config.get("total_duration_sec", 60))
+        if "total_duration_sec" not in self.config or self.config["total_duration_sec"] is None:
+            err_msg = (
+                f"[Scenario Engine ERROR] Kịch bản '{self.scenario_path}' thiếu thuộc tính bắt buộc "
+                f"'total_duration_sec'! (Principle VIII & X nghiêm cấm fallback thời lượng mặc định)."
+            )
+            logger.error(err_msg)
+            raise KeyError(err_msg)
+        self.total_duration = int(self.config["total_duration_sec"])
+        if self.total_duration <= 0:
+            err_msg = f"[Scenario Engine ERROR] 'total_duration_sec' phải > 0, nhận được: {self.total_duration}"
+            logger.error(err_msg)
+            raise ValueError(err_msg)
         self.servers_cfg = self.config.get("servers", [])
         self.normal_cfg = self.config.get("normal_workload", {})
         self.events_cfg = self.config.get("events", [])
@@ -125,16 +143,25 @@ class ScenarioEngine:
             now = time.time()
             for i, f in enumerate(flows):
                 flow_name = f.get("name", f"normal_flow_{i}")
-                interval = max(5, int(f.get("interval_sec", 30)))
+                if "interval_sec" not in f:
+                    raise KeyError(
+                        f"[Scenario Engine ERROR] Luồng normal_workload '{flow_name}' thiếu thuộc tính 'interval_sec'! (Principle VIII & X)"
+                    )
+                raw_interval = int(f["interval_sec"])
+                interval = max(5, raw_interval)
                 effective_interval = max(0.1, interval * self.time_scale)
                 
                 # Nếu đã đến chu kỳ phát luồng mới (đồng bộ theo time_scale - Principle V)
                 if now - last_triggered[flow_name] >= effective_interval:
                     last_triggered[flow_name] = now
-                    base_rate = float(f.get("base_rate_mbps", 10.0))
+                    if "base_rate_mbps" not in f:
+                        raise KeyError(
+                            f"[Scenario Engine ERROR] Luồng normal_workload '{flow_name}' thiếu thuộc tính 'base_rate_mbps'! (Principle VIII & X)"
+                        )
+                    base_rate = float(f["base_rate_mbps"])
                     jitter = float(f.get("jitter_mbps", 0.0))
                     actual_rate = self.traffic_gen.compute_rate(base_rate, jitter)
-                    duration = min(interval, int(f.get("interval_sec", 30)))
+                    duration = min(interval, raw_interval)
                     
                     self.traffic_gen.start_flow(
                         src_name_or_obj=f.get("src"),
@@ -166,8 +193,10 @@ class ScenarioEngine:
                     proto = event.get("protocol", "udp")
                     if "rate_mbps" not in event:
                         raise KeyError(f"[Scenario Engine ERROR] Sự kiện 'traffic_burst' thiếu thuộc tính 'rate_mbps'! (Principle VIII & X)")
+                    if "duration_sec" not in event:
+                        raise KeyError(f"[Scenario Engine ERROR] Sự kiện 'traffic_burst' thiếu thuộc tính 'duration_sec'! (Principle VIII & X)")
                     rate = float(event["rate_mbps"])
-                    duration = int(event.get("duration_sec", 30))
+                    duration = int(event["duration_sec"])
                     
                     record = self.traffic_gen.start_flow(
                         src_name_or_obj=src,
@@ -262,7 +291,9 @@ class ScenarioEngine:
             if ev.get("type") == "traffic_burst":
                 if self._is_transit_flow(ev.get("src", ""), ev.get("dst_ip", "")):
                     start_t = int(ev.get("time_sec", -1))
-                    duration = int(ev.get("duration_sec", 30))
+                    if "duration_sec" not in ev:
+                        raise KeyError(f"[Scenario Engine ERROR] Sự kiện 'traffic_burst' thiếu 'duration_sec'! (Principle VIII & X)")
+                    duration = int(ev["duration_sec"])
                     if start_t <= current_sec < (start_t + duration):
                         if "rate_mbps" not in ev:
                             raise KeyError(f"[Scenario Engine ERROR] Sự kiện 'traffic_burst' thiếu 'rate_mbps'! (Principle VIII & X)")
@@ -289,7 +320,9 @@ class ScenarioEngine:
                 src = ev.get("src", "")
                 dst_ip = ev.get("dst_ip", "")
                 start_t = int(ev.get("time_sec", -1))
-                duration = int(ev.get("duration_sec", 30))
+                if "duration_sec" not in ev:
+                    raise KeyError(f"[Scenario Engine ERROR] Sự kiện 'traffic_burst' thiếu 'duration_sec'! (Principle VIII & X)")
+                duration = int(ev["duration_sec"])
                 if start_t <= current_sec < (start_t + duration):
                     if "rate_mbps" not in ev:
                         raise KeyError(f"[Scenario Engine ERROR] Sự kiện 'traffic_burst' thiếu 'rate_mbps'! (Principle VIII & X)")
