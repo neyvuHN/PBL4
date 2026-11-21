@@ -128,6 +128,37 @@ class TestScenarioEngineSuite(unittest.TestCase):
         engine.cleanup()
         self.assertEqual(len(engine.modified_links), 0, "cleanup() phải đưa toàn bộ liên kết bị down về rỗng!")
 
+    def test_06_compute_rate_floor_and_custom_floor(self):
+        """Kiểm tra compute_rate không dùng magic number và chặn sàn rate chính xác."""
+        gen = TrafficGenerator(seed=42, dry_run=True, min_rate_mbps=0.2)
+        # Khi base rate rất nhỏ (0.1) và jitter lớn (5.0), delta âm sẽ bị chặn sàn tại min_rate_mbps=0.2
+        rates = [gen.compute_rate(0.1, jitter_mbps=5.0) for _ in range(50)]
+        for r in rates:
+            self.assertGreaterEqual(r, 0.2)
+
+        # Chặn sàn theo tham số trực tiếp min_rate_mbps=0.5
+        rates_custom = [gen.compute_rate(0.1, jitter_mbps=5.0, min_rate_mbps=0.5) for _ in range(50)]
+        for r in rates_custom:
+            self.assertGreaterEqual(r, 0.5)
+
+    def test_07_traffic_generator_stop_all_cleanup_escalation(self):
+        """Kiểm tra stop_all xử lý timeout và leo thang SIGKILL đúng chuẩn logging."""
+        import subprocess
+        from unittest.mock import MagicMock
+
+        gen = TrafficGenerator(dry_run=True)
+        mock_proc = MagicMock()
+        mock_proc.wait.side_effect = subprocess.TimeoutExpired(cmd="iperf3", timeout=0.2)
+
+        flow = gen.start_flow("h1", "10.0.0.1", port=5201)
+        flow.process_handle = mock_proc
+
+        # stop_all phải bắt TimeoutExpired, log warning và gọi kill()
+        gen.stop_all()
+        mock_proc.terminate.assert_called_once()
+        mock_proc.kill.assert_called_once()
+        self.assertEqual(len(gen.active_flows), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

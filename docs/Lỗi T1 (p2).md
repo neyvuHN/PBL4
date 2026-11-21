@@ -60,7 +60,7 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 | 11 | [network/topo_v1.py](file:///home/pbl4/PBL4/network/topo_v1.py) | **Cần khắc phục** | 2 vi phạm (ImportError thiếu tag cảnh báo, Mininet info thay vì Logging) |
 | 12 | [topo_v1.py](file:///home/pbl4/PBL4/topo_v1.py) | **Cảnh báo kiến trúc** | Trùng tên wrapper ở thư mục gốc (Rủi ro phân mảnh file) |
 | 13 | [network/config.py](file:///home/pbl4/PBL4/network/config.py) | **ĐẠT CHUẨN** | 0 vi phạm (Chỉ chứa biến môi trường dịch vụ, không chứa shadow mapping) |
-| 14 | [network/traffic_generator.py](file:///home/pbl4/PBL4/network/traffic_generator.py) | **Cần khắc phục** | 3 vi phạm (Bắt `TimeoutExpired` không gán biến, Magic number 0.5M, Print) |
+| 14 | [network/traffic_generator.py](file:///home/pbl4/PBL4/network/traffic_generator.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã khắc phục hoàn toàn cả 3 vi phạm) |
 | 15 | [network/scenario_engine.py](file:///home/pbl4/PBL4/network/scenario_engine.py) | **Cần khắc phục** | 3 vi phạm (Fallback seed 42, Multi-WAN framing naming, Print thay Log) |
 
 ---
@@ -231,7 +231,7 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 
 ---
 
-#### 12. [topo_v1.py](file:///home/pbl4/PBL4/topo_v1.py) (Wrapper ở thư mục gốc)
+#### 12. [topo_v1.py](file:///home/pbl4/PBL4/topo_v1.py) (Wrapper ở thư mục gốc) (skip)
 * **Cảnh báo (Principle X & XII):**
   File này chỉ dài 23 dòng, là wrapper bọc gọi `network/topo_v1.py`. Việc tồn tại 2 file cùng tên `topo_v1.py` ở 2 thư mục khác nhau có thể gây nhầm lẫn khi review và bảo trì.
 
@@ -243,16 +243,19 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 ---
 
 #### 14. [network/traffic_generator.py](file:///home/pbl4/PBL4/network/traffic_generator.py)
-* **Vi phạm 1 (Principle VIII.7):** Tại dòng [L215-L217](file:///home/pbl4/PBL4/network/traffic_generator.py#L215-L217):
+* **Vi phạm 1 (Principle VIII.7) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L215-L217](file:///home/pbl4/PBL4/network/traffic_generator.py#L215-L217):
   ```python
   except subprocess.TimeoutExpired:
       print(f"  [Cleanup Info] Tiến trình {flow.name} chưa dừng sau 0.2s, leo thang sang SIGKILL.")
       flow.process_handle.kill()
   ```
   Bắt ngoại lệ `subprocess.TimeoutExpired` không gán biến (`as e`) và dùng `print` thay vì `logger.warning`.
-* **Vi phạm 2 (Principle VIII.7):** Các khối `except` tại dòng [L218](file:///home/pbl4/PBL4/network/traffic_generator.py#L218), [L221](file:///home/pbl4/PBL4/network/traffic_generator.py#L221), [L230](file:///home/pbl4/PBL4/network/traffic_generator.py#L230) dùng `print(...)` thay vì `logger.error(...)`.
-* **Vi phạm 3 (Principle VIII.1 - Magic Number):** Tại dòng [L89](file:///home/pbl4/PBL4/network/traffic_generator.py#L89):
+  * *(Đã sửa: Bắt ngoại lệ tường minh `except subprocess.TimeoutExpired as e_timeout:` và ghi log qua `logger.warning(...)`).*
+* **Vi phạm 2 (Principle VIII.7) - [ĐÃ KHẮC PHỤC]:** Các khối `except` tại dòng [L218](file:///home/pbl4/PBL4/network/traffic_generator.py#L218), [L221](file:///home/pbl4/PBL4/network/traffic_generator.py#L221), [L230](file:///home/pbl4/PBL4/network/traffic_generator.py#L230) dùng `print(...)` thay vì `logger.error(...)`.
+  * *(Đã sửa: Toàn bộ 100% các khối except trong hàm `stop_all` được gán biến `as e` và ghi log bằng `logger.error(..., exc_info=True)`).*
+* **Vi phạm 3 (Principle VIII.1 - Magic Number) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L89](file:///home/pbl4/PBL4/network/traffic_generator.py#L89):
   `rate = max(0.5, base_rate_mbps + delta)` hardcode mức sàn băng thông `0.5` Mbps.
+  * *(Đã sửa: Triệt tiêu magic number `0.5`. Thay bằng hằng số lớp `DEFAULT_MIN_RATE_MBPS = 0.1` và cho phép cấu hình linh hoạt qua `__init__(min_rate_mbps=...)` cũng như tham số `compute_rate(..., min_rate_mbps=...)`).*
 
 ---
 

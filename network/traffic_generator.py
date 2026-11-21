@@ -13,6 +13,7 @@ Module sinh lệnh và điều phối các luồng lưu lượng mạng iPerf3/S
 ================================================================================
 """
 
+import logging
 import os
 import sys
 import time
@@ -20,6 +21,8 @@ import random
 import subprocess
 from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any
+
+logger = logging.getLogger("TrafficGenerator")
 
 # Đảm bảo import được network package dù chạy từ thư mục nào
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -63,11 +66,20 @@ class TrafficGenerator:
     Quản lý sinh lệnh, cấp phát cổng, quản lý tiến trình iPerf3 và tái lập dữ liệu theo seed.
     """
 
-    def __init__(self, seed: Optional[int] = None, dry_run: bool = False):
+    # Mức sàn tốc độ tối thiểu mặc định (Mbps) để tránh tốc độ <= 0 khi Jitter dao động âm
+    DEFAULT_MIN_RATE_MBPS: float = 0.1
+
+    def __init__(
+        self,
+        seed: Optional[int] = None,
+        dry_run: bool = False,
+        min_rate_mbps: float = DEFAULT_MIN_RATE_MBPS
+    ):
         self.dry_run = dry_run
         self.active_flows: List[FlowRecord] = []
         self.active_servers: List[FlowRecord] = []
         self.seed = seed
+        self.min_rate_mbps = float(min_rate_mbps)
         if seed is not None:
             self.set_seed(seed)
 
@@ -78,15 +90,22 @@ class TrafficGenerator:
         if HAS_NUMPY:
             np.random.seed(seed)
 
-    def compute_rate(self, base_rate_mbps: float, jitter_mbps: float = 0.0) -> float:
+    def compute_rate(
+        self,
+        base_rate_mbps: float,
+        jitter_mbps: float = 0.0,
+        min_rate_mbps: Optional[float] = None
+    ) -> float:
         """
         Tính toán tốc độ thực tế với độ dao động ngẫu nhiên có kiểm soát (Jitter).
-        Sử dụng phân phối đều đối xứng xung quanh base_rate, chặn cận dưới tại 0.5 Mbps.
+        Sử dụng phân phối đều đối xứng xung quanh base_rate, chặn cận dưới tại min_rate_mbps.
+        Tuân thủ Principle VIII.1 (Triệt tiêu magic number, cho phép cấu hình sàn linh hoạt).
         """
         if jitter_mbps <= 0.0:
             return round(float(base_rate_mbps), 2)
+        floor = float(min_rate_mbps) if min_rate_mbps is not None else self.min_rate_mbps
         delta = random.uniform(-jitter_mbps, jitter_mbps)
-        rate = max(0.5, base_rate_mbps + delta)
+        rate = max(floor, base_rate_mbps + delta)
         return round(float(rate), 2)
 
     @staticmethod
@@ -212,14 +231,23 @@ class TrafficGenerator:
                     flow.process_handle.terminate()
                     try:
                         flow.process_handle.wait(timeout=0.2)
-                    except subprocess.TimeoutExpired:
-                        print(f"  [Cleanup Info] Tiến trình {flow.name} chưa dừng sau 0.2s, leo thang sang SIGKILL.")
+                    except subprocess.TimeoutExpired as e_timeout:
+                        logger.warning(
+                            f"[Traffic Generator Cleanup] Tiến trình {flow.name} chưa dừng sau 0.2s ({e_timeout}), "
+                            f"leo thang sang SIGKILL."
+                        )
                         flow.process_handle.kill()
                     except Exception as e_wait:
-                        print(f"  [Cleanup Cảnh báo] Lỗi khi chờ tiến trình {flow.name}: {e_wait}")
+                        logger.error(
+                            f"[Traffic Generator Cleanup Error] Lỗi khi chờ tiến trình {flow.name}: {e_wait}",
+                            exc_info=True
+                        )
                         flow.process_handle.kill()
                 except Exception as e:
-                    print(f"  [CẢNH BÁO CLEANUP] Không thể dừng tiến trình {flow.name}: {e}")
+                    logger.error(
+                        f"[Traffic Generator Cleanup Error] Không thể dừng tiến trình {flow.name}: {e}",
+                        exc_info=True
+                    )
 
         # 2. Nếu đang chạy Mininet, gọi pkill trên tất cả các host
         if not self.dry_run and net is not None:
@@ -228,7 +256,10 @@ class TrafficGenerator:
                 try:
                     host.cmd("killall -9 iperf3 2>/dev/null")
                 except Exception as e:
-                    print(f"  [CẢNH BÁO CLEANUP] Lỗi khi dọn dẹp iperf3 trên host {host}: {e}")
+                    logger.error(
+                        f"[Traffic Generator Cleanup Error] Lỗi khi dọn dẹp iperf3 trên host {host}: {e}",
+                        exc_info=True
+                    )
 
         self.active_flows.clear()
         self.active_servers.clear()
