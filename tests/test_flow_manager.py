@@ -78,6 +78,14 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         self.assertTrue(success)
         self.assertEqual(mock_delete.call_count, 2)
 
+    @patch("controller.flow_manager.FlowManager.get_all_switches")
+    def test_04b_clear_all_reroute_flows_fails_when_ryu_offline(self, mock_switches):
+        """Principle IX.2: Không được trả về True khi Ryu Controller offline / không tìm thấy switch."""
+        mock_switches.return_value = []
+        success = self.fm.clear_all_reroute_flows()
+        self.assertFalse(success)
+        self.assertIn("Không tìm thấy switch nào hoặc mất kết nối", self.fm.last_status.get("error", ""))
+
     def test_05_extract_elephant_flow_match(self):
         """Trích xuất 5-tuple của luồng nặng nhất phục vụ Selective Flow Steering."""
         top_flows = [

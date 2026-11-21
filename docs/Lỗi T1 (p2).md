@@ -49,7 +49,7 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 | :--- | :--- | :---: | :---: |
 | 1 | [controller/client.py](file:///home/pbl4/PBL4/controller/client.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã khắc phục hoàn toàn cả 5 vi phạm) |
 | 2 | [controller/monitor.py](file:///home/pbl4/PBL4/controller/monitor.py) | **Cần khắc phục** | 3 vi phạm (Fallback danh định tag `# WARNING`, Nuốt lỗi port, Return 0) |
-| 3 | [controller/flow_manager.py](file:///home/pbl4/PBL4/controller/flow_manager.py) | **Cần khắc phục** | 2 vi phạm (Nuốt ngoại lệ `ValueError` không log ERROR, Return empty) |
+| 3 | [controller/flow_manager.py](file:///home/pbl4/PBL4/controller/flow_manager.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã khắc phục hoàn toàn cả 2 vi phạm) |
 | 4 | [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py) | **Cần khắc phục** | 4 vi phạm (Zombie state `port_bandwidth_map`, MAC Heuristic, Print thay Log) |
 | 5 | `controller/ryu_app_strategy.py` | **FILE KHÔNG TỒN TẠI** | Vi phạm Nguyên tắc XII (Dead Code / Lingering Reference) |
 | 6 | [controller/baseline_controller.py](file:///home/pbl4/PBL4/controller/baseline_controller.py) | **Cần khắc phục** | 3 vi phạm (Docstring tham chiếu file đã xóa, Hardcode path comment, Print) |
@@ -117,7 +117,7 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 ---
 
 #### 3. [controller/flow_manager.py](file:///home/pbl4/PBL4/controller/flow_manager.py)
-* **Vi phạm 1 (Principle VIII.7 & VIII.8):** Tại các dòng [L84-L88](file:///home/pbl4/PBL4/controller/flow_manager.py#L84-L88), [L147-L151](file:///home/pbl4/PBL4/controller/flow_manager.py#L147-L151), [L238-L242](file:///home/pbl4/PBL4/controller/flow_manager.py#L238-L242):
+* **Vi phạm 1 (Principle VIII.7 & VIII.8) - [ĐÃ KHẮC PHỤC]:** Tại các dòng [L84-L88](file:///home/pbl4/PBL4/controller/flow_manager.py#L84-L88), [L147-L151](file:///home/pbl4/PBL4/controller/flow_manager.py#L147-L151), [L238-L242](file:///home/pbl4/PBL4/controller/flow_manager.py#L238-L242):
   ```python
   try:
       dpid_int = self._parse_dpid_int(dpid)
@@ -126,8 +126,10 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
       return False
   ```
   Khối `except ValueError as e:` nuốt ngoại lệ và `return False` mà không hề gọi `logger.error(...)` tại điểm bắt lỗi.
-* **Vi phạm 2 (Principle IX.2):** Tại dòng [L196-L198](file:///home/pbl4/PBL4/controller/flow_manager.py#L196-L198) và [L208-L219](file:///home/pbl4/PBL4/controller/flow_manager.py#L208-L219):
+  *(Đã sửa: Bổ sung `logger.error(...)` ghi nhận lỗi phân giải DPID chi tiết kèm tên hàm và đối số tại cả 3 vị trí `reroute_path`, `delete_reroute_path`, `set_meter_qos`).*
+* **Vi phạm 2 (Principle IX.2) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L196-L198](file:///home/pbl4/PBL4/controller/flow_manager.py#L196-L198) và [L208-L219](file:///home/pbl4/PBL4/controller/flow_manager.py#L208-L219):
   Hàm `get_all_switches()` khi mất kết nối tới Ryu sẽ trả về mảng rỗng `[]`. Khi đó hàm `clear_all_reroute_flows()` lặp qua mảng rỗng và trả về `True` (báo thành công giả mạo dù Ryu đang offline hoàn toàn).
+  *(Đã sửa: Trong `clear_all_reroute_flows`, nếu `dpids is None` và `get_all_switches()` trả về rỗng do Ryu offline, hàm lập tức ghi `logger.error` và trả về `False` fail-safe, cập nhật `last_status["error"]`).*
 
 ---
 

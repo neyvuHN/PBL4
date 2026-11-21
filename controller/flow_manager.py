@@ -84,6 +84,7 @@ class FlowManager:
         try:
             dpid_int = self._parse_dpid_int(dpid)
         except ValueError as e:
+            logger.error(f"Lỗi phân giải DPID '{dpid}' trong reroute_path: {e}")
             self.last_status = {"success": False, "error": str(e)}
             return False
 
@@ -147,6 +148,7 @@ class FlowManager:
         try:
             dpid_int = self._parse_dpid_int(dpid)
         except ValueError as e:
+            logger.error(f"Lỗi phân giải DPID '{dpid}' trong delete_reroute_path: {e}")
             self.last_status = {"success": False, "error": str(e)}
             return False
 
@@ -193,8 +195,9 @@ class FlowManager:
                 data = res.json()
                 if isinstance(data, list):
                     return data
+            logger.error(f"Ryu Controller trả về HTTP {res.status_code} khi truy vấn switches từ {url}")
         except Exception as e:
-            logger.warning(f"Không thể truy vấn danh sách switch từ {url}: {e}")
+            logger.error(f"Không thể truy vấn danh sách switch từ {url}: {e}")
         return []
 
     def clear_all_reroute_flows(self, dpids: Optional[list] = None) -> bool:
@@ -205,7 +208,20 @@ class FlowManager:
         Nếu dpids không truyền, tự động khám phá tất cả các switch đang kết nối tới Controller.
         """
         if dpids is None:
-            dpids = self.get_all_switches()
+            switches = self.get_all_switches()
+            if not switches:
+                msg = (
+                    "clear_all_reroute_flows thất bại: Không tìm thấy switch nào hoặc mất kết nối tới Ryu Controller "
+                    f"tại {self.base_url} (Principle IX.2: Không trả về True khi Ryu offline)."
+                )
+                logger.error(msg)
+                self.last_status = {"success": False, "error": msg}
+                return False
+            dpids = switches
+
+        if not dpids:
+            logger.warning("clear_all_reroute_flows được gọi với danh sách dpids rỗng []!")
+            return True
 
         all_ok = True
         for dp in dpids:
@@ -238,6 +254,7 @@ class FlowManager:
         try:
             dpid_int = self._parse_dpid_int(dpid)
         except ValueError as e:
+            logger.error(f"Lỗi phân giải DPID '{dpid}' trong set_meter_qos: {e}")
             self.last_status = {"success": False, "error": str(e)}
             return False
 
