@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { simulator } from '@/lib/simulator';
-import { getDefaultTopology, TopologyData } from '@/lib/defaultTopology';
+import { TopologyData } from '@/lib/defaultTopology';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,13 +36,12 @@ export async function GET() {
 
   const state = simulator.getState();
   if (!topologyData) {
-    console.warn('[API Network Route Warning] Không nhận được dynamic topology từ FastAPI. Sử dụng fallback topology tĩnh (topo_v1).');
+    console.warn('[API Network Route Warning] Không nhận được dynamic topology từ FastAPI backend (:8000/api/network/topology).');
   }
-  const finalTopology = topologyData || getDefaultTopology(state.activePathId);
 
   return NextResponse.json({
     ...state,
-    topology: finalTopology,
+    topology: topologyData,
   });
 }
 

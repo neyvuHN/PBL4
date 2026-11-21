@@ -1,11 +1,11 @@
 <!--
 Sync Impact Report
-- Version change: 1.8.0 -> 1.9.0
+- Version change: 1.9.0 -> 1.10.0
 - Modified principles:
-  - Core Principles: XI. Topology-Agnostic Zero-Code-Modification Architecture (NON-NEGOTIABLE) — Added Section XI.6 strictly banning any dependency on device names, hostnames, or substring patterns; expanded Section XI.2 to mandate dynamic multi-path handling for arbitrary topologies including multi-link direct and parallel paths.
-- Added sections: None
+  - Added Section XIII: Temporary Frontend UI Exemption & Decoupling (NON-NEGOTIABLE) — Temporarily exempts and decouples frontend UI presentation code from backend/SDN/controller scope to prevent cognitive bloat and AI hallucinations.
+- Added sections: XIII. Temporary Frontend UI Exemption & Decoupling (NON-NEGOTIABLE)
 - Removed sections: None
-- Follow-up TODOs: Ensure path discovery and client telemetry handle arbitrary N-path topologies with parallel links and zero device-name dependencies.
+- Follow-up TODOs: Ensure agents focus strictly on backend, controller, and network orchestration layers without distraction from frontend code.
 -->
 # PBL4 SDN AI Network Orchestrator Constitution
 
@@ -172,6 +172,15 @@ Whenever modifying, refactoring, or repairing any file in the repository, develo
    Before removing an obsolete entity, developers MUST verify via full-repo search (`grep`) that no external consumer or test relies on the symbol. If external backward compatibility is required temporarily, it must be annotated explicitly with `# DEPRECATED: TO BE REMOVED - [REASON]` and scheduled for immediate removal.
 Rationale: Dead code causes architectural confusion, misleads future developers and AI agents into believing obsolete paths are active, introduces cognitive bloat, and risks latent bugs when stale structures diverge from live system state.
 
+### XIII. Temporary Frontend UI Exemption & Decoupling (NON-NEGOTIABLE)
+1. **Exemption Scope**:
+   Code and visual rendering logic in `frontend/` (Next.js/React UI, Canvas, styling, UI layouts, and front-end mock/display fallbacks) are TEMPORARILY EXEMPT and OUT OF SCOPE for backend/controller/network orchestration tasks.
+2. **Cognitive Bias & Hallucination Prevention**:
+   AI agents and contributors MUST NOT inspect, modify, or be distracted by frontend presentation code when designing, auditing, refactoring, or testing core SDN controller, Mininet topology, AI orchestration, or backend services. Frontend assumptions (such as canvas fallback states or UI color heuristics) MUST NOT dictate or influence backend logic, validation rules, or SDN routing architecture.
+3. **SSOT Isolation**:
+   The Single Source of Truth (SSOT) belongs strictly to `backend_ai/config/topology_metadata.json`, Ryu Controller OpenFlow telemetry, and network configs. The frontend is purely a presentation consumer.
+Rationale: Prevents cognitive bloat, cross-domain confusion, and AI hallucinations caused by frontend UI display logic leaking into backend orchestration and networking invariants.
+
 ## Architectural & Scenario Suite Structure
 
 All orchestration JSON scenarios in `scenarios/` MUST organize into five focused suites:
@@ -221,4 +230,4 @@ Amendments follow semantic versioning (`MAJOR` for incompatible principle remova
 redefinitions, `MINOR` for new principles or material expansions, `PATCH` for clarifications) and
 MUST update `Version` and `Last Amended` using `YYYY-MM-DD` dates.
 
-**Version**: 1.9.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-20
+**Version**: 1.10.0 | **Ratified**: 2026-11-12 | **Last Amended**: 2026-11-21

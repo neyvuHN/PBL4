@@ -234,12 +234,16 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
         devices = metadata.get("devices", {})
         for dev_k, dev_v in devices.items():
-            if dev_v.get("type") in ("host", "server"):
-                ip = dev_v.get("ip")
-                mac = dev_v.get("mac")
+            # Nhận diện Host dựa trên Năng lực kỹ thuật (Capability Duck-Typing)
+            # Không phụ thuộc vào chuỗi nhãn type ("host", "server", "cloud", "traffic_gen")
+            if "ip" in dev_v and "mac" in dev_v and "dpid" not in dev_v:
+                ip = str(dev_v.get("ip", "")).strip()
+                mac = str(dev_v.get("mac", "")).strip()
                 sw = dev_v.get("attached_switch", "")
                 port = dev_v.get("attached_port", 1)
                 if ip and mac:
+                    clean_ip = ip.split("/")[0]
+                    self.ip_to_mac[clean_ip] = mac.lower()
                     self.ip_to_mac[ip] = mac.lower()
                 if mac and sw:
                     try:
@@ -247,28 +251,46 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                         self.host_locations[mac.lower()] = (sw_num, int(port))
                     except ValueError as e:
                         print(f"[Ryu App Warning] Bỏ qua host location do DPID không hợp lệ: {e}")
+            elif "dpid" in dev_v:
+                # Đăng ký Gateway IP của switch cho SDN Distributed Gateway ARP Proxy
+                gw_ip = dev_v.get("gateway_ip")
+                if gw_ip:
+                    clean_gw = str(gw_ip).strip().split("/")[0]
+                    try:
+                        sw_num = _normalize_dpid(dev_k)
+                        gw_mac = f"00:00:00:00:{int(sw_num):02x}:fe"
+                        self.ip_to_mac[clean_gw] = gw_mac
+                        self.ip_to_mac[str(gw_ip).strip()] = gw_mac
+                    except ValueError as e:
+                        print(f"[Ryu App Warning] Bỏ qua gateway_ip của switch do DPID không hợp lệ: {e}")
 
         raw_links = metadata.get("links", [])
         for lk in raw_links:
-            raw_u = lk.get("src")
-            raw_v = lk.get("dst")
+            raw_u = str(lk.get("src", "")).strip()
+            raw_v = str(lk.get("dst", "")).strip()
             u_port = lk.get("src_port")
             v_port = lk.get("dst_port")
-            if raw_u is not None and raw_v is not None and u_port is not None and v_port is not None:
-                u = _normalize_dpid(raw_u)
-                v = _normalize_dpid(raw_v)
-                self.links[(u, v)] = int(u_port)
-                self.links[(v, u)] = int(v_port)
+            if raw_u and raw_v and u_port is not None and v_port is not None:
+                u_dev = devices.get(raw_u, {})
+                v_dev = devices.get(raw_v, {})
+                # Bỏ qua liên kết đầu cuối cắm vào Host (chỉ quản lý switch fabric links trong self.links)
+                if ("ip" in u_dev and "mac" in u_dev) or ("ip" in v_dev and "mac" in v_dev):
+                    continue
+                try:
+                    u = _normalize_dpid(raw_u)
+                    v = _normalize_dpid(raw_v)
+                    self.links[(u, v)] = int(u_port)
+                    self.links[(v, u)] = int(v_port)
+                except (ValueError, KeyError) as e:
+                    print(f"[Ryu App ERROR] Không thể chuẩn hóa DPID cho liên kết switch {raw_u}:{u_port} <-> {raw_v}:{v_port}: {e}")
 
         # ==============================================================================
         # TÍNH TOÁN BĂNG THÔNG THAM CHIẾU (REFERENCE BANDWIDTH) TỰ ĐỘNG
         # ==============================================================================
-        # Quét toàn bộ link_profiles để tìm băng thông lớn nhất trong mạng (Max Bandwidth)
-        # Tự động hóa 100%, không fix cứng 1000 Mbps để thích ứng linh hoạt với mọi metadata.
-        link_profiles = metadata.get("link_profiles", {})
+        # Quét toàn bộ mảng links (Single Source of Truth) để tìm băng thông lớn nhất trong mạng (Max Bandwidth)
         discovered_bws = []
-        for prof in link_profiles.values():
-            bw_s = prof.get("bandwidth", "")
+        for lk in raw_links:
+            bw_s = lk.get("capacity") or lk.get("bandwidth", "")
             if isinstance(bw_s, str):
                 s = bw_s.upper().replace("MBPS", "").replace("M", "").strip()
                 try:
@@ -282,7 +304,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         if not discovered_bws:
             err_msg = (
                 f"[Ryu SDN Controller CRITICAL ERROR] Quét Max Bandwidth THẤT BẠI từ tệp {loaded_path}! "
-                "Mục 'link_profiles' bị rỗng hoặc không chứa thông số 'bandwidth' hợp lệ nào. "
+                "Mục 'links' bị rỗng hoặc không chứa thông số 'capacity'/'bandwidth' hợp lệ nào. "
                 "Hệ thống TỪ CHỐI silent fallback để đảm bảo tính minh bạch dữ liệu."
             )
             print(err_msg)
@@ -290,24 +312,37 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
         self.reference_bandwidth_mbps = max(discovered_bws)
 
-        # Nạp bảng trọng số liên kết (Link Costs) phục vụ Dijkstra Routing
+        # Nạp bảng trọng số liên kết (Link Costs) phục vụ Dijkstra Routing trực tiếp từ 'links' (SSOT)
         # Công thức chuẩn OSPF: Cost = Reference_BW / Link_BW
-        # - Link có Max BW (1000M)   -> Cost = 1 (Tối ưu nhất)
-        # - Link Access (100M)       -> Cost = 10
-        # - Link WAN2 (50M Primary)  -> Cost = 20
-        # - Link WAN1 (20M Path A)   -> Cost = 50
-        # - Link WAN3 (10M Backup)   -> Cost = 100
-        for (u, v) in list(self.links.keys()):
-            prof = link_profiles.get(f"{u}-{v}") or link_profiles.get(f"{v}-{u}")
-            if not prof or not prof.get("bandwidth"):
+        for lk in raw_links:
+            raw_u = str(lk.get("src", "")).strip()
+            raw_v = str(lk.get("dst", "")).strip()
+            u_port = lk.get("src_port")
+            v_port = lk.get("dst_port")
+            if not (raw_u and raw_v and u_port is not None and v_port is not None):
+                continue
+            u_dev = devices.get(raw_u, {})
+            v_dev = devices.get(raw_v, {})
+            # Bỏ qua liên kết đầu cuối cắm vào Host
+            if ("ip" in u_dev and "mac" in u_dev) or ("ip" in v_dev and "mac" in v_dev):
+                continue
+
+            try:
+                u = _normalize_dpid(raw_u)
+                v = _normalize_dpid(raw_v)
+            except (ValueError, KeyError) as e:
+                print(f"[Ryu App ERROR] Không thể chuẩn hóa DPID cho liên kết switch {raw_u}:{u_port} <-> {raw_v}:{v_port}: {e}")
+                continue
+
+            bw_str = lk.get("capacity") or lk.get("bandwidth")
+            if not bw_str:
                 err_msg = (
-                    f"[Ryu SDN Controller CRITICAL ERROR] Liên kết Switch s{u} <-> s{v} thiếu thông số 'bandwidth' "
-                    f"trong 'link_profiles' tại {loaded_path}! Hệ thống TỪ CHỐI silent fallback giả định băng thông."
+                    f"[Ryu SDN Controller CRITICAL ERROR] Liên kết Switch s{u} <-> s{v} thiếu thông số 'capacity'/'bandwidth' "
+                    f"trong 'links' tại {loaded_path}! Hệ thống TỪ CHỐI silent fallback giả định băng thông."
                 )
                 print(err_msg)
                 raise ValueError(err_msg)
 
-            bw_str = prof.get("bandwidth")
             bw_val = None
             if isinstance(bw_str, str):
                 s = bw_str.upper().replace("MBPS", "").replace("M", "").strip()
@@ -326,12 +361,11 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 print(err_msg)
                 raise ValueError(err_msg)
 
-            # Đọc và parse thông số delay từ link_profiles (Principle VIII.2 & X)
-            delay_raw = prof.get("delay")
+            delay_raw = lk.get("delay")
             if delay_raw is None:
                 err_msg = (
                     f"[Ryu SDN Controller CRITICAL ERROR] Liên kết Switch s{u} <-> s{v} thiếu thông số 'delay' "
-                    f"trong 'link_profiles' tại {loaded_path}! Hệ thống TỪ CHỐI silent fallback."
+                    f"trong 'links' tại {loaded_path}! Hệ thống TỪ CHỐI silent fallback."
                 )
                 print(err_msg)
                 raise ValueError(err_msg)
@@ -358,8 +392,11 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
             cost = max(1, int(self.reference_bandwidth_mbps / bw_val))
             self.link_costs[(u, v)] = cost
+            self.link_costs[(v, u)] = cost
             self.link_capacities[(u, v)] = bw_val
+            self.link_capacities[(v, u)] = bw_val
             self.link_delays[(u, v)] = delay_val
+            self.link_delays[(v, u)] = delay_val
 
         if not self.links or not self.ip_to_mac:
             err_msg = (
@@ -789,13 +826,21 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 self.ip_to_mac[ip_pkt.src] = src
 
             # XỬ LÝ GÓI IP UNICAST & THIẾT LẬP ROUTE DỌC TUYẾN MẠNG
-            if dst in self.host_locations:
-                target_dpid, target_port = self.host_locations[dst]
+            target_mac = dst
+            is_routed_via_gw = False
+            if dst not in self.host_locations and ip_pkt and ip_pkt.dst:
+                resolved_mac = self.ip_to_mac.get(ip_pkt.dst)
+                if resolved_mac and resolved_mac in self.host_locations:
+                    target_mac = resolved_mac
+                    is_routed_via_gw = True
+
+            if target_mac in self.host_locations:
+                target_dpid, target_port = self.host_locations[target_mac]
                 src_dpid, src_port = self.host_locations.get(src, (dpid, in_port))
 
                 # Cài đặt flow rules toàn bộ tuyến đường
                 self.install_path_flows(
-                    src_mac=src, dst_mac=dst,
+                    src_mac=src, dst_mac=target_mac,
                     src_dpid=src_dpid, src_port=src_port,
                     dst_dpid=target_dpid, dst_port=target_port
                 )
@@ -811,7 +856,15 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                         out_port = self.links.get((src_dpid, path[1]))
 
                 if out_port is not None and datapath:
-                    actions = [parser.OFPActionOutput(out_port)]
+                    actions = []
+                    if is_routed_via_gw:
+                        # Thêm flow entry ưu tiên cao hơn trên switch ingress để rewrite eth_dst cho các gói tiếp theo
+                        gw_match = parser.OFPMatch(eth_src=src, eth_dst=dst, eth_type=0x0800, ipv4_dst=ip_pkt.dst)
+                        gw_actions = [parser.OFPActionSetField(eth_dst=target_mac), parser.OFPActionOutput(out_port)]
+                        self.add_flow(datapath, priority=110, match=gw_match, actions=gw_actions, idle_timeout=300)
+                        actions.append(parser.OFPActionSetField(eth_dst=target_mac))
+
+                    actions.append(parser.OFPActionOutput(out_port))
                     out = parser.OFPPacketOut(
                         datapath=datapath, buffer_id=ofproto.OFP_NO_BUFFER,
                         in_port=in_port, actions=actions, data=msg.data

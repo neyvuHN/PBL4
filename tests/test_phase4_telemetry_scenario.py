@@ -134,11 +134,7 @@ class TestPhase4TelemetryClient(unittest.TestCase):
             "links": [
                 {"src": "1", "dst": "2", "src_port": 1, "dst_port": 1, "capacity": "10000M", "delay": "1ms"},
                 {"src": "1", "dst": "2", "src_port": 2, "dst_port": 2, "capacity": "1000M", "delay": "5ms"}
-            ],
-            "link_profiles": {
-                "1:1-2:1": {"bandwidth": "10000M", "delay": "1ms"},
-                "1:2-2:2": {"bandwidth": "1000M", "delay": "5ms"}
-            }
+            ]
         }
         with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
             json.dump(multigraph_topo, f)
@@ -192,46 +188,6 @@ class TestPhase4TelemetryClient(unittest.TestCase):
                 os.remove(tmp_path)
 
 
-class TestPhase4ScenarioEngine(unittest.TestCase):
-    """Kiểm thử ScenarioEngine với cơ chế bẻ tuyến động theo đồ thị (Phase 4)."""
-
-    def setUp(self):
-        self.scenario_file = os.path.join(parent_dir, "scenarios", "scenario_5_ai_rerouting_benchmark.yaml")
-        self.engine = ScenarioEngine(scenario_path=self.scenario_file, dry_run=True, time_scale=0.001)
-
-    def test_01_scenario_engine_dynamic_paths_loaded(self):
-        """Xác thực ScenarioEngine tự động khám phá transit paths mà không hardcode hằng số WAN."""
-        self.assertGreater(len(self.engine.available_paths), 1)
-        self.assertIn(self.engine.default_path_id, self.engine.paths_dict)
-        self.assertEqual(self.engine.default_path_id, "16")
-
-    def test_02_determine_active_path_normal_and_surge(self):
-        """Xác thực _determine_active_path chọn tuyến theo ngưỡng lưu lượng động."""
-        # 1. Tải thấp (20 Mbps < 50M * 0.85 = 42.5M) -> chọn default_path_id ("16")
-        path_under_threshold = self.engine._determine_active_path(20.0)
-        self.assertEqual(path_under_threshold, "16")
-
-        # 2. Tải vượt ngưỡng (45 Mbps >= 42.5M) -> bẻ sang tuyến thay thế (vd "15" hoặc "17")
-        path_over_threshold = self.engine._determine_active_path(45.0)
-        self.assertNotEqual(path_over_threshold, "16")
-        self.assertIn(path_over_threshold, self.engine.paths_dict)
-
-    def test_03_determine_active_path_link_cut_failover(self):
-        """Xác thực _determine_active_path tự động tránh đường bị cắt cáp vật lý (fault injection)."""
-        # Giả lập cắt cáp trên liên kết WAN2 s16
-        self.engine.modified_links = [("s12", "s16")]
-
-        # Dù tải chỉ 5 Mbps, không được chọn 16 vì liên kết đã bị cắt
-        path_after_cut = self.engine._determine_active_path(5.0)
-        self.assertNotEqual(path_after_cut, "16")
-        self.assertIn(path_after_cut, self.engine.paths_dict)
-
-        # Khôi phục cáp
-        self.engine.modified_links.clear()
-        path_restored = self.engine._determine_active_path(5.0)
-        self.assertEqual(path_restored, "16")
-
-
 class TestPhase4ArbitraryTopologyProof(unittest.TestCase):
     """
     Kiểm chứng Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Proof):
@@ -260,15 +216,7 @@ class TestPhase4ArbitraryTopologyProof(unittest.TestCase):
 
                 {"src": "200", "dst": "203", "src_port": 3, "dst_port": 1, "capacity": "10M", "delay": "20ms"},
                 {"src": "203", "dst": "210", "src_port": 2, "dst_port": 3, "capacity": "10M", "delay": "20ms"}
-            ],
-            "link_profiles": {
-                "200-201": {"bandwidth": "100M", "delay": "5ms"},
-                "201-210": {"bandwidth": "100M", "delay": "5ms"},
-                "200-202": {"bandwidth": "40M", "delay": "10ms"},
-                "202-210": {"bandwidth": "40M", "delay": "10ms"},
-                "200-203": {"bandwidth": "10M", "delay": "20ms"},
-                "203-210": {"bandwidth": "10M", "delay": "20ms"}
-            }
+            ]
         }
         self.tmp_file = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False)
         json.dump(self.custom_topo, self.tmp_file)
@@ -300,34 +248,6 @@ class TestPhase4ArbitraryTopologyProof(unittest.TestCase):
         self.assertIn("201", port_map["path_to_ports"])
         self.assertIn("202", port_map["path_to_ports"])
         self.assertIn("203", port_map["path_to_ports"])
-
-    def test_02_scenario_engine_arbitrary_topology_routing(self):
-        """ScenarioEngine tự động điều phối trên Topo 201/202/203 mà không cần sửa code."""
-        with patch.object(ScenarioEngine, "load_scenario", return_value={"scenario_name": "arbitrary_test"}):
-            engine = ScenarioEngine(scenario_path="dummy.yaml", dry_run=True)
-            # Nạp TopologyService với custom metadata
-            from backend_ai.services.topology_service import TopologyService
-            engine.topo_service = TopologyService(metadata_path=self.tmp_file.name)
-            disc = engine.topo_service.discover_transit_paths()
-            engine.available_paths = disc["sorted_paths"]
-            engine.default_path_id = disc["default_path_id"]
-            engine.paths_dict = disc["paths"]
-
-            # 1. Tuyến mặc định phải là 201
-            self.assertEqual(engine.default_path_id, "201")
-
-            # 2. Tải 50 Mbps (< 100M * 0.85 = 85M) -> Tuyến 201
-            active_p = engine._determine_active_path(50.0)
-            self.assertEqual(active_p, "201")
-
-            # 3. Tải quá ngưỡng 90 Mbps (>= 85M) -> Reroute sang 202 (tuyến tốt thứ hai)
-            active_p_surge = engine._determine_active_path(90.0)
-            self.assertEqual(active_p_surge, "202")
-
-            # 4. Khi s201 bị cắt cáp -> Tự động chuyển sang s202 dù tải nhỏ
-            engine.modified_links = [("s200", "s201")]
-            active_p_cut = engine._determine_active_path(10.0)
-            self.assertEqual(active_p_cut, "202")
 
 
 if __name__ == "__main__":

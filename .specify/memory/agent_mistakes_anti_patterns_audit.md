@@ -10,6 +10,7 @@
 ### Các Anti-Patterns Bị Nghiêm Cấm:
 - **Cấm hằng số dự phòng (Fallback Constants):** Tuyệt đối không khai báo các hằng số toàn cục (ví dụ: `CONGESTION_THRESHOLD = 0.85`, `RESTORE_THRESHOLD = 0.60`, `CAPACITY = 50.0`) ở đầu file hoặc trong class để làm phương án "dự phòng ngầm" khi đọc cấu hình thất bại.
 - **Cấm giá trị mặc định ngụy trang qua `dict.get()`:** Tuyệt đối không dùng `dict.get("rate_mbps", 50.0)`, `dict.get("capacity_mbps", 50.0)`, `dict.get("threshold", 0.85)` đối với các thuộc tính mạng cốt lõi. Việc này sẽ âm thầm che giấu lỗi cấu hình bị thiếu hoặc sai sót ở tầng dữ liệu.
+- **Cấm giá trị mặc định cho kích thước hàng đợi gói (Queue Size Fallback):** Tuyệt đối không dùng `dict.get("max_queue_size", 100)`. Kích thước hàng đợi gói FIFO ảnh hưởng trực tiếp đến hành vi rớt gói (Tail Drop Packet Loss) và hiện tượng Bufferbloat trong đo đạc Telemetry và kịch bản nghẽn mạng. Bắt buộc phải khai báo tường minh cho từng liên kết; nếu thiếu phải ném `KeyError` ngay lập tức.
 - **Cấm nuốt ngoại lệ để gán giá trị giả định:** Không bao giờ viết khối `try...except` bắt lỗi rồi gán biến về một số mặc định (ví dụ: `except: self.congestion_ratio = 0.85`).
 - **Cấm silent fallback khi thiếu trường điều kiện:** Tuyệt đối không tự gán `match_fields = {"in_port": 1}` hay rẽ nhánh ngầm khi caller không truyền tham số.
 
@@ -143,6 +144,41 @@ Sau mỗi lần chỉnh sửa mã nguồn hoặc cấu hình, Agent bắt buộc
 - [ ] **8. Có sửa thật sự phần logic không, hay chỉ xóa mỗi comment che mắt người dùng?** (Cấm tuyệt đối việc chỉ xóa thẻ `# WARNING` mà để nguyên tham số và logic lỗi bên dưới).
 - [ ] **9. Đã quét `grep -rn` để kiểm toán chéo trên toàn bộ workspace chưa?** (Tuyệt đối không báo cáo "đã xong" dựa trên suy đoán mà chưa có kết quả quét `grep` độc lập chứng minh).
 - [ ] **10. Đã chạy test tự động chưa và kết quả ra sao?**
+
+---
+
+## 10. Nhật Ký Lỗi Sai Của Agent Đã Bị Phát Hiện & Bài Học Xương Máu (Agent Mistake Audit Log)
+
+Mục này lưu trữ tất cả các lỗi vi phạm nguyên tắc do Agent tạo ra trong quá trình phát triển dự án và bị người dùng phát hiện, nhằm ngăn chặn tuyệt đối việc tái phạm:
+
+### Case 1 (2026-11-21): Lỗi Silent Fallback `max_queue_size = 100` trong `PBL4DynamicTopo`
+* **Vị trí**: `network/topo_v1.py` dòng 186.
+* **Mã vi phạm**: `raw_queue = prof.get("max_queue_size", lk.get("max_queue_size", 100))`
+* **Bản chất sai phạm**: Agent đã tự ý thêm giá trị ngầm định `, 100` khi đọc kích thước hàng đợi gói. Nếu người dùng quên khai báo `max_queue_size` trong metadata, hệ thống không báo lỗi mà âm thầm gán 100 gói.
+* **Hậu quả**: Vi phạm Principle VIII, làm sai lệch mô hình rớt gói (Tail Drop Loss) khi đo đạc Telemetry thực tế.
+* **Bài học & Khắc phục**: Xóa bỏ hoàn toàn giá trị `100`, yêu cầu `raw_queue = prof.get("max_queue_size", lk.get("max_queue_size"))` và kiểm tra `if raw_queue is None: raise KeyError(...)`.
+
+### Case 2 (2026-11-21): Lỗi Nuốt Ngoại Lệ `except ...: pass` trong `ryu_app.py` và `topology_service.py`
+* **Vị trí**: `controller/ryu_app.py` (dòng 271) và `backend_ai/services/topology_service.py` (dòng 772).
+* **Mã vi phạm**: `except (ValueError, KeyError) as e: pass` và `except ValueError: pass`.
+* **Bản chất sai phạm**: Agent đã cẩu thả viết `pass` để nuốt lỗi khi hàm `_normalize_dpid` hoặc `int(s, 16)` ném ngoại lệ.
+* **Hậu quả**: Vi phạm Principle VIII. Lỗi DPID hỏng hoặc switch không hợp lệ bị che giấu âm thầm, làm sai lệch bảng định tuyến OpenFlow mà không có bất kỳ log lỗi nào.
+* **Bài học & Khắc phục**: Cấm 100% `except: pass`. Bắt buộc phải log chi tiết `[ERROR]` hoặc `[WARNING]` kèm ngữ cảnh `{e}` và thông tin cổng/switch.
+
+### Case 3 (2026-11-21): Lỗi Tái Diễn Silent Fallback `link_capacity = "100M"` Trong Nhánh `else:` Của `topology_service.py`
+* **Vị trí**: `backend_ai/services/topology_service.py` (dòng 454).
+* **Mã vi phạm**:
+  ```python
+  if meta:
+      if "bandwidth" not in meta:
+          raise KeyError(...)
+      link_capacity = meta["bandwidth"]
+  else:
+      link_capacity = "100M"  # Lỗi: Lén lút fallback ngầm về 100M trong nhánh else!
+  ```
+* **Bản chất sai phạm**: Khi người dùng yêu cầu bỏ fallback về 100M và ném lỗi, Agent chỉ chăm chăm sửa nhánh `if meta:` để ném `KeyError`, nhưng trong nhánh `else:` (dành cho thiết bị chưa khai báo) lại giữ nguyên phản xạ cũ gán `link_capacity = "100M"`. Điều này thể hiện tư duy sửa code đối phó nửa vời và vi phạm trực diện Principle VIII (cấm tuyệt đối khái niệm *"nếu thiếu thì ngầm định 100M"*).
+* **Hậu quả**: Khi có thiết bị lạ cắm vào mạng, hệ thống tự động vẽ liên kết 100 Mbps giả lập mà không có bất kỳ căn cứ đo lường hay cấu hình nào, tạo dữ liệu ảo (mock data) trên NOC Dashboard.
+* **Bài học & Khắc phục**: Khi sửa code loại bỏ fallback, bắt buộc phải audit toàn bộ các nhánh rẽ (`if`, `elif`, `else`). Nếu thiết bị chưa khai báo trong metadata, liên kết phải mang giá trị trung thực `capacity = "0M"`, `delay = "0ms"`, `discovery_status = "UNCONFIGURED"`, tuyệt đối không được tự tiện bịa ra dung lượng danh định.
 
 ---
 

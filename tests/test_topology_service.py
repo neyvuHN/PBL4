@@ -1,7 +1,7 @@
 """
 Unit tests for Backend Topology Resolver & Metadata Engine (Phase 2).
 Tests:
-1. Loading and indexing metadata (zones, devices, link_profiles).
+1. Loading and indexing metadata (zones, devices, links).
 2. Merging raw topology with semantic metadata.
 3. Zero-Config Fallback & Active Warning for unknown devices.
 4. Active flow paths (PRIMARY / BACKUP rerouting).
@@ -111,7 +111,7 @@ class TestTopologyService(unittest.TestCase):
         self.assertIn("s1", self.service.devices_by_id)
         self.assertIn("s12", self.service.devices_by_id)
         self.assertIn("h_web1", self.service.devices_by_id)
-        self.assertIn("12-16", self.service.link_profiles)
+        self.assertIn("12-16", self.service.links_by_pair)
 
     def test_unified_topology_fallback_matching(self):
         """Kiểm tra hợp nhất topology mặc định với metadata chuẩn."""
@@ -322,21 +322,13 @@ class TestTopologyService(unittest.TestCase):
                 "102": {"dpid": "0000000000000066", "label": "WAN Standard", "type": "wan", "zone": "WAN"},
                 "103": {"dpid": "0000000000000067", "label": "WAN Slow", "type": "wan", "zone": "WAN"}
             },
-            "link_profiles": {
-                "50-101": {"bandwidth": "100M", "delay": "5ms"},
-                "60-101": {"bandwidth": "100M", "delay": "5ms"},
-                "50-102": {"bandwidth": "40M", "delay": "10ms"},
-                "60-102": {"bandwidth": "40M", "delay": "10ms"},
-                "50-103": {"bandwidth": "10M", "delay": "50ms"},
-                "60-103": {"bandwidth": "10M", "delay": "50ms"}
-            },
             "links": [
-                {"src": 50, "src_port": 1, "dst": 101, "dst_port": 1},
-                {"src": 101, "src_port": 2, "dst": 60, "dst_port": 1},
-                {"src": 50, "src_port": 2, "dst": 102, "dst_port": 1},
-                {"src": 102, "src_port": 2, "dst": 60, "dst_port": 2},
-                {"src": 50, "src_port": 3, "dst": 103, "dst_port": 1},
-                {"src": 103, "src_port": 2, "dst": 60, "dst_port": 3}
+                {"src": 50, "src_port": 1, "dst": 101, "dst_port": 1, "capacity": "100M", "delay": "5ms"},
+                {"src": 101, "src_port": 2, "dst": 60, "dst_port": 1, "capacity": "100M", "delay": "5ms"},
+                {"src": 50, "src_port": 2, "dst": 102, "dst_port": 1, "capacity": "40M", "delay": "10ms"},
+                {"src": 102, "src_port": 2, "dst": 60, "dst_port": 2, "capacity": "40M", "delay": "10ms"},
+                {"src": 50, "src_port": 3, "dst": 103, "dst_port": 1, "capacity": "10M", "delay": "50ms"},
+                {"src": 103, "src_port": 2, "dst": 60, "dst_port": 3, "capacity": "10M", "delay": "50ms"}
             ],
             "zones": {}
         }
@@ -422,17 +414,11 @@ class TestTopologyService(unittest.TestCase):
                 "20": {"dpid": "0000000000000014", "label": "WAN Path Z", "type": "wan"},
                 "10": {"dpid": "000000000000000a", "label": "WAN Path A", "type": "wan"}
             },
-            "link_profiles": {
-                "1-10": {"bandwidth": "50M", "delay": "10ms"},
-                "2-10": {"bandwidth": "50M", "delay": "10ms"},
-                "1-20": {"bandwidth": "50M", "delay": "10ms"},
-                "2-20": {"bandwidth": "50M", "delay": "10ms"}
-            },
             "links": [
-                {"src": 1, "src_port": 1, "dst": 10, "dst_port": 1},
-                {"src": 10, "src_port": 2, "dst": 2, "dst_port": 1},
-                {"src": 1, "src_port": 2, "dst": 20, "dst_port": 1},
-                {"src": 20, "src_port": 2, "dst": 2, "dst_port": 2}
+                {"src": 1, "src_port": 1, "dst": 10, "dst_port": 1, "capacity": "50M", "delay": "10ms"},
+                {"src": 10, "src_port": 2, "dst": 2, "dst_port": 1, "capacity": "50M", "delay": "10ms"},
+                {"src": 1, "src_port": 2, "dst": 20, "dst_port": 1, "capacity": "50M", "delay": "10ms"},
+                {"src": 20, "src_port": 2, "dst": 2, "dst_port": 2, "capacity": "50M", "delay": "10ms"}
             ],
             "zones": {}
         }
@@ -463,7 +449,6 @@ class TestTopologyService(unittest.TestCase):
                 "1": {"dpid": "0000000000000001", "label": "Island SW A", "type": "switch"},
                 "2": {"dpid": "0000000000000002", "label": "Island SW B", "type": "switch"}
             },
-            "link_profiles": {},
             "links": [],  # Không có liên kết nào giữa 1 và 2
             "zones": {}
         }

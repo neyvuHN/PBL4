@@ -149,8 +149,7 @@ def _load_dpid_metadata() -> None:
                             _DPID_BY_NAME[sw_name.lower()] = entry
                             _DPID_BY_NAME[dev_k.lower()] = entry
 
-                    # Nạp dung lượng băng thông cho từng cổng switch từ links và link_profiles trong topology_metadata.json (Single Source of Truth)
-                    link_profiles = meta.get("link_profiles", {})
+                    # Nạp dung lượng băng thông cho từng cổng switch từ mảng links trong topology_metadata.json (Single Source of Truth)
                     for lk in meta.get("links", []):
                         raw_u = lk.get("src")
                         raw_v = lk.get("dst")
@@ -175,31 +174,22 @@ def _load_dpid_metadata() -> None:
                         name_u_clean = name_u.lower()
                         name_v_clean = name_v.lower()
 
-                        pair_candidates = [
-                            f"{raw_u_str}-{raw_v_str}",
-                            f"{raw_v_str}-{raw_u_str}",
-                        ]
-                        if int_u > 0 and int_v > 0:
-                            pair_candidates.extend([
-                                f"{int_u}-{int_v}",
-                                f"{int_v}-{int_u}",
-                                f"{min(int_u, int_v)}-{max(int_u, int_v)}"
-                            ])
-                        pair_candidates.extend([
-                            f"{name_u_clean}-{name_v_clean}",
-                            f"{name_v_clean}-{name_u_clean}",
-                            f"{name_u_clean.lstrip('s')}-{name_v_clean.lstrip('s')}",
-                            f"{name_v_clean.lstrip('s')}-{name_u_clean.lstrip('s')}",
-                        ])
+                        devices = meta.get("devices", {})
+                        u_dev = devices.get(raw_u_str, {})
+                        v_dev = devices.get(raw_v_str, {})
+                        is_host_link = ("ip" in u_dev and "mac" in u_dev) or ("ip" in v_dev and "mac" in v_dev)
 
-                        prof = None
-                        for p_key in pair_candidates:
-                            if p_key in link_profiles:
-                                prof = link_profiles[p_key]
-                                break
-
-                        if prof and "bandwidth" in prof:
-                            bw = _parse_bandwidth_str(prof["bandwidth"])
+                        raw_bw = lk.get("capacity") or lk.get("bandwidth")
+                        if raw_bw:
+                            bw = _parse_bandwidth_str(raw_bw)
+                        elif is_host_link:
+                            endpoint_bw = u_dev.get("bandwidth") or v_dev.get("bandwidth")
+                            if endpoint_bw:
+                                bw = _parse_bandwidth_str(endpoint_bw)
+                            else:
+                                err_msg = f"[Metadata Error] Host link {name_u}-{name_v} thiếu bandwidth."
+                                logger.error(err_msg)
+                                raise KeyError(err_msg)
                         else:
                             err_msg = (
                                 f"[Metadata Error] Thiếu cấu hình băng thông trong topology_metadata.json "
@@ -210,7 +200,7 @@ def _load_dpid_metadata() -> None:
 
                         u_prefixes = {raw_u_str, name_u_clean, name_u_clean.lstrip("s")}
                         if int_u > 0:
-                            u_prefixes.update([str(int_u), f"s{int_u}", f"{int_u:016d}", f"{int_u:016x}"])
+                            u_prefixes.update([str(int_u), f"s{int_u}", f"{int_u:016x}"])
                         if hex_u:
                             u_prefixes.add(hex_u.lower())
                         for prefix in u_prefixes:
@@ -218,7 +208,7 @@ def _load_dpid_metadata() -> None:
 
                         v_prefixes = {raw_v_str, name_v_clean, name_v_clean.lstrip("s")}
                         if int_v > 0:
-                            v_prefixes.update([str(int_v), f"s{int_v}", f"{int_v:016d}", f"{int_v:016x}"])
+                            v_prefixes.update([str(int_v), f"s{int_v}", f"{int_v:016x}"])
                         if hex_v:
                             v_prefixes.add(hex_v.lower())
                         for prefix in v_prefixes:
@@ -253,7 +243,7 @@ def _load_dpid_metadata() -> None:
 
                         sw_prefixes = {str(attached_sw).strip().lower(), sw_name_clean, sw_name_clean.lstrip("s")}
                         if int_sw > 0:
-                            sw_prefixes.update([str(int_sw), f"s{int_sw}", f"{int_sw:016d}", f"{int_sw:016x}"])
+                            sw_prefixes.update([str(int_sw), f"s{int_sw}", f"{int_sw:016x}"])
                         if hex_sw:
                             sw_prefixes.add(hex_sw.lower())
 

@@ -313,11 +313,8 @@ class TestPassiveMonitoring(unittest.TestCase):
                 "h_srv1": {"type": "host", "attached_switch": "leaf1", "attached_port": 1, "bandwidth": "1000M"}
             },
             "links": [
-                {"src": "leaf1", "src_port": 2, "dst": "spineA", "dst_port": 1}
-            ],
-            "link_profiles": {
-                "leaf1-spineA": {"bandwidth": "10G", "delay": "0.5ms"}
-            }
+                {"src": "leaf1", "src_port": 2, "dst": "spineA", "dst_port": 1, "capacity": "10G", "delay": "0.5ms", "max_queue_size": 1000}
+            ]
         }
 
         with patch("builtins.open", mock_open(read_data=json.dumps(mock_topo))):

@@ -31,7 +31,7 @@ class ControllerClient:
     def _load_topology_path_profiles(self) -> Dict[str, Dict[str, Any]]:
         """
         Nạp thông số băng thông, độ trễ và định danh của tất cả các tuyến đường ứng viên (Candidate Paths)
-        trực tiếp từ đồ thị và cấu trúc link_profiles chuẩn trong topology_metadata.json (Zero Hardcoding).
+        trực tiếp từ đồ thị và cấu trúc links chuẩn trong topology_metadata.json (Zero Hardcoding).
         Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture) và Lý thuyết Đa đồ thị:
         - Độc lập 100% với nhãn 'wan' hay 'transit': Hỗ trợ Data Center, Mesh, Ring, Leaf-Spine, Campus.
         - Nhận diện các liên kết song song (Parallel Links) giữa 2 switch thành các Candidate Paths độc lập
@@ -76,7 +76,6 @@ class ControllerClient:
 
                 devices = meta.get("devices", {})
                 links = meta.get("links", [])
-                link_profiles = meta.get("link_profiles", {})
 
                 for lk in links:
                     u, v = str(lk.get("src", "")).strip(), str(lk.get("dst", "")).strip()
@@ -86,19 +85,11 @@ class ControllerClient:
 
                     u_dev = devices.get(u, {})
                     v_dev = devices.get(v, {})
-                    if str(u_dev.get("type", "")).lower() in ("host", "server") or str(v_dev.get("type", "")).lower() in ("host", "server"):
+                    if ("ip" in u_dev and "mac" in u_dev) or ("ip" in v_dev and "mac" in v_dev):
                         continue
 
-                    pair_key = (
-                        f"{min(int(u), int(v))}-{max(int(u), int(v))}"
-                        if u.isdigit() and v.isdigit()
-                        else f"{min(u, v)}-{max(u, v)}"
-                    )
-                    port_pair_key = f"{u}:{u_p}-{v}:{v_p}"
-                    prof = link_profiles.get(port_pair_key) or link_profiles.get(pair_key, {})
-
                     bw_val = 0.0
-                    bw_raw = prof.get("bandwidth", lk.get("capacity", "0M"))
+                    bw_raw = lk.get("capacity") or lk.get("bandwidth", "0M")
                     if isinstance(bw_raw, (int, float)):
                         bw_val = float(bw_raw)
                     elif isinstance(bw_raw, str):
@@ -109,7 +100,7 @@ class ControllerClient:
                             bw_val = 0.0
 
                     delay_val = 0.0
-                    delay_raw = prof.get("delay", lk.get("delay", "0ms"))
+                    delay_raw = lk.get("delay", "0ms")
                     if isinstance(delay_raw, (int, float)):
                         delay_val = float(delay_raw)
                     elif isinstance(delay_raw, str):
@@ -176,7 +167,8 @@ class ControllerClient:
 
                 u_dev = devices.get(u, {})
                 v_dev = devices.get(v, {})
-                if str(u_dev.get("type", "")).lower() in ("host", "server") or str(v_dev.get("type", "")).lower() in ("host", "server"):
+                # Bỏ qua liên kết đầu cuối cắm vào Host/Server/Endpoint (chỉ theo dõi liên kết switch fabric)
+                if ("ip" in u_dev and "mac" in u_dev) or ("ip" in v_dev and "mac" in v_dev):
                     continue
 
                 p_keys = [

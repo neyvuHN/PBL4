@@ -13,6 +13,7 @@ This project integrates **GitHub Spec-Kit** for Spec-Driven Development (SDD) al
   - **Principle VIII (NON-NEGOTIABLE)**: **Absolute Prohibition of Hardcoding, Silent Fallbacks & Mock Data**.
     - **No Hardcoding**: Never hardcode IP/MAC, DPIDs, switch ports, thresholds, capacities, or paths. All must be discovered dynamically or loaded from authoritative configs (`network/topo_v1.py`, `backend_ai/config/topology_metadata.json`, `network/config.py`).
     - **No Silent Fallback**: Do not swallow exceptions or silently fallback to fake defaults. Failures must be surfaced and logged as `ERROR`.
+    - **No Implicit Queue/Buffer Defaults**: Never use default buffer sizes or queue limits (such as `max_queue_size = 100`). Every physical link must have an explicit queue size configured in metadata or fail fast via `KeyError`.
     - **No 'except: pass'**: Never use `pass` or bare empty blocks in exception handlers. All exceptions MUST be captured (`as e`) and logged with descriptive context (`{e}`, endpoint/function) at `ERROR` or `WARNING` level, or re-raised. Using `try...except...pass` as control flow to filter loop items is strictly forbidden.
     - **No Mock Data**: Generating mock/synthetic metric data is strictly banned unless explicitly requested by the user prompt.
     - **Notification & Tagging**: If a hardcode, fallback, or mock is strictly required or requested by the user, you MUST annotate with `# WARNING: HARDCODED / MOCK / FALLBACK - [REASON]` and notify the user.
@@ -38,6 +39,9 @@ This project integrates **GitHub Spec-Kit** for Spec-Driven Development (SDD) al
     - **Immediate Purge of Superseded Logic**: Whenever modifying, refactoring, or repairing a file, all obsolete entities, dead variables, orphaned lookup sets, and unreachable branching conditions replaced by new architectures MUST be completely purged immediately.
     - **No Orphaned State / Zombie Code**: Module-level variables, sets, and dictionaries that are populated but never read must be deleted; loops must never execute solely to populate dead collections.
     - **Verification Before Deletion**: Verify across the repository that no external consumer or test relies on the symbol before deletion.
+  - **Principle XIII (NON-NEGOTIABLE)**: **Temporary Frontend UI Exemption & Decoupling**.
+    - **Exemption Scope**: Code and visual presentation logic in `frontend/` (Next.js/React UI, Canvas, styling, UI layouts) are TEMPORARILY EXEMPT and OUT OF SCOPE.
+    - **Hallucination Prevention**: AI agents MUST NOT inspect, edit, or be influenced by frontend presentation files when working on SDN controller, Mininet topology, AI orchestration, or backend services. Frontend display heuristics MUST NEVER dictate backend networking invariants.
 
 ## Spec-Kit SDD Workflow
 When developing new features, bugfixes, or test suites, follow the Spec-Kit pipeline:

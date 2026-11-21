@@ -31,9 +31,14 @@ class TestRyuAppStrategyPattern(unittest.TestCase):
         with open("backend_ai/config/topology_metadata.json", "r") as f:
             meta = json.load(f)
         self.controller.link_capacities = {}
+        link_map = {}
+        for lk in meta.get("links", []):
+            u, v = str(lk.get("src", "")), str(lk.get("dst", ""))
+            bw_s = str(lk.get("capacity") or lk.get("bandwidth", "0")).replace("M", "").strip()
+            link_map[f"{u}-{v}"] = float(bw_s)
+            link_map[f"{v}-{u}"] = float(bw_s)
         for (u, v) in self.controller.links.keys():
-            prof = meta["link_profiles"].get(f"{u}-{v}") or meta["link_profiles"].get(f"{v}-{u}")
-            self.controller.link_capacities[(u, v)] = float(str(prof["bandwidth"]).replace("M", "").strip())
+            self.controller.link_capacities[(u, v)] = link_map.get(f"{u}-{v}", 100.0)
 
         self.controller.port_bandwidth_map = {}
 

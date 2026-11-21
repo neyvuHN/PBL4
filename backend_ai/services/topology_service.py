@@ -30,7 +30,7 @@ class TopologyService:
         self.devices_by_dpid: Dict[str, Any] = {}
         self.devices_by_mac: Dict[str, Any] = {}
         self.devices_by_ip: Dict[str, Any] = {}
-        self.link_profiles: Dict[str, Any] = {}
+        self.links_by_pair: Dict[str, Any] = {}
         self.zones_dict: Dict[str, Any] = {}
         self.last_metadata_load: float = 0.0
         self.congestion_threshold: float = 0.0
@@ -56,7 +56,24 @@ class TopologyService:
                 self.metadata = json.load(f)
 
             self.zones_dict = self.metadata.get("zones", {})
-            self.link_profiles = self.metadata.get("link_profiles", {})
+            # Nguồn chân lý duy nhất (SSOT): Lập chỉ mục tra cứu trực tiếp từ mảng links
+            self.links_by_pair.clear()
+            for lk in self.metadata.get("links", []):
+                u = str(lk.get("src", "")).strip().lstrip("s")
+                v = str(lk.get("dst", "")).strip().lstrip("s")
+                if u and v:
+                    pair_k = (
+                        f"{min(int(u), int(v))}-{max(int(u), int(v))}"
+                        if u.isdigit() and v.isdigit()
+                        else f"{min(u, v)}-{max(u, v)}"
+                    )
+                    lk_entry = dict(lk)
+                    # Chuẩn hóa trường bandwidth cho tương thích ngược
+                    if "capacity" in lk_entry and "bandwidth" not in lk_entry:
+                        lk_entry["bandwidth"] = lk_entry["capacity"]
+                    self.links_by_pair[pair_k] = lk_entry
+                    self.links_by_pair[f"{u}-{v}"] = lk_entry
+                    self.links_by_pair[f"{v}-{u}"] = lk_entry
 
             # Reset các chỉ mục tra cứu
             self.devices_by_id.clear()
@@ -93,7 +110,11 @@ class TopologyService:
                 if "mac" in dev_info:
                     self.devices_by_mac[dev_info["mac"].lower()] = dev_entry
                 if "ip" in dev_info:
-                    self.devices_by_ip[dev_info["ip"].strip()] = dev_entry
+                    raw_ip = dev_info["ip"].strip()
+                    self.devices_by_ip[raw_ip] = dev_entry
+                    if "/" in raw_ip:
+                        bare_ip = raw_ip.split("/")[0].strip()
+                        self.devices_by_ip[bare_ip] = dev_entry
 
             # Nạp ngưỡng chính sách điều phối từ metadata (SSOT, Fail-Fast theo Principle VIII & X)
             if "policy_thresholds" not in self.metadata:
@@ -282,14 +303,21 @@ class TopologyService:
                 if sw_name:
                     sw_id_map[sw_name] = canonical_id
 
+                if "type" not in meta:
+                    raise KeyError(f"[TopologyService ERROR] Switch '{canonical_id}' thiếu thuộc tính bắt buộc 'type' trong metadata!")
+                if "zone" not in meta:
+                    raise KeyError(f"[TopologyService ERROR] Switch '{canonical_id}' thiếu thuộc tính bắt buộc 'zone' trong metadata!")
+                if "tier" not in meta:
+                    raise KeyError(f"[TopologyService ERROR] Switch '{canonical_id}' thiếu thuộc tính bắt buộc 'tier' trong metadata!")
+
                 node_entry = {
                     "id": canonical_id,
                     "dpid": sw_dpid,
                     "label": meta.get("label", f"Switch {canonical_id}"),
                     "sublabel": meta.get("sublabel", f"Switch S{sw_dpid_int}"),
-                    "type": meta.get("type", "switch"),
-                    "zone": meta.get("zone", "UNASSIGNED"),
-                    "tier": meta.get("tier", 1),
+                    "type": meta["type"],
+                    "zone": meta["zone"],
+                    "tier": meta["tier"],
                     "status": "online",
                     "ip": None,
                     "mac": None,
@@ -350,13 +378,20 @@ class TopologyService:
 
             if meta:
                 host_id = meta.get("meta_id", f"host_{h_mac.replace(':', '')[-4:]}")
+                if "type" not in meta:
+                    raise KeyError(f"[TopologyService ERROR] Host '{host_id}' thiếu thuộc tính bắt buộc 'type' trong metadata!")
+                if "zone" not in meta:
+                    raise KeyError(f"[TopologyService ERROR] Host '{host_id}' thiếu thuộc tính bắt buộc 'zone' trong metadata!")
+                if "bandwidth" not in meta:
+                    raise KeyError(f"[TopologyService ERROR] Host '{host_id}' thiếu thuộc tính bắt buộc 'bandwidth' trong metadata!")
+
                 node_entry = {
                     "id": host_id,
                     "label": meta.get("label", "Host"),
                     "sublabel": meta.get("sublabel", ""),
-                    "type": meta.get("type", "server" if "server" in meta.get("label", "").lower() else "host"),
-                    "zone": meta.get("zone", "UNASSIGNED"),
-                    "tier": meta.get("tier", 1),
+                    "type": meta["type"],
+                    "zone": meta["zone"],
+                    "tier": 1,
                     "ip": h_ip or meta.get("ip", ""),
                     "mac": h_mac or meta.get("mac", ""),
                     "status": "online",
@@ -407,8 +442,18 @@ class TopologyService:
                         host_traffic = 0.0
 
                 is_host_unconf = node_entry.get("is_unconfigured", False)
-                host_link_status = "FALLBACK_DEFAULT" if is_host_unconf else "CONFIGURED"
+                host_link_status = "UNCONFIGURED" if is_host_unconf else "CONFIGURED"
                 host_link_warn = f"Liên kết tới Host chưa định danh '{host_id}'." if is_host_unconf else None
+
+                if meta:
+                    if "bandwidth" not in meta:
+                        raise KeyError(f"[TopologyService ERROR] Host '{host_id}' thiếu thuộc tính bắt buộc 'bandwidth' trong metadata!")
+                    link_capacity = str(meta["bandwidth"])
+                    link_delay = "1ms"
+                else:
+                    # Thiết bị chưa cấu hình trong metadata: Tuyệt đối không phỏng đoán ngầm định '100M'/'1ms' (Principle VIII)
+                    link_capacity = "0M"
+                    link_delay = "0ms"
 
                 host_to_switch_links.append({
                     "id": f"link_{host_id}_{sw_target}",
@@ -416,8 +461,8 @@ class TopologyService:
                     "target": sw_target,
                     "src_port": 1,
                     "dst_port": h_port,
-                    "capacity": "1000M" if node_entry.get("type") == "server" else "100M",
-                    "delay": "1ms",
+                    "capacity": link_capacity,
+                    "delay": link_delay,
                     "current_traffic_mbps": round(host_traffic, 1),
                     "is_congested": False,
                     "is_bidirectional": True,
@@ -462,22 +507,14 @@ class TopologyService:
                 continue
             seen_pairs.add(pair_key)
 
-            # Tra cứu đặc tính vật lý danh định từ link_profiles
+            # Tra cứu đặc tính vật lý danh định từ mảng links (SSOT)
             src_dev = self.devices_by_id.get(str(u_num), {})
             dst_dev = self.devices_by_id.get(str(v_num), {})
-            is_core_link = (
-                src_dev.get("type") == "core"
-                or dst_dev.get("type") == "core"
-                or "core" in src_name.lower()
-                or "core" in dst_name.lower()
-                or "core" in src_dev.get("label", "").lower()
-                or "core" in dst_dev.get("label", "").lower()
-            )
 
             exact_profile = (
-                self.link_profiles.get(pair_key)
-                or self.link_profiles.get(f"{lk.get('src_dpid_int')}-{lk.get('dst_dpid_int')}")
-                or self.link_profiles.get(f"{lk.get('dst_dpid_int')}-{lk.get('src_dpid_int')}")
+                self.links_by_pair.get(pair_key)
+                or self.links_by_pair.get(f"{lk.get('src_dpid_int')}-{lk.get('dst_dpid_int')}")
+                or self.links_by_pair.get(f"{lk.get('dst_dpid_int')}-{lk.get('src_dpid_int')}")
             )
 
             is_unconfigured_link = False
@@ -487,24 +524,27 @@ class TopologyService:
                 profile = exact_profile
                 discovery_status = lk.get("discovery_status", "CONFIGURED")
             else:
-                # Link chưa được định nghĩa trong topology_metadata.json -> Cảnh báo và đánh dấu fallback
+                # Link chưa được định nghĩa trong topology_metadata.json -> Cảnh báo
                 is_unconfigured_link = True
-                profile = (
-                    self.link_profiles.get("default_core")
-                    if is_core_link
-                    else self.link_profiles.get("default_access", {})
-                )
-                discovery_status = "FALLBACK_DEFAULT"
-                fallback_role = "default_core" if is_core_link else "default_access"
+                profile = {}
+                discovery_status = "UNCONFIGURED"
+                fallback_role = "unconfigured"
                 link_warning_msg = (
-                    f"Liên kết '{src_name}' <-> '{dst_name}' (khóa: {pair_key}) chưa có trong topology_metadata.json. "
-                    f"Đang áp dụng cấu hình fallback mặc định ({fallback_role})."
+                    f"Liên kết '{src_name}' <-> '{dst_name}' (khóa: {pair_key}) chưa có trong topology_metadata.json."
                 )
                 warnings.append(link_warning_msg)
                 print(f"[TopologyService] [WARN] {link_warning_msg}")
 
-            capacity = profile.get("bandwidth", "100M")
-            delay = profile.get("delay", "1ms")
+            raw_cap = profile.get("capacity") or profile.get("bandwidth")
+            raw_del = profile.get("delay")
+            if is_unconfigured_link:
+                capacity = "0M"
+                delay = "0ms"
+            else:
+                if not raw_cap or not raw_del:
+                    raise KeyError(f"[TopologyService Error] Liên kết {src_name} <-> {dst_name} thiếu capacity hoặc delay trong SSOT!")
+                capacity = str(raw_cap)
+                delay = str(raw_del)
 
             # Đọc lưu lượng đo đạc thực tế từ Switch Port Stats (nếu có)
             port_bw_src = self.monitor.get_port_bandwidth(src_dpid, src_port) if self.monitor else 0.0
@@ -756,7 +796,7 @@ class TopologyService:
         s = str(node_str).strip()
         # Loại trừ endpoint host / server đã biết trong metadata
         dev_meta = self.devices_by_id.get(s)
-        if dev_meta and str(dev_meta.get("type", "")).lower() in ("host", "server"):
+        if dev_meta and ("ip" in dev_meta and "mac" in dev_meta):
             return None
         if s.startswith("host_") or (s.startswith("h") and len(s) > 1 and s[1:].isdigit()):
             return None
@@ -766,11 +806,11 @@ class TopologyService:
             return int(s[1:])
         if s.isdigit():
             return int(s)
-        try:
-            if s.startswith("0x") or s.startswith("0X"):
+        if s.startswith("0x") or s.startswith("0X"):
+            try:
                 return int(s, 16)
-        except ValueError:
-            pass
+            except ValueError as e:
+                print(f"[TopologyService Warning] Lỗi parse hex DPID '{s}': {e}")
         digits = ''.join(filter(str.isdigit, s))
         if digits:
             return int(digits)
@@ -959,13 +999,12 @@ class TopologyService:
 
     def _build_switch_adjacency(self) -> Dict[str, Dict[str, Dict[str, Any]]]:
         """
-        Xây dựng đồ thị kề của tất cả các Switch từ danh sách links và link_profiles.
+        Xây dựng đồ thị kề của tất cả các Switch từ mảng links (SSOT).
         Mỗi cạnh (u, v) chứa: {out_port, in_port, capacity_mbps, delay_ms, ospf_cost}.
         Hoàn toàn độc lập với nhãn ngữ nghĩa ('wan', 'core', 'switch').
         """
         adj: Dict[str, Dict[str, Dict[str, Any]]] = {}
         links = self.metadata.get("links", [])
-        link_profiles = self.metadata.get("link_profiles", {})
         devices = self.metadata.get("devices", {})
 
         for lk in links:
@@ -976,21 +1015,15 @@ class TopologyService:
 
             u_dev = devices.get(u, {})
             v_dev = devices.get(v, {})
-            # Bỏ qua liên kết cắm thẳng vào host/server (chỉ lấy fabric switch)
-            if str(u_dev.get("type", "")).lower() in ("host", "server") or str(v_dev.get("type", "")).lower() in ("host", "server"):
+            # Bỏ qua liên kết cắm thẳng vào host/endpoint (chỉ lấy fabric switch)
+            if ("ip" in u_dev and "mac" in u_dev) or ("ip" in v_dev and "mac" in v_dev):
                 continue
 
             u_port = int(lk.get("src_port", 0))
             v_port = int(lk.get("dst_port", 0))
 
-            pair_key = (
-                f"{min(int(u), int(v))}-{max(int(u), int(v))}"
-                if u.isdigit() and v.isdigit()
-                else f"{min(u, v)}-{max(u, v)}"
-            )
-            profile = link_profiles.get(pair_key, {})
-            cap_mbps = self.parse_capacity_mbps(profile.get("bandwidth", lk.get("capacity", "0M")))
-            delay_ms = self.parse_delay_ms(profile.get("delay", lk.get("delay", "0ms")))
+            cap_mbps = self.parse_capacity_mbps(lk.get("capacity") or lk.get("bandwidth", "0M"))
+            delay_ms = self.parse_delay_ms(lk.get("delay", "0ms"))
             ospf_cost = (1000.0 / cap_mbps if cap_mbps > 0 else 9999.0) + delay_ms
 
             if u not in adj:
@@ -1106,7 +1139,6 @@ class TopologyService:
         """
         devices = self.metadata.get("devices", {})
         links = self.metadata.get("links", [])
-        link_profiles = self.metadata.get("link_profiles", {})
         adj = self._build_switch_adjacency()
 
         # 1. Chế độ Flow-Specific: Khi có cặp endpoints cụ thể (source_id và target_id)
@@ -1121,7 +1153,7 @@ class TopologyService:
             for p in simple_paths:
                 if len(p) < 3:
                     continue
-                # Ưu tiên node có type == 'wan'/'transit', nếu không có thì lấy node ở giữa đường đi
+                # Ưu tiên node có type == 'wan'/'transit', nếu không có thì lấy node ở giữa đường đi (Principle XI)
                 wan_nodes = [
                     node for node in p[1:-1]
                     if str(devices.get(node, {}).get("type", "")).lower() in ("wan", "transit")
@@ -1218,21 +1250,22 @@ class TopologyService:
 
         # 2. Chế độ Fabric Topology Discovery (khi caller không truyền source_id/target_id):
         # Khám phá cấu trúc danh định các tuyến trung chuyển WAN trên đồ thị mà KHÔNG đoán mò endpoints.
-        wan_candidates = {
+        transit_candidates = {
             dev_str: dev_info for dev_str, dev_info in devices.items()
             if str(dev_info.get("type", "")).lower() in ("wan", "transit")
         }
-        if not wan_candidates:
-            # Nếu topology không gắn nhãn type wan, tìm các switch trung gian có degree >= 2
-            wan_candidates = {
+        if not transit_candidates:
+            # Nếu topology không gắn nhãn type wan, tìm các switch trung gian có degree >= 2 (Principle XI: Topology-Agnostic)
+            transit_candidates = {
                 dev_str: dev_info for dev_str, dev_info in devices.items()
-                if dev_str in adj and str(dev_info.get("type", "")).lower() not in ("host", "server")
+                if "dpid" in dev_info and dev_str in adj
+                and not ("ip" in dev_info and "mac" in dev_info)
                 and len(adj[dev_str]) >= 2
             }
 
         paths: Dict[str, Dict[str, Any]] = {}
 
-        for transit_id, transit_info in wan_candidates.items():
+        for transit_id, transit_info in transit_candidates.items():
             connected_link_capacities: List[float] = []
             connected_link_delays: List[float] = []
 
@@ -1243,17 +1276,11 @@ class TopologyService:
 
                 peer_str = src_str if dst_str == transit_id else dst_str
                 peer_dev = devices.get(peer_str, {})
-                if str(peer_dev.get("type", "")).lower() in ("host", "server"):
+                if "dpid" not in peer_dev:
                     continue
 
-                pair_key = (
-                    f"{min(int(src_str), int(dst_str))}-{max(int(src_str), int(dst_str))}"
-                    if src_str.isdigit() and dst_str.isdigit()
-                    else f"{min(src_str, dst_str)}-{max(src_str, dst_str)}"
-                )
-                profile = link_profiles.get(pair_key, {})
-                cap_mbps = self.parse_capacity_mbps(profile.get("bandwidth", lk.get("capacity", "0M")))
-                delay_ms = self.parse_delay_ms(profile.get("delay", lk.get("delay", "0ms")))
+                cap_mbps = self.parse_capacity_mbps(lk.get("capacity") or lk.get("bandwidth", "0M"))
+                delay_ms = self.parse_delay_ms(lk.get("delay", "0ms"))
 
                 if cap_mbps > 0:
                     connected_link_capacities.append(cap_mbps)
@@ -1391,7 +1418,7 @@ class TopologyService:
         devices = self.metadata.get("devices", {})
         return len([
             k for k, v in devices.items()
-            if str(v.get("type", "")).lower() not in ("host", "server")
+            if "dpid" in v
         ])
 
 
