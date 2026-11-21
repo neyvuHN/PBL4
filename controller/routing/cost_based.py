@@ -16,7 +16,6 @@ Tuân thủ nghiêm ngặt Hiến pháp dự án (.specify/memory/constitution.m
 ================================================================================
 """
 
-from collections import deque
 from typing import List, Optional, Any, Tuple, Dict
 from controller.routing.base import BaseRoutingStrategy
 
@@ -30,13 +29,15 @@ class CostBasedRoutingStrategy(BaseRoutingStrategy):
         beta: float = 0.3,
         gamma: float = 0.2,
         max_extra_hops: int = 1,
-        ref_max_delay_ms: float = 50.0
+        ref_max_delay_ms: Optional[float] = None
     ):
         """
         Khởi tạo bộ tham số trọng số chuẩn hóa:
         alpha: Trọng số mức sử dụng băng thông (Tránh nút thắt)
         beta:  Trọng số độ trễ toàn tuyến (Tránh đường vòng trễ cao)
         gamma: Trọng số tỷ lệ mất gói (Tránh liên kết suy giảm chất lượng)
+        ref_max_delay_ms: Ngưỡng trễ tối đa tùy chọn. Nếu None, hệ thống sẽ tự động xác định
+                          theo Topology-Wide Delay Reference từ đồ thị mạng (Principle VIII & XI).
         """
         total = alpha + beta + gamma
         if total <= 0:
@@ -45,47 +46,44 @@ class CostBasedRoutingStrategy(BaseRoutingStrategy):
         self.beta = float(beta) / total
         self.gamma = float(gamma) / total
         self.max_extra_hops = max_extra_hops
-        self.ref_max_delay_ms = max(1.0, float(ref_max_delay_ms))
+        self.ref_max_delay_ms = float(ref_max_delay_ms) if ref_max_delay_ms is not None else None
 
     @property
     def name(self) -> str:
         return f"Cost-Based Traffic Orchestration (alpha={self.alpha:.2f}, beta={self.beta:.2f}, gamma={self.gamma:.2f})"
 
-    def get_candidate_paths(self, src_dpid: int, dst_dpid: int, links: dict) -> List[List[int]]:
-        """Tìm kiếm toàn bộ các đường đi loop-free trong phạm vi (shortest + max_extra_hops)."""
-        if src_dpid == dst_dpid:
-            return [[src_dpid]]
+    def get_topology_ref_delay(self, context: Any) -> float:
+        """
+        Xác định tham chiếu chuẩn hóa độ trễ theo cam kết chất lượng dịch vụ SLA (SSOT Mandate).
+        Tuân thủ nghiêm ngặt Principle VIII.2 & X (No Silent Fallback - Fail-Fast):
+        1. Ưu tiên 1: Giá trị cấu hình tường minh self.ref_max_delay_ms.
+        2. Ưu tiên 2: 'sla_max_delay_ms' trong context.policy_thresholds (nạp từ topology_metadata.json).
+        3. Nếu cả hai đều thiếu: LẬP TỨC Raise KeyError (Fail-Fast), tuyệt đối không suy đoán ngầm
+           hay âm thầm fallback về đường kính đồ thị.
+        """
+        if self.ref_max_delay_ms is not None and self.ref_max_delay_ms > 0:
+            return self.ref_max_delay_ms
 
-        adj = {}
-        for (u, v) in links.keys():
-            if u not in adj:
-                adj[u] = []
-            adj[u].append(v)
+        policy_thresholds = getattr(context, "policy_thresholds", None)
+        if isinstance(policy_thresholds, dict) and "sla_max_delay_ms" in policy_thresholds:
+            sla_delay = policy_thresholds["sla_max_delay_ms"]
+            if sla_delay is not None and float(sla_delay) > 0:
+                return float(sla_delay)
 
-        queue = deque([[src_dpid]])
-        shortest_len = None
-        candidates = []
+        # Principle VIII.2 & X: Fail-Fast khi thiếu thuộc tính cấu hình SSOT
+        err_msg = (
+            "[CostBasedRoutingStrategy CRITICAL ERROR] Thiếu thông số bắt buộc 'sla_max_delay_ms' "
+            "trong 'policy_thresholds' tại topology_metadata.json hoặc self.ref_max_delay_ms! "
+            "Hệ thống TỪ CHỐI silent fallback tự suy đoán để đảm bảo tính minh bạch dữ liệu."
+        )
+        raise KeyError(err_msg)
 
-        while queue:
-            path = queue.popleft()
-            curr = path[-1]
-
-            if shortest_len is not None and len(path) > shortest_len + self.max_extra_hops:
-                continue
-
-            if curr == dst_dpid:
-                if shortest_len is None:
-                    shortest_len = len(path)
-                candidates.append(path)
-                continue
-
-            for nxt in adj.get(curr, []):
-                if nxt not in path:
-                    queue.append(path + [nxt])
-
-        return candidates
-
-    def evaluate_path(self, path: List[int], context: Any) -> Tuple[float, float, float, float]:
+    def evaluate_path(
+        self,
+        path: List[int],
+        context: Any,
+        ref_delay: Optional[float] = None
+    ) -> Tuple[float, float, float, float]:
         """
         Tính toán chi phí toàn diện Cost(p) = alpha * U_p + beta * D_p + gamma * L_p.
         
@@ -116,7 +114,7 @@ class CostBasedRoutingStrategy(BaseRoutingStrategy):
                 return float('inf'), 1.0, float('inf'), 1.0
 
             # 1. Utilisation U_p (Nút thắt cổ chai lớn nhất)
-            current_bw = port_bw_map.get((u, out_port), 0.0)
+            current_bw = self.get_port_metric(port_bw_map, u, out_port)
             util = max(0.0, current_bw / float(cap))
             if util > max_util:
                 max_util = util
@@ -130,8 +128,12 @@ class CostBasedRoutingStrategy(BaseRoutingStrategy):
             total_delay_ms += delay_ms
 
             # 3. Packet Loss L_p (Xác suất rớt gói tích lũy)
-            # loss_rate trích xuất từ OpenFlow port stats (tx_dropped / tx_packets)
-            loss_rate = port_loss_map.get((u, out_port), 0.0)
+            # loss_val trích xuất từ OpenFlow port stats (0.0 -> 1.0 hoặc dạng % từ monitor 0.0 -> 100.0)
+            raw_loss = self.get_port_metric(port_loss_map, u, out_port)
+            loss_rate = float(raw_loss)
+            if loss_rate > 1.0:
+                # Nếu tỷ lệ rớt gói biểu diễn ở thang phần trăm 0 -> 100%, chuẩn hóa về 0.0 -> 1.0
+                loss_rate = loss_rate / 100.0
             loss_rate = max(0.0, min(1.0, loss_rate))
             success_prob *= (1.0 - loss_rate)
 
@@ -140,8 +142,11 @@ class CostBasedRoutingStrategy(BaseRoutingStrategy):
         # Chuẩn hóa các đại lượng về miền [0.0, 1.0]
         # Băng thông U_p: nếu vượt 100%, util > 1.0 sẽ bị phạt chi phí rất cao
         norm_u = max_util
-        # Độ trễ D_p: chuẩn hóa theo ref_max_delay_ms
-        norm_d = total_delay_ms / self.ref_max_delay_ms
+
+        # Độ trễ D_p: chuẩn hóa theo ref_delay toàn mạng (Topology-Agnostic)
+        denom_delay = ref_delay if (ref_delay is not None and ref_delay > 0) else self.get_topology_ref_delay(context)
+        norm_d = (total_delay_ms / denom_delay) if denom_delay > 0 else 0.0
+
         # Tỷ lệ rớt gói L_p: đã nằm trong [0.0, 1.0]
         norm_l = accumulated_loss
 

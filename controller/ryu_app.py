@@ -152,6 +152,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         self.link_capacities = {}
         self.link_delays = {}
         self.port_bandwidth_map = {}
+        self.port_loss_map = {}
 
         # Strategy Pattern: Giao diện chiến lược định tuyến (Mặc định: DijkstraRoutingStrategy)
         self.routing_strategy = kwargs.get('routing_strategy', DijkstraRoutingStrategy())
@@ -368,6 +369,9 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             )
             print(err_msg)
             raise ValueError(err_msg)
+
+        # Nạp các ngưỡng chính sách điều phối từ metadata (SSOT Principle X)
+        self.policy_thresholds = dict(metadata.get("policy_thresholds", {}))
 
         print(f"[Ryu SDN Controller] ✅ Tải THÀNH CÔNG cấu hình mạng từ: {loaded_path}")
         print(f"[Ryu SDN Controller] -> Đã nạp {len(self.ip_to_mac)} host (ARP Proxy & Host Locations)")

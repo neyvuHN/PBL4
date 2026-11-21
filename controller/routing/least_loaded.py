@@ -8,7 +8,6 @@ Chiến lược định tuyến động theo tải thấp nhất (Least-Loaded /
 - Khi hòa nhau, chọn tuyến có băng thông còn trống lớn nhất (max residual BW).
 """
 
-from collections import deque
 from typing import List, Optional, Any, Tuple
 from controller.routing.base import BaseRoutingStrategy
 
@@ -22,39 +21,6 @@ class LeastLoadedRoutingStrategy(BaseRoutingStrategy):
     @property
     def name(self) -> str:
         return "Least-Loaded Dynamic Routing"
-
-    def get_candidate_paths(self, src_dpid: int, dst_dpid: int, links: dict) -> List[List[int]]:
-        if src_dpid == dst_dpid:
-            return [[src_dpid]]
-
-        adj = {}
-        for (u, v) in links.keys():
-            if u not in adj:
-                adj[u] = []
-            adj[u].append(v)
-
-        queue = deque([[src_dpid]])
-        shortest_len = None
-        candidates = []
-
-        while queue:
-            path = queue.popleft()
-            curr = path[-1]
-
-            if shortest_len is not None and len(path) > shortest_len + self.max_extra_hops:
-                continue
-
-            if curr == dst_dpid:
-                if shortest_len is None:
-                    shortest_len = len(path)
-                candidates.append(path)
-                continue
-
-            for nxt in adj.get(curr, []):
-                if nxt not in path:
-                    queue.append(path + [nxt])
-
-        return candidates
 
     def evaluate_path(self, path: List[int], context: Any) -> Tuple[float, float, int]:
         if len(path) <= 1:
@@ -78,7 +44,7 @@ class LeastLoadedRoutingStrategy(BaseRoutingStrategy):
             if out_port is None or cap is None or cap <= 0:
                 return float('inf'), 0.0, float('inf')
 
-            current_bw = port_bw_map.get((u, out_port), 0.0)
+            current_bw = self.get_port_metric(port_bw_map, u, out_port)
             util = current_bw / float(cap)
             residual = max(0.0, float(cap) - current_bw)
 

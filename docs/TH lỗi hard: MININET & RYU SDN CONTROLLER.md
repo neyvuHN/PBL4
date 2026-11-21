@@ -920,9 +920,9 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 
 ---
 
-#### 8. [controller/routing/cost_based.py](file:///home/pbl4/PBL4/controller/routing/cost_based.py) [NEW]
+#### 8. [controller/routing/cost_based.py](file:///home/pbl4/PBL4/controller/routing/cost_based.py) (DONE)
 
-##### 8.1. Vi phạm Principle VIII.2 & X: Silent Fallback Độ Trễ `delay_ms = 1.0` Do Thiếu `link_delays` Trong Controller [NEW] (done)
+##### 8.1. Vi phạm Principle VIII.2 & X: Silent Fallback Độ Trễ `delay_ms = 1.0` Do Thiếu `link_delays` Trong Controller (done)
 * **Vị trí vi phạm:** [cost_based.py#L126](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L126) đối chiếu với [ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py)
 * **Đoạn mã vi phạm (đã xử lý):**
   * Từng tồn tại việc `cost_based.py` tự ý gán ngầm `delay_ms = link_delays.get((u, v), 1.0)`.
@@ -931,21 +931,28 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   1. Trong `controller/ryu_app.py`: Đã nạp đầy đủ `self.link_delays` trực tiếp từ `link_profiles` trong metadata với cơ chế parse an toàn và fail-fast. Đồng thời lưu trữ `original_link_delays` và `original_link_capacities` để tự động phục hồi khi sự cố nối lại cáp xảy ra (xử lý triệt để cả Mục 4.9).
   2. Trong `controller/routing/cost_based.py`: Loại bỏ hoàn toàn fallback `1.0`. Nếu một liên kết thiếu `delay_ms`, tuyến đó lập tức bị đánh dấu vô hạn `float('inf')` để bảo đảm tính trung thực của dữ liệu. Toàn bộ unit tests và benchmark đối đầu 3 thuật toán đều vượt qua thành công.
 
-##### 8.2. Vi phạm Principle IX.1 & IX.3: Lệch Pha Định Dạng Key `port_loss_map` Khiến Tỷ Lệ Mất Gói Luôn Bị Bỏ Qua (= 0.0) [NEW]
-* **Vị trí vi phạm:** [cost_based.py#L131](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L131) đối chiếu với [controller/monitor.py#L762-L780](file:///home/pbl4/PBL4/controller/monitor.py#L762-L780)
+##### 8.2. Vi phạm Principle IX.1 & IX.3: Lệch Pha Định Dạng Key Cổng Giữa Tuple Và Chuỗi String Trong `cost_based.py` Và `least_loaded.py` (done)
+* **Vị trí vi phạm:**
+  * [cost_based.py#L84](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L84) (`port_bw_map`) & [cost_based.py#L99](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L99) (`port_loss_map`)
+  * [least_loaded.py#L47](file:///home/pbl4/PBL4/controller/routing/least_loaded.py#L47) (`port_bw_map`)
+  * Đối chiếu với: [controller/monitor.py#L735-L780](file:///home/pbl4/PBL4/controller/monitor.py#L735-L780)
 * **Đoạn mã vi phạm:**
   ```python
-  # Trong CostBasedRoutingStrategy.evaluate_path():
+  # Trong cost_based.py:
+  current_bw = port_bw_map.get((u, out_port), 0.0)
   loss_rate = port_loss_map.get((u, out_port), 0.0)
+
+  # Trong least_loaded.py:
+  current_bw = port_bw_map.get((u, out_port), 0.0)
   ```
 * **Phân tích kỹ thuật & Hậu quả:**
-  * Trong `controller/monitor.py`, `port_loss_map` lưu trữ key dưới dạng **chuỗi string**: `f"{dpid}_{port_no}"` (vd: `"12_3"`) hoặc `f"{sw_name}_{port_no}"` (vd: `"s12_3"`).
-  * Trong khi đó, `cost_based.py` lại tra cứu bằng **tuple số nguyên**: `(u, out_port)` (vd: `(12, 3)`).
-  * Hậu quả: Phép tra cứu `port_loss_map.get((u, out_port), 0.0)` luôn luôn không khớp key và trả về mặc định `0.0`! Thành phần phạt mất gói $\gamma L_p$ trong hàm mục tiêu hoàn toàn bị "mù" khi chạy với dữ liệu đo đạc thực tế của hệ thống.
-* **Phương án khắc phục:** Chuẩn hóa đa hình tra cứu key trong `cost_based.py` để hỗ trợ cả tuple `(u, out_port)`, chuỗi `f"{u}_{out_port}"` và `f"s{u}_{out_port}"`.
+  * `ControllerMonitor` lưu trữ khóa cổng dưới dạng chuỗi string: `f"{dpid}_{port_no}"` (vd: `"12_3"`) hoặc `f"{sw_name}_{port_no}"` (vd: `"s12_3"`).
+  * Trong khi đó, cả `cost_based.py` và `least_loaded.py` chỉ tra cứu cứng tuple `(u, out_port)` (vd: `(12, 3)`).
+  * Hậu quả: Khi chạy thực tế trên Mininet, cả 2 giải thuật này đều không khớp key và trả về mặc định `0.0`. Cả Least-Loaded và Cost-Based đều bị "mù" trước tình trạng nghẽn băng thông và mất gói trên mạng thật.
+* **Phương án khắc phục:** Định nghĩa phương thức chuẩn hóa đa hình `get_port_metric(metric_map, dpid, port_no)` dùng chung tại lớp cha `BaseRoutingStrategy` (`controller/routing/base.py`) để hỗ trợ tra cứu cả tuple `(dpid, port_no)` lẫn chuỗi `f"{dpid}_{port_no}"` và `f"s{dpid}_{port_no}"`. Cả 2 lớp con tái sử dụng từ lớp cha.
 
-##### 8.3. Vi phạm Principle VIII.1 & XI: Hardcode Magic Number `ref_max_delay_ms = 50.0` Gây Méo Hàm Mục Tiêu Khi Thay Đổi Topology [NEW]
-* **Vị trí vi phạm:** [cost_based.py#L33](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L33) và [cost_based.py#L141](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L141)
+##### 8.3. Vi phạm Principle VIII.1 & XI: Hardcode Magic Number `ref_max_delay_ms = 50.0` Gây Méo Hàm Mục Tiêu Khi Thay Đổi Topology [NEW] (done)
+* **Vị trí vi phạm:** [cost_based.py#L33](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L33) và [cost_based.py#L144](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L144)
 * **Đoạn mã vi phạm:**
   ```python
   def __init__(..., ref_max_delay_ms: float = 50.0):
@@ -955,6 +962,28 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   norm_d = total_delay_ms / self.ref_max_delay_ms
   ```
 * **Phân tích kỹ thuật & Hậu quả:**
-  * Giá trị `50.0 ms` là một Magic Number được gán cứng, ước lượng chủ quan dựa trên topology hiện tại.
-  * Khi đưa vào các topology khác nhau (ví dụ: Data Center có trễ tính bằng micro-giây hoặc WAN xuyên lục địa có trễ 200ms - 500ms), hằng số gán cứng này làm thành phần độ trễ hoặc bị triệt tiêu về 0, hoặc bùng nổ lấn át hoàn toàn băng thông và mất gói.
-* **Phương án khắc phục:** Tự động xác định `ref_max_delay_ms` động từ tập candidate paths đang khảo sát trong đồ thị (Min-Max Normalization hoặc Max delay quan sát được trong context) hoặc nạp từ `policy_thresholds` trong metadata theo đúng Principle X (SSOT).
+  * Giá trị `50.0 ms` là một Magic Number gán cứng, ước lượng chủ quan dựa trên topology hiện tại.
+  * **Tại sao không thể dùng thuần Min-Max Normalization giữa các candidate paths cục bộ?**
+    1. *Hiện tượng Normalization Collapse khi $N=1$*: Nếu giữa cặp $(src, dst)$ chỉ có 1 đường duy nhất $P_1$, công thức $\frac{D - D_{\min}}{D_{\max} - D_{\min}}$ hoặc chia cho chính nó sẽ ép $norm\_d = 1.0$ (bị phạt trễ tối đa một cách vô lý dù tuyến chỉ trễ $0.5\text{ ms}$).
+    2. *Mất thang đo vật lý thực tế*: Nếu tuyến A trễ $10.0\text{ ms}$ và tuyến B trễ $10.1\text{ ms}$, Min-Max sẽ ép tuyến A là $0.0$ và tuyến B là $1.0$, phóng đại độ lệch $0.1\text{ ms}$ thành mức phạt trần ngang ngửa trễ $1000\text{ ms}$!
+* **Phương án khắc phục (Đã hoàn thành - Chuẩn hóa SLA Target Bound theo Tiêu chuẩn Quốc tế):** 
+  * Áp dụng công thức chuẩn hóa theo cam kết chất lượng dịch vụ SLA (SLA Target Bound Normalization):
+    $$\text{norm\_d} = \min\left(1.0, \frac{\text{total\_delay\_ms}}{\text{sla\_max\_delay\_ms}}\right)$$
+  * **Cơ sở khoa học xác định `sla_max_delay_ms = 100.0 ms` (SSOT trong `topology_metadata.json`):**
+    * *Căn cứ chuẩn ITU-T G.114 & Cisco Campus QoS Design 4.0*: Độ trễ toàn trình tối đa từ miệng người nói đến tai người nghe (Mouth-to-Ear End-to-End Latency) là **$150\text{ ms}$**.
+    * *Trừ hao thành phần thiết bị đầu cuối*: Thiết bị đầu cuối của người dùng luôn tiêu tốn một khoản trễ cố định gồm: trễ mã hóa Codec ($20\text{ ms} - 30\text{ ms}$) và bộ đệm chống rung Jitter Buffer ($30\text{ ms} - 50\text{ ms}$), tổng cộng khoảng **$50\text{ ms}$**.
+    * *Ngân sách thực tế cho hạ tầng mạng (Network Delay Budget)*: Do đó, độ trễ thuần túy trên hạ tầng mạng truyền dẫn (SDN WAN / LAN) mà controller quản lý chỉ được phép chiếm tối đa:
+      $$\text{Network Budget} = 150\text{ ms} - 50\text{ ms} (\text{Terminal Processing}) = \mathbf{100.0\text{ ms}}$$
+  * Đưa `sla_max_delay_ms: 100.0` vào `policy_thresholds` của `topology_metadata.json` (SSOT).
+  * Trong `CostBasedRoutingStrategy`, hàm `get_topology_ref_delay(context)` đọc trực tiếp từ `policy_thresholds` (hoặc fallback theo cận trên đường kính đồ thị), triệt tiêu 100% hardcode magic number. Đồng bộ hóa với `BaselineCostBasedController` và test suite benchmark.
+
+##### 8.4. Vi phạm DRY Principle & Clean Architecture: Trùng Lặp 100% Mã Nguồn Thuật Toán `get_candidate_paths` Giữa `cost_based.py` Và `least_loaded.py` [NEW] (done)
+* **Vị trí vi phạm:** [cost_based.py#L54-L86](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L54-L86) và [least_loaded.py#L26-L58](file:///home/pbl4/PBL4/controller/routing/least_loaded.py#L26-L58)
+* **Đoạn mã vi phạm:**
+  Toàn bộ 33 dòng code duyệt BFS tìm đường đi đơn loop-free (với tham số `max_extra_hops`) trong `CostBasedRoutingStrategy` được copy nguyên bản từ `LeastLoadedRoutingStrategy`.
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Vi phạm nguyên tắc DRY (Don't Repeat Yourself) và Clean Architecture (Strategy Pattern).
+  * Lớp cơ sở `BaseRoutingStrategy` (`controller/routing/base.py`) chưa cung cấp phương thức dùng chung này, khiến các lớp con phải tự triển khai lại logic giống hệt nhau. Khi cần bảo trì, tối ưu hóa thuật toán duyệt đường đi (như cắt tỉa chu trình, caching), lập trình viên phải sửa đồng thời ở nhiều file khác nhau, dễ dẫn đến bất nhất logic.
+* **Phương án khắc phục:**
+  * Chuyển toàn bộ phương thức `get_candidate_paths(self, src_dpid: int, dst_dpid: int, links: dict, max_extra_hops: int = 1)` lên lớp cha `BaseRoutingStrategy`.
+  * Xóa bỏ mã nguồn trùng lặp ở cả 2 lớp con `CostBasedRoutingStrategy` và `LeastLoadedRoutingStrategy`, để cả 2 kế thừa trực tiếp từ lớp cha.

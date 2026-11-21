@@ -37,6 +37,7 @@ class MockNetworkContext:
         }
         self.port_bandwidth_map = {}
         self.port_loss_map = {}
+        self.policy_thresholds = {"sla_max_delay_ms": 100.0}
 
 
 class TestCostBasedRouting(unittest.TestCase):
