@@ -36,10 +36,12 @@ def _parse_dpid(val: Any) -> tuple[str, int, str]:
         _load_dpid_metadata()
 
     # 1. Trường hợp là số nguyên (Ryu Datapath ID)
-    if isinstance(val, int):
+    if isinstance(val, int) and not isinstance(val, bool):
         if val in _DPID_BY_INT:
             return _DPID_BY_INT[val]
-        return f"{val:016x}", val, f"s{val}"
+        err_msg = f"[DPID Parse Error] DPID '{val!r}' không hợp lệ hoặc không tồn tại trong topology metadata"
+        logger.error(err_msg)
+        raise ValueError(err_msg)
 
     # 2. Trường hợp là chuỗi
     s = str(val).strip()
@@ -57,7 +59,6 @@ def _parse_dpid(val: Any) -> tuple[str, int, str]:
             int_val = int(s_clean, 16)
             if int_val in _DPID_BY_INT:
                 return _DPID_BY_INT[int_val]
-            return f"{int_val:016x}", int_val, f"s{int_val}"
         except ValueError as e:
             logger.warning(f"[DPID Parse Warning] Chuỗi tiền tố 0x không hợp lệ '{s_clean}': {e}")
 
@@ -66,7 +67,6 @@ def _parse_dpid(val: Any) -> tuple[str, int, str]:
             int_val = int(s_clean, 16)
             if int_val in _DPID_BY_INT:
                 return _DPID_BY_INT[int_val]
-            return s_clean, int_val, f"s{int_val}"
         except ValueError as e:
             logger.warning(f"[DPID Parse Warning] Chuỗi 16 ký tự hex không hợp lệ '{s_clean}': {e}")
 
@@ -76,13 +76,13 @@ def _parse_dpid(val: Any) -> tuple[str, int, str]:
             return _DPID_BY_INT[int_val]
         if s in _DPID_BY_NAME:
             return _DPID_BY_NAME[s]
-        return f"{int_val:016x}", int_val, f"s{int_val}"
 
     if s_clean.startswith("s") and s_clean[1:].isdigit():
         if s_clean in _DPID_BY_NAME:
             return _DPID_BY_NAME[s_clean]
-        num = int(s_clean[1:])
-        return f"{num:016x}", num, f"s{num}"
+        int_val = int(s_clean[1:])
+        if int_val in _DPID_BY_INT:
+            return _DPID_BY_INT[int_val]
 
     # Tuân thủ Nguyên tắc VIII.2 & IX.3 (Fail-Fast): Ném ValueError khi không thể phân giải DPID
     err_msg = f"[DPID Parse Error] DPID '{val!r}' không hợp lệ hoặc không tồn tại trong topology metadata"
@@ -449,7 +449,7 @@ class ControllerMonitor:
         Bổ sung Zero-Config Fallback & Cache Topology nếu Ryu Controller chưa sẵn sàng hoặc bị mất kết nối.
         """
         now = time.time()
-        if not force_refresh and self.cached_topology and (now - self.last_topology_fetch < self.topology_cache_ttl):
+        if not force_refresh and self.is_connected and self.cached_topology and (now - self.last_topology_fetch < self.topology_cache_ttl):
             return self.cached_topology
 
         raw_switches = self.get_topology_switches()
@@ -555,11 +555,14 @@ class ControllerMonitor:
 
         # Khi Ryu Controller chưa kết nối hoặc đang khởi động lại
         self.is_connected = False
+        self.cached_switches.clear()
+        self.last_switches_fetch = 0.0
         if self.cached_topology:
             stale_topo = dict(self.cached_topology)
             stale_topo["is_live_connected"] = False
             stale_topo["is_stale"] = True
             stale_topo["timestamp"] = now
+            self.cached_topology = stale_topo
             return stale_topo
 
         logger.warning(
@@ -607,10 +610,10 @@ class ControllerMonitor:
             logger.error(f"[Telemetry Error] Không thể lấy probe link metrics từ {url}: {e}")
         return {"timestamp": time.time(), "total_probed_links": 0, "links": {}}
 
-    def get_switches(self) -> List[str]:
-        """Lấy danh sách các DPID của Switch đang kết nối tới Ryu Controller (cache 5s)."""
+    def get_switches(self, force_refresh: bool = False) -> List[str]:
+        """Lấy danh sách các DPID của Switch đang kết nối tới Ryu Controller (chỉ dùng cache 5s khi is_connected=True)."""
         now = time.time()
-        if now - self.last_switches_fetch < 5.0 and self.cached_switches:
+        if not force_refresh and self.is_connected and (now - self.last_switches_fetch < 5.0) and self.cached_switches:
             return self.cached_switches
 
         # Thử lấy từ /v1.0/topology/switches trước
@@ -624,6 +627,7 @@ class ControllerMonitor:
                     for sw in sw_list:
                         _, int_id, _ = self._parse_dpid(sw.get("dpid"))
                         dpids.append(str(int_id))
+                    self.is_connected = True
                     self.cached_switches = dpids
                     self.last_switches_fetch = now
                     return dpids
@@ -636,6 +640,7 @@ class ControllerMonitor:
             if res.status_code == 200:
                 switches = res.json()
                 if isinstance(switches, list) and len(switches) > 0:
+                    self.is_connected = True
                     self.cached_switches = [str(s) for s in switches]
                     self.last_switches_fetch = now
                     return self.cached_switches
@@ -644,7 +649,9 @@ class ControllerMonitor:
 
         # Khi Controller không phản hồi hoặc mất kết nối:
         # Tuyệt đối cấm tự sinh 17 switch ảo từ metadata theo Principle II & Principle VIII
-        self.cached_switches = []
+        self.is_connected = False
+        self.cached_switches.clear()
+        self.last_switches_fetch = 0.0
         logger.error(
             "[Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). "
             "Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata."
@@ -723,10 +730,15 @@ class ControllerMonitor:
         # Tránh lỗi ThreadPoolExecutor(max_workers=0) khi Controller ngắt kết nối (switches = [])
         if not switches:
             self.is_connected = False
-            self.active_dpids = []
+            self.active_dpids.clear()
+            self.cached_switches.clear()
+            self.last_switches_fetch = 0.0
             self.port_bandwidth_map.clear()
             self.port_utilization_map.clear()
             self.port_loss_map.clear()
+            self.prev_port_map.clear()
+            self.prev_loss_port_map.clear()
+            self.prev_flow_map.clear()
             return {
                 "max_bandwidth_mbps": 0.0,
                 "active_switches": 0,
@@ -874,9 +886,15 @@ class ControllerMonitor:
 
         self.is_connected = (active_switch_count > 0)
         if not self.is_connected:
+            self.active_dpids.clear()
+            self.cached_switches.clear()
+            self.last_switches_fetch = 0.0
             self.port_bandwidth_map.clear()
             self.port_utilization_map.clear()
             self.port_loss_map.clear()
+            self.prev_port_map.clear()
+            self.prev_loss_port_map.clear()
+            self.prev_flow_map.clear()
 
         return {
             "max_bandwidth_mbps": max_bw if self.is_connected else 0.0,

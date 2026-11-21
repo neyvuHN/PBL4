@@ -212,6 +212,7 @@ class FlowManager:
         all_ok = True
         fwd_match = match_fields
         rev_match = invert_match_fields(fwd_match)
+        installed_rules: List[tuple[Any, Dict[str, Any]]] = []
 
         # 1. Cài đặt Forward Rules
         for rule in forward_rules:
@@ -227,11 +228,14 @@ class FlowManager:
                 hard_timeout=hard_timeout,
                 meter_id=rule_meter_id,
             )
-            if not ok:
+            if ok:
+                installed_rules.append((dpid, fwd_match))
+            else:
                 all_ok = False
+                break
 
-        # 2. Cài đặt Reverse Rules với rev_match
-        if reverse_rules and rev_match is not None:
+        # 2. Cài đặt Reverse Rules với rev_match (chỉ chạy tiếp khi Forward Rules đã thành công 100%)
+        if all_ok and reverse_rules and rev_match is not None:
             for rule in reverse_rules:
                 dpid = rule.get("dpid")
                 target_port = rule.get("target_port")
@@ -245,8 +249,11 @@ class FlowManager:
                     hard_timeout=hard_timeout,
                     meter_id=rule_meter_id,
                 )
-                if not ok:
+                if ok:
+                    installed_rules.append((dpid, rev_match))
+                else:
                     all_ok = False
+                    break
 
         if all_ok:
             self.last_status = {
@@ -255,9 +262,15 @@ class FlowManager:
                 "reverse_rules_count": len(reverse_rules or [])
             }
         else:
+            # Atomic Rollback: Gỡ bỏ toàn bộ flow đã cài dở dang để chống Asymmetric Routing trên switch thật
+            rolled_back_count = 0
+            for rb_dpid, rb_match in installed_rules:
+                if self.delete_reroute_path(dpid=rb_dpid, match_fields=rb_match, priority=priority):
+                    rolled_back_count += 1
             self.last_status = {
                 "success": False,
-                "error": "Một hoặc nhiều switch thất bại khi cài đặt flowmod đối xứng."
+                "error": "Một hoặc nhiều switch thất bại khi cài đặt flowmod đối xứng. Đã rollback các luật cài dở dang.",
+                "rolled_back_count": rolled_back_count
             }
 
         return all_ok
@@ -349,8 +362,10 @@ class FlowManager:
             dpids = switches
 
         if not dpids:
-            logger.warning("clear_all_reroute_flows được gọi với danh sách dpids rỗng []!")
-            return True
+            msg = "clear_all_reroute_flows thất bại: Danh sách dpids truyền vào rỗng []."
+            logger.error(msg)
+            self.last_status = {"success": False, "error": msg}
+            return False
 
         all_ok = True
         for dp in dpids:

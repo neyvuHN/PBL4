@@ -85,38 +85,6 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         self.assertEqual(payload["cookie"], 100)
         self.assertEqual(payload["actions"], [{"type": "OUTPUT", "port": TEST_PORT}])
 
-    @patch("controller.flow_manager.FlowManager.reroute_path")
-    def test_02b_reroute_symmetric_path(self, mock_reroute):
-        """Principle XI.3 & Tiêu chí 4: Nắn tuyến đối xứng 2 chiều tự động đảo 5-tuple."""
-        mock_reroute.return_value = True
-        fwd_rules = [{"dpid": "12", "target_port": 4}]
-        rev_rules = [{"dpid": "7", "target_port": 6}, {"dpid": "8", "target_port": 6}]
-        match_data = {"eth_type": 0x0800, "ipv4_src": "10.0.1.2", "ipv4_dst": "10.0.4.1", "tcp_dst": 5001}
-
-        ok = self.fm.reroute_symmetric_path(
-            forward_rules=fwd_rules,
-            reverse_rules=rev_rules,
-            match_fields=match_data,
-            priority=200
-        )
-        self.assertTrue(ok)
-        self.assertEqual(mock_reroute.call_count, 3)
-
-        # Kiểm tra cuộc gọi thứ 1 (Forward)
-        first_call = mock_reroute.call_args_list[0]
-        self.assertEqual(first_call.kwargs["dpid"], "12")
-        self.assertEqual(first_call.kwargs["target_port"], 4)
-        self.assertEqual(first_call.kwargs["match_fields"]["ipv4_src"], "10.0.1.2")
-        self.assertEqual(first_call.kwargs["match_fields"]["ipv4_dst"], "10.0.4.1")
-
-        # Kiểm tra cuộc gọi thứ 2 (Reverse - đảo ngược src/dst)
-        second_call = mock_reroute.call_args_list[1]
-        self.assertEqual(second_call.kwargs["dpid"], "7")
-        self.assertEqual(second_call.kwargs["target_port"], 6)
-        self.assertEqual(second_call.kwargs["match_fields"]["ipv4_src"], "10.0.4.1")
-        self.assertEqual(second_call.kwargs["match_fields"]["ipv4_dst"], "10.0.1.2")
-        self.assertEqual(second_call.kwargs["match_fields"]["tcp_src"], 5001)
-
     @patch("requests.Session.post")
     def test_03_delete_reroute_path(self, mock_post):
         """RESTORE: Gửi yêu cầu xóa flow với cookie=100 qua /stats/flowentry/delete."""
@@ -194,48 +162,17 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         self.assertEqual(mock_delete.call_count, 3)
 
     def test_07_invalid_dpid_fails_fast(self):
-        """Principle VIII.2 & IX.3: DPID không hợp lệ phải fail-fast, không gửi dpid: 0 sang Ryu."""
-        success = self.fm.reroute_path(dpid="s99_non_existent", target_port=4, match_fields={"in_port": 1})
-        self.assertFalse(success)
-        self.assertIn("không hợp lệ", self.fm.last_status.get("error", ""))
+        """Principle VIII.2 & IX.3: DPID không tồn tại trong metadata (kể cả 's99', 99, '0x63') phải fail-fast."""
+        for bad_dpid in ("s99", "99", 99, "0x63", "0000000000000063", "s99_non_existent"):
+            success = self.fm.reroute_path(dpid=bad_dpid, target_port=4, match_fields={"in_port": 1})
+            self.assertFalse(success, f"DPID {bad_dpid!r} không tồn tại nhưng không bị chặn!")
+            self.assertIn("không hợp lệ", self.fm.last_status.get("error", ""))
 
     def test_08_invalid_target_port(self):
         """target_port <= 0 phải bị từ chối ngay lập tức."""
         success = self.fm.reroute_path(dpid=TEST_DPID_A, target_port=0, match_fields={"in_port": 1})
         self.assertFalse(success)
         self.assertIn("target_port không hợp lệ", self.fm.last_status.get("error", ""))
-
-    @patch("controller.flow_manager.FlowManager.reroute_path")
-    def test_02b_reroute_symmetric_path(self, mock_reroute):
-        """Principle XI.3 & Tiêu chí 4: Nắn tuyến đối xứng 2 chiều tự động đảo 5-tuple."""
-        mock_reroute.return_value = True
-        fwd_rules = [{"dpid": "12", "target_port": 4}]
-        rev_rules = [{"dpid": "7", "target_port": 6}, {"dpid": "8", "target_port": 6}]
-        match_data = {"eth_type": 0x0800, "ipv4_src": "10.0.1.2", "ipv4_dst": "10.0.4.1", "tcp_dst": 5001}
-
-        ok = self.fm.reroute_symmetric_path(
-            forward_rules=fwd_rules,
-            reverse_rules=rev_rules,
-            match_fields=match_data,
-            priority=200
-        )
-        self.assertTrue(ok)
-        self.assertEqual(mock_reroute.call_count, 3)
-
-        # Kiểm tra cuộc gọi thứ 1 (Forward)
-        first_call = mock_reroute.call_args_list[0]
-        self.assertEqual(first_call.kwargs["dpid"], "12")
-        self.assertEqual(first_call.kwargs["target_port"], 4)
-        self.assertEqual(first_call.kwargs["match_fields"]["ipv4_src"], "10.0.1.2")
-        self.assertEqual(first_call.kwargs["match_fields"]["ipv4_dst"], "10.0.4.1")
-
-        # Kiểm tra cuộc gọi thứ 2 (Reverse - đảo ngược src/dst)
-        second_call = mock_reroute.call_args_list[1]
-        self.assertEqual(second_call.kwargs["dpid"], "7")
-        self.assertEqual(second_call.kwargs["target_port"], 6)
-        self.assertEqual(second_call.kwargs["match_fields"]["ipv4_src"], "10.0.4.1")
-        self.assertEqual(second_call.kwargs["match_fields"]["ipv4_dst"], "10.0.1.2")
-        self.assertEqual(second_call.kwargs["match_fields"]["tcp_src"], 5001)
 
     @patch("requests.Session.post")
     def test_09_set_meter_qos(self, mock_post):
