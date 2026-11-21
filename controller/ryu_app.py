@@ -15,6 +15,9 @@ import time
 import json
 import struct
 import heapq
+import logging
+
+logger = logging.getLogger("AutonomousSdnController")
 
 from ryu.base import app_manager
 from ryu.controller import ofp_event
@@ -27,7 +30,7 @@ CONF = cfg.CONF
 try:
     CONF.set_default('observe_links', True)
 except Exception as e:
-    print(f"[Ryu Controller Warning] Không thể cấu hình default observe_links: {e}")
+    logger.warning(f"[Ryu Controller Warning] Không thể cấu hình default observe_links: {e}")
 
 from ryu.app.wsgi import ControllerBase, WSGIApplication, route, Response
 WSGI_AVAILABLE = True
@@ -56,17 +59,17 @@ def _normalize_dpid(dpid) -> int:
                 val = int(s)
             if val > 0:
                 return val
-            print(f"[Ryu App Warning] DPID chuỗi '{dpid}' được parse ra số không dương: {val}")
+            logger.warning(f"[Ryu App Warning] DPID chuỗi '{dpid}' được parse ra số không dương: {val}")
         except ValueError as e:
-            print(f"[Ryu App Warning] Không thể parse chuỗi dpid '{dpid}' sang int: {e}")
+            logger.warning(f"[Ryu App Warning] Không thể parse chuỗi dpid '{dpid}' sang int: {e}")
 
     try:
         val = int(dpid)
         if val > 0:
             return val
-        print(f"[Ryu App Warning] DPID ép kiểu '{dpid}' ra số không dương: {val}")
+        logger.warning(f"[Ryu App Warning] DPID ép kiểu '{dpid}' ra số không dương: {val}")
     except (ValueError, TypeError) as e:
-        print(f"[Ryu App Warning] Lỗi ép kiểu dpid '{dpid}' sang int: {e}")
+        logger.warning(f"[Ryu App Warning] Lỗi ép kiểu dpid '{dpid}' sang int: {e}")
 
     # FAIL-FAST: Ném ngoại lệ, từ chối silent fallback trả về dữ liệu rác
     raise ValueError(f"[DPID Parse Error] Không thể chuẩn hóa DPID hợp lệ từ giá trị: {dpid!r}")
@@ -138,7 +141,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 try:
                     wsgi.register(SdnHostRestController, {'controller_app': self})
                 except Exception as e:
-                    print(f"[Ryu SDN Controller] Lỗi đăng ký SdnHostRestController: {e}")
+                    self.logger.error(f"[Ryu SDN Controller] Lỗi đăng ký SdnHostRestController: {e}", exc_info=True)
         print("[Ryu SDN Controller] Khởi tạo Bộ Điều Khiển SDN Tự Trị (Strict Zero-Flood Mode & Multi-Switch Routing)...")
 
         # Bảng Datapath kết nối: {dpid: datapath}
@@ -151,8 +154,6 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         self.link_costs = {}
         self.link_capacities = {}
         self.link_delays = {}
-        self.port_bandwidth_map = {}
-        self.port_loss_map = {}
 
         # Strategy Pattern: Giao diện chiến lược định tuyến (Mặc định: DijkstraRoutingStrategy)
         self.routing_strategy = kwargs.get('routing_strategy', DijkstraRoutingStrategy())
@@ -221,7 +222,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     loaded_path = p
                     break
                 except Exception as e:
-                    print(f"[Ryu SDN Controller ERROR] Lỗi phân tích cú pháp tệp JSON metadata tại {p}: {e}")
+                    self.logger.error(f"[Ryu SDN Controller ERROR] Lỗi phân tích cú pháp tệp JSON metadata tại {p}: {e}", exc_info=True)
 
         if not metadata or not loaded_path:
             err_msg = (
@@ -252,7 +253,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                         sw_num = _normalize_dpid(sw)
                         self.host_locations[mac.lower()] = (sw_num, port)
                     except ValueError as e:
-                        print(f"[Ryu App Warning] Bỏ qua host location do DPID không hợp lệ: {e}")
+                        self.logger.warning(f"[Ryu App Warning] Bỏ qua host location do DPID không hợp lệ: {e}")
             elif "dpid" in dev_v:
                 # Đăng ký Gateway IP của switch cho SDN Distributed Gateway ARP Proxy
                 gw_ip = dev_v.get("gateway_ip")
@@ -261,12 +262,17 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     try:
                         sw_num = _normalize_dpid(dev_k)
                         sw_int = int(sw_num)
-                        # Format MAC 6-octet an toàn hỗ trợ DPID vượt quá 255 (Principle XI)
-                        gw_mac = f"00:00:{(sw_int >> 16) & 0xff:02x}:{(sw_int >> 8) & 0xff:02x}:{sw_int & 0xff:02x}:fe"
+                        # Ưu tiên đọc gateway_mac trực tiếp từ metadata (SSOT - Principle X).
+                        # Nếu metadata không khai báo gateway_mac, sinh MAC chuẩn 6-octet theo DPID
+                        configured_gw_mac = dev_v.get("gateway_mac")
+                        if configured_gw_mac:
+                            gw_mac = str(configured_gw_mac).strip().lower()
+                        else:
+                            gw_mac = f"00:00:{(sw_int >> 16) & 0xff:02x}:{(sw_int >> 8) & 0xff:02x}:{sw_int & 0xff:02x}:fe"
                         self.ip_to_mac[clean_gw] = gw_mac
                         self.ip_to_mac[str(gw_ip).strip()] = gw_mac
                     except ValueError as e:
-                        print(f"[Ryu App Warning] Bỏ qua gateway_ip của switch do DPID không hợp lệ: {e}")
+                        self.logger.warning(f"[Ryu App Warning] Bỏ qua gateway_ip của switch do DPID không hợp lệ: {e}")
 
         raw_links = metadata.get("links", [])
         for lk in raw_links:
@@ -286,7 +292,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     self.links[(u, v)] = int(u_port)
                     self.links[(v, u)] = int(v_port)
                 except (ValueError, KeyError) as e:
-                    print(f"[Ryu App ERROR] Không thể chuẩn hóa DPID cho liên kết switch {raw_u}:{u_port} <-> {raw_v}:{v_port}: {e}")
+                    self.logger.error(f"[Ryu App ERROR] Không thể chuẩn hóa DPID cho liên kết switch {raw_u}:{u_port} <-> {raw_v}:{v_port}: {e}")
 
         # ==============================================================================
         # TÍNH TOÁN BĂNG THÔNG THAM CHIẾU (REFERENCE BANDWIDTH) TỰ ĐỘNG
@@ -294,15 +300,23 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         # Quét toàn bộ mảng links (Single Source of Truth) để tìm băng thông lớn nhất trong mạng (Max Bandwidth)
         discovered_bws = []
         for lk in raw_links:
-            bw_s = lk.get("capacity") or lk.get("bandwidth", "")
-            if isinstance(bw_s, str):
-                s = bw_s.upper().replace("MBPS", "").replace("M", "").strip()
+            raw_bw = lk.get("capacity") or lk.get("bandwidth")
+            if not raw_bw:
+                err_msg = (
+                    f"[Ryu SDN Controller CRITICAL ERROR] Liên kết {lk.get('src')}-{lk.get('dst')} "
+                    f"thiếu thông số 'capacity'/'bandwidth' trong metadata (Principle VIII.1 & X.3)!"
+                )
+                print(err_msg)
+                raise KeyError(err_msg)
+
+            if isinstance(raw_bw, str):
+                s = raw_bw.upper().replace("MBPS", "").replace("M", "").strip()
                 try:
                     discovered_bws.append(float(s))
                 except ValueError as e:
-                    print(f"[Ryu App Warning] Bỏ qua giá trị bandwidth không hợp lệ '{bw_s}': {e}")
-            elif isinstance(bw_s, (int, float)):
-                discovered_bws.append(float(bw_s))
+                    self.logger.warning(f"[Ryu App Warning] Bỏ qua giá trị bandwidth không hợp lệ '{raw_bw}': {e}")
+            elif isinstance(raw_bw, (int, float)):
+                discovered_bws.append(float(raw_bw))
 
         # Triệt tiêu 100% silent fallback: Nếu không quét được max bandwidth, báo lỗi tường minh và dừng ngay
         if not discovered_bws:
@@ -311,7 +325,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 "Mục 'links' bị rỗng hoặc không chứa thông số 'capacity'/'bandwidth' hợp lệ nào. "
                 "Hệ thống TỪ CHỐI silent fallback để đảm bảo tính minh bạch dữ liệu."
             )
-            print(err_msg)
+            self.logger.critical(err_msg)
             raise ValueError(err_msg)
 
         self.reference_bandwidth_mbps = max(discovered_bws)
@@ -335,7 +349,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 u = _normalize_dpid(raw_u)
                 v = _normalize_dpid(raw_v)
             except (ValueError, KeyError) as e:
-                print(f"[Ryu App ERROR] Không thể chuẩn hóa DPID cho liên kết switch {raw_u}:{u_port} <-> {raw_v}:{v_port}: {e}")
+                self.logger.error(f"[Ryu App ERROR] Không thể chuẩn hóa DPID cho liên kết switch {raw_u}:{u_port} <-> {raw_v}:{v_port}: {e}")
                 continue
 
             bw_str = lk.get("capacity") or lk.get("bandwidth")
@@ -344,7 +358,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     f"[Ryu SDN Controller CRITICAL ERROR] Liên kết Switch s{u} <-> s{v} thiếu thông số 'capacity'/'bandwidth' "
                     f"trong 'links' tại {loaded_path}! Hệ thống TỪ CHỐI silent fallback giả định băng thông."
                 )
-                print(err_msg)
+                self.logger.critical(err_msg)
                 raise ValueError(err_msg)
 
             bw_val = None
@@ -353,7 +367,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 try:
                     bw_val = float(s)
                 except ValueError as e:
-                    print(f"[Ryu App Warning] Lỗi parse bandwidth '{bw_str}' cho liên kết s{u}-s{v}: {e}")
+                    self.logger.warning(f"[Ryu App Warning] Lỗi parse bandwidth '{bw_str}' cho liên kết s{u}-s{v}: {e}")
             elif isinstance(bw_str, (int, float)):
                 bw_val = float(bw_str)
 
@@ -362,7 +376,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     f"[Ryu SDN Controller CRITICAL ERROR] Băng thông '{bw_str}' của liên kết s{u} <-> s{v} không hợp lệ! "
                     "Hệ thống TỪ CHỐI silent fallback."
                 )
-                print(err_msg)
+                self.logger.critical(err_msg)
                 raise ValueError(err_msg)
 
             delay_raw = lk.get("delay")
@@ -371,7 +385,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     f"[Ryu SDN Controller CRITICAL ERROR] Liên kết Switch s{u} <-> s{v} thiếu thông số 'delay' "
                     f"trong 'links' tại {loaded_path}! Hệ thống TỪ CHỐI silent fallback."
                 )
-                print(err_msg)
+                self.logger.critical(err_msg)
                 raise ValueError(err_msg)
 
             delay_val = None
@@ -384,14 +398,14 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     if delay_raw.lower().endswith("s") and not delay_raw.lower().endswith("ms"):
                         delay_val *= 1000.0
                 except ValueError as e:
-                    print(f"[Ryu App Warning] Lỗi parse delay '{delay_raw}' cho s{u}-s{v}: {e}")
+                    self.logger.warning(f"[Ryu App Warning] Lỗi parse delay '{delay_raw}' cho s{u}-s{v}: {e}")
 
             if delay_val is None or delay_val < 0:
                 err_msg = (
                     f"[Ryu SDN Controller CRITICAL ERROR] Độ trễ '{delay_raw}' của liên kết s{u} <-> s{v} không hợp lệ! "
                     "Hệ thống TỪ CHỐI silent fallback."
                 )
-                print(err_msg)
+                self.logger.critical(err_msg)
                 raise ValueError(err_msg)
 
             cost = max(1, int(self.reference_bandwidth_mbps / bw_val))
@@ -651,10 +665,11 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             except Exception as e:
                 # Tuân thủ Principle VIII.2 (No Silent Fallback & Log with Context):
                 # Báo cáo chi tiết ngoại lệ kèm traceback và trạng thái hoạt động của loop
-                import traceback
-                print(f"[Active Probe Loop Error] Lỗi trong chu kỳ thăm dò chủ động RTT & Loss: {type(e).__name__}: {e}")
-                print(f"[Active Probe Loop Context] Tổng số datapaths={len(self.datapaths)}, tổng số links={len(self.links)}")
-                traceback.print_exc()
+                self.logger.error(
+                    f"[Active Probe Loop Error] Lỗi trong chu kỳ thăm dò chủ động RTT & Loss: {type(e).__name__}: {e} "
+                    f"(Context: datapaths={len(self.datapaths)}, links={len(self.links)})",
+                    exc_info=True
+                )
 
     def get_active_probe_report(self):
         """Xuất báo cáo tổng hợp chỉ số Active Probing (RTT/Loss) cho REST API."""
@@ -778,9 +793,11 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 except Exception as ex:
                     # Tuân thủ Principle VIII.2 (No Silent Fallback & Log with Context):
                     # Báo cáo chi tiết ngoại lệ kèm thông tin gói probe nhận được
-                    import traceback
-                    print(f"[Ryu Active Probe Error] Lỗi giải mã hoặc cập nhật mẫu RTT probe từ Switch s{dpid} (payload_len={len(msg.data) if hasattr(msg, 'data') else 'N/A'}): {type(ex).__name__}: {ex}")
-                    traceback.print_exc()
+                    self.logger.error(
+                        f"[Ryu Active Probe Error] Lỗi giải mã hoặc cập nhật mẫu RTT probe từ Switch s{dpid} "
+                        f"(payload_len={len(msg.data) if hasattr(msg, 'data') else 'N/A'}): {type(ex).__name__}: {ex}",
+                        exc_info=True
+                    )
                 return
 
             if eth.ethertype not in (ether_types.ETH_TYPE_ARP, ether_types.ETH_TYPE_IP):

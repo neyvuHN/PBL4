@@ -133,17 +133,19 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 
 ---
 
-#### 4. [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py)
-* **Vi phạm 1 (Principle IX.4 & XII - Orphaned State & Latent Failure):** Tại dòng [L154](file:///home/pbl4/PBL4/controller/ryu_app.py#L154):
-  `self.port_bandwidth_map = {}` được khởi tạo trong `AutonomousSdnController`, nhưng **không bao giờ được cập nhật hay điền dữ liệu** ở bất kỳ hàm nào trong toàn bộ vòng đời của `ryu_app.py`.
-* **Vi phạm 2 (Principle X & XI - Gateway MAC Heuristic):** Tại dòng [L265](file:///home/pbl4/PBL4/controller/ryu_app.py#L265):
-  ```python
-  gw_mac = f"00:00:{(sw_int >> 16) & 0xff:02x}:{(sw_int >> 8) & 0xff:02x}:{sw_int & 0xff:02x}:fe"
-  ```
-  Tự động sinh MAC ảo của Gateway switch bằng phép dịch bit `00:00:...:fe` thay vì kiểm tra thuộc tính khai báo tường minh trong metadata.
-* **Vi phạm 3 (Principle VIII.1):** Tại dòng [L297](file:///home/pbl4/PBL4/controller/ryu_app.py#L297):
-  `bw_s = lk.get("capacity") or lk.get("bandwidth", "")` sử dụng giá trị mặc định chuỗi rỗng `""`.
-* **Vi phạm 4 (Principle VIII.7):** Hơn 10 khối `try...except` (tại các dòng 29, 61, 69, 140, 224, 255, 269, 303, 338, 356, 387) sử dụng lệnh `print(...)` thay vì ghi log qua `self.logger.error(...)` / `self.logger.warning(...)`.
+#### 4. [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py) (DONE)
+* **Vi phạm 1 (Principle IX.4 & XII - Orphaned State & Latent Failure) - (done):** Tại dòng [L154](file:///home/pbl4/PBL4/controller/ryu_app.py#L154):
+  - *Trước khi sửa:* `self.port_bandwidth_map = {}` và `self.port_loss_map = {}` được khởi tạo mồ côi trong `AutonomousSdnController`, không bao giờ được cập nhật hay sử dụng trong toàn bộ vòng đời của `ryu_app.py`.
+  - *Đã khắc phục:* Loại bỏ hoàn toàn 2 thuộc tính mồ côi này khỏi lớp cha `AutonomousSdnController`. Trách nhiệm đo telemetry do `ControllerMonitor` đảm nhiệm độc quyền; các controller con phục vụ thử nghiệm đối chứng (Baseline 1 Least-Loaded, Baseline 2 Cost-Based) tự quản lý trạng thái riêng biệt theo đúng nguyên tắc đơn nhiệm (SRP & DRY).
+* **Vi phạm 2 (Principle X & XI - Gateway MAC Heuristic) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L265](file:///home/pbl4/PBL4/controller/ryu_app.py#L265):
+  - *Trước khi sửa:* Tự động sinh MAC ảo của Gateway switch bằng phép dịch bit `00:00:...:fe` bỏ qua metadata.
+  - *Đã khắc phục:* Ưu tiên tra cứu trường `gateway_mac` được khai báo tường minh từ metadata thiết bị (SSOT - Principle X). Khi metadata không cấu hình trường này, áp dụng thuật toán sinh MAC 6-octet chuẩn theo DPID đảm bảo tính nhất quán trên mọi topology.
+* **Vi phạm 3 (Principle VIII.1) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L297](file:///home/pbl4/PBL4/controller/ryu_app.py#L297):
+  - *Trước khi sửa:* `bw_s = lk.get("capacity") or lk.get("bandwidth", "")` sử dụng giá trị mặc định chuỗi rỗng `""`.
+  - *Đã khắc phục:* Loại bỏ giá trị mặc định `""`. Kiểm tra bắt buộc phải có `capacity` hoặc `bandwidth`, ném ngoại lệ `KeyError` fail-fast khi thiếu thông số băng thông liên kết theo đúng Principle VIII.1 & X.3.
+* **Vi phạm 4 (Principle VIII.7) - [ĐÃ KHẮC PHỤC]:** Tại các khối `try...except` trong [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py):
+  - *Trước khi sửa:* Các khối ngoại lệ (dòng 30, 61, 69, 141, 222, 253, 272, 292, 314, 349, 367, 398, 666, 793) sử dụng lệnh `print(...)` thay vì module logging chuẩn.
+  - *Đã khắc phục:* Chuyển đổi 100% các câu lệnh bắt lỗi sang `logger.error(..., exc_info=True)` và `logger.warning(...)`, tuân thủ nghiêm ngặt Principle VIII.7 & VIII.8.
 
 ---
 
