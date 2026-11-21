@@ -54,7 +54,7 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 | 5 | `controller/ryu_app_strategy.py` | **ĐÃ DỌN DẸP** | 0 vi phạm (Đã dọn dẹp sạch toàn bộ docstring và tài liệu tham chiếu) |
 | 6 | [controller/baseline_controller.py](file:///home/pbl4/PBL4/controller/baseline_controller.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã khắc phục hoàn toàn cả 3 vi phạm) |
 | 7 | [controller/baseline_least_loaded_controller.py](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã khắc phục hoàn toàn cả 2 vi phạm) |
-| 8 | [controller/routing/base.py](file:///home/pbl4/PBL4/controller/routing/base.py) | **Cần khắc phục** | 1 vi phạm (Silent return 0.0 khi metric_map rỗng) |
+| 8 | [controller/routing/base.py](file:///home/pbl4/PBL4/controller/routing/base.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã khắc phục hoàn toàn vi phạm Silent Fallback) |
 | 9 | [controller/routing/dijkstra.py](file:///home/pbl4/PBL4/controller/routing/dijkstra.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã fail-fast bằng `KeyError` đúng chuẩn) |
 | 10 | [controller/routing/least_loaded.py](file:///home/pbl4/PBL4/controller/routing/least_loaded.py) | **Cần khắc phục** | 2 vi phạm (Dùng `dict.get` fallback cost 1, Silent return `inf`) |
 | 11 | [network/topo_v1.py](file:///home/pbl4/PBL4/network/topo_v1.py) | **Cần khắc phục** | 2 vi phạm (ImportError thiếu tag cảnh báo, Mininet info thay vì Logging) |
@@ -166,7 +166,7 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 
 ---
 
-#### 7. [controller/baseline_least_loaded_controller.py](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py)
+#### 7. [controller/baseline_least_loaded_controller.py](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py) (done)
 * **Vi phạm 1 (Principle IX, XII & VIII.3 - LỖI KIẾN TRÚC NGHIÊM TRỌNG) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L39](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L39):
   ```python
   self.port_bandwidth_map: Dict[Tuple[int, int], float] = {}
@@ -183,8 +183,8 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 
 ---
 
-#### 8. [controller/routing/base.py](file:///home/pbl4/PBL4/controller/routing/base.py)
-* **Vi phạm (Principle VIII.8 - Silent Fallback Return):** Tại dòng [L92-L93](file:///home/pbl4/PBL4/controller/routing/base.py#L92-L93) và [L103](file:///home/pbl4/PBL4/controller/routing/base.py#L103):
+#### 8. [controller/routing/base.py](file:///home/pbl4/PBL4/controller/routing/base.py) (done)
+* **Vi phạm (Principle VIII.8 - Silent Fallback Return) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L92-L93](file:///home/pbl4/PBL4/controller/routing/base.py#L92-L93) và [L103](file:///home/pbl4/PBL4/controller/routing/base.py#L103):
   ```python
   if not metric_map:
       return 0.0
@@ -192,6 +192,10 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
   return 0.0
   ```
   Hàm `get_port_metric` âm thầm trả về `0.0` khi `metric_map` rỗng hoặc không tìm thấy cổng mà không có cảnh báo nào, dẫn đến việc nuốt trôi lỗi thiếu số liệu đo đạc.
+  * *(Đã sửa: Triệt tiêu 100% việc nuốt lỗi âm thầm bằng cách tích hợp module logging `logger = logging.getLogger("BaseRoutingStrategy")`:
+    1. Bổ sung tham số `allow_fallback: bool = True` và `default_val: float = 0.0`.
+    2. Ở chế độ nghiêm ngặt (`allow_fallback=False`), code fail-fast lập tức ném `KeyError` nếu `metric_map` rỗng hoặc cổng chưa có số đo, ném `ValueError` nếu số liệu bị hỏng.
+    3. Ở chế độ ngăn cascade crash (`allow_fallback=True`), trước khi trả về `default_val`, bắt buộc chú thích `# WARNING: HARDCODED / MOCK / FALLBACK` và ghi log `logger.warning(...)` nêu rõ thông tin switch, cổng bị thiếu và giá trị mặc định được áp dụng theo đúng quy định Principle VIII.8).*
 
 ---
 

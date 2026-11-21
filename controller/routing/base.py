@@ -8,9 +8,12 @@ Tuân thủ nghiêm ngặt Hiến pháp dự án (.specify/memory/constitution.m
 - Principle VIII: Cấm hardcode, cấm silent fallback, cấm mock data.
 """
 
+import logging
 from abc import ABC, abstractmethod
 from collections import deque
 from typing import List, Optional, Any
+
+logger = logging.getLogger("BaseRoutingStrategy")
 
 
 class BaseRoutingStrategy(ABC):
@@ -84,20 +87,58 @@ class BaseRoutingStrategy(ABC):
         return candidates
 
     @staticmethod
-    def get_port_metric(metric_map: dict, dpid: int, port_no: int) -> float:
+    def get_port_metric(
+        metric_map: Optional[dict],
+        dpid: int,
+        port_no: int,
+        default_val: float = 0.0,
+        allow_fallback: bool = True
+    ) -> float:
         """
         Tra cứu chỉ số cổng hỗ trợ đa hình: Tuple (u, port) hoặc Chuỗi 'u_port' / 'su_port'.
-        Tuân thủ Principle IX.3 (Type & DPID Polymorphism Normalization).
+        Tuân thủ Principle IX.3 (Type & DPID Polymorphism Normalization) và Principle VIII.8.
+        Nếu metric_map rỗng hoặc không tìm thấy cổng:
+        - Ném KeyError nếu allow_fallback=False.
+        - Ghi log WARNING tường minh trước khi fallback về default_val nếu allow_fallback=True.
         """
         if not metric_map:
-            return 0.0
+            if not allow_fallback:
+                err_msg = f"[Telemetry Error] metric_map rỗng hoặc None khi tra cứu chỉ số cho s{dpid}:{port_no}"
+                logger.error(err_msg)
+                raise KeyError(err_msg)
+            # WARNING: HARDCODED / MOCK / FALLBACK - Fallback to default_val when metric_map is empty to avoid cascading routing failures
+            logger.warning(
+                f"[Telemetry Fallback] metric_map đang rỗng khi tra cứu s{dpid}:{port_no}. "
+                f"Fallback về giá trị mặc định {default_val} theo Principle VIII.8."
+            )
+            return float(default_val)
+
         val = metric_map.get((dpid, port_no))
+        if val is None:
+            val = metric_map.get(f"{dpid}_{port_no}")
+        if val is None:
+            val = metric_map.get(f"s{dpid}_{port_no}")
+
         if val is not None:
-            return float(val)
-        val = metric_map.get(f"{dpid}_{port_no}")
-        if val is not None:
-            return float(val)
-        val = metric_map.get(f"s{dpid}_{port_no}")
-        if val is not None:
-            return float(val)
-        return 0.0
+            try:
+                return float(val)
+            except (ValueError, TypeError) as e:
+                err_msg = f"[Telemetry Error] Không thể chuyển đổi chỉ số cổng s{dpid}:{port_no} ({val!r}) sang float: {e}"
+                logger.error(err_msg)
+                if not allow_fallback:
+                    raise ValueError(err_msg) from e
+                # WARNING: HARDCODED / MOCK / FALLBACK - Fallback to default_val on conversion error
+                logger.warning(f"[Telemetry Fallback] {err_msg}. Fallback về {default_val}.")
+                return float(default_val)
+
+        if not allow_fallback:
+            err_msg = f"[Telemetry Error] Không tìm thấy chỉ số cho cổng s{dpid}:{port_no} trong metric_map"
+            logger.error(err_msg)
+            raise KeyError(err_msg)
+
+        # WARNING: HARDCODED / MOCK / FALLBACK - Fallback to default_val when port is not in metric_map
+        logger.warning(
+            f"[Telemetry Fallback] Không tìm thấy chỉ số cho cổng s{dpid}:{port_no} trong metric_map. "
+            f"Fallback về giá trị mặc định {default_val} theo Principle VIII.8."
+        )
+        return float(default_val)

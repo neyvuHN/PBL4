@@ -69,6 +69,31 @@ class TestRyuAppStrategyPattern(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.controller.set_routing_strategy(None)
 
+    def test_05_get_port_metric_polymorphic_and_fail_fast(self):
+        """Kiểm tra BaseRoutingStrategy.get_port_metric: Tra cứu đa hình và kiểm soát fail-fast."""
+        from controller.routing.base import BaseRoutingStrategy
+
+        # 1. Tra cứu đa hình thành công
+        metric_tuple = {(12, 3): 45.0}
+        metric_str1 = {"12_3": 50.0}
+        metric_str2 = {"s12_3": 55.0}
+        self.assertEqual(BaseRoutingStrategy.get_port_metric(metric_tuple, 12, 3), 45.0)
+        self.assertEqual(BaseRoutingStrategy.get_port_metric(metric_str1, 12, 3), 50.0)
+        self.assertEqual(BaseRoutingStrategy.get_port_metric(metric_str2, 12, 3), 55.0)
+
+        # 2. Khi allow_fallback=True (mặc định có log warning), trả về default_val khi rỗng hoặc thiếu
+        self.assertEqual(BaseRoutingStrategy.get_port_metric({}, 12, 3, default_val=0.0), 0.0)
+        self.assertEqual(BaseRoutingStrategy.get_port_metric(None, 12, 3, default_val=10.0), 10.0)
+        self.assertEqual(BaseRoutingStrategy.get_port_metric(metric_tuple, 12, 99, default_val=0.0), 0.0)
+
+        # 3. Khi allow_fallback=False (chế độ nghiêm ngặt fail-fast theo Principle VIII), ném KeyError
+        with self.assertRaises(KeyError):
+            BaseRoutingStrategy.get_port_metric({}, 12, 3, allow_fallback=False)
+        with self.assertRaises(KeyError):
+            BaseRoutingStrategy.get_port_metric(None, 12, 3, allow_fallback=False)
+        with self.assertRaises(KeyError):
+            BaseRoutingStrategy.get_port_metric(metric_tuple, 12, 99, allow_fallback=False)
+
 
 if __name__ == "__main__":
     unittest.main()
