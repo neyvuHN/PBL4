@@ -16,9 +16,12 @@ Kiến trúc Infrastructure as Code (IaC) chuẩn hóa:
 import os
 import sys
 import json
+import logging
 import argparse
 from pathlib import Path
 from typing import Dict, Any, Optional
+
+logger = logging.getLogger(__name__)
 
 # Đảm bảo in Tiếng Việt trên console không bị lỗi charmap codec
 if hasattr(sys.stdout, 'reconfigure'):
@@ -35,7 +38,9 @@ try:
     from mininet.cli import CLI
     from mininet.log import setLogLevel, info
     from mininet.clean import Cleanup
-except ImportError:
+except ImportError as e:
+    # WARNING: SILENT_EXCEPTION_ALLOWED - Soft dependency for testing outside Mininet VM
+    sys.stderr.write(f"[Topo Init Info] Mininet không có sẵn trong môi trường ({e}). Kích hoạt StandaloneTopo cho Unit Tests.\n")
     class StandaloneTopo:
         """Lớp Topo độc lập phục vụ kiểm thử và chạy trên môi trường không có Mininet kernel."""
         def __init__(self, *args, **kwargs):
@@ -266,6 +271,7 @@ def create_topology(metadata_path: Optional[str] = None, scenario_path: Optional
                 info('*** Bắt đầu CLI giao diện Mininet song song với Scenario Engine...\n')
                 CLI(net)
         except Exception as e:
+            logger.error(f"Lỗi khi chạy Scenario Engine: {e}", exc_info=True)
             info(f'*** [LỖI] Không thể chạy Scenario Engine: {e}\n')
             CLI(net)
         finally:
@@ -274,6 +280,7 @@ def create_topology(metadata_path: Optional[str] = None, scenario_path: Optional
                 try:
                     engine.cleanup(net=net)
                 except Exception as e:
+                    logger.error(f"Dọn dẹp Scenario Engine thất bại: {e}", exc_info=True)
                     info(f'*** [CẢNH BÁO] Dọn dẹp Scenario Engine thất bại: {e}\n')
     else:
         info('*** Bắt đầu CLI giao diện Mininet...\n')
