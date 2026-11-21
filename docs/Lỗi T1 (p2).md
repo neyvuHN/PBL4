@@ -103,17 +103,16 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 
 ---
 
-#### 2. [controller/monitor.py](file:///home/pbl4/PBL4/controller/monitor.py)
-* **Vi phạm 1 (Principle VIII.2, VIII.4 & VIII.8):** Tại dòng [L1136-L1138](file:///home/pbl4/PBL4/controller/monitor.py#L1136-L1138):
-  ```python
-  # WARNING: HARDCODED / MOCK / FALLBACK - Fallback sang độ trễ danh định tĩnh base_latency_ms khi chưa có dữ liệu Active Probing thực nghiệm
-  return round(base_latency_ms, 1)
-  ```
-  Khi chưa có kết quả đo Active Probe hoặc kết quả probe không đủ hop (`len(path_rtts) != len(path_links)`), hàm `calculate_latency_ms` âm thầm trả về độ trễ danh định `base_latency_ms` mà không ghi log `WARNING` giải thích lý do, che giấu sự cố của Active Probe Engine.
-* **Vi phạm 2 (Principle VIII.2 & VIII.8):** Tại dòng [L86](file:///home/pbl4/PBL4/controller/monitor.py#L86):
-  Trong `_parse_dpid`, khi chuỗi đầu vào không khớp với các format thông thường, hàm trả về `return s, 0, f"s_{s}"` thay vì ném ngoại lệ `ValueError` fail-fast.
-* **Vi phạm 3 (Principle VIII.8):** Tại dòng [L307-L309](file:///home/pbl4/PBL4/controller/monitor.py#L307-L309):
-  Trong `_normalize_port`: `except Exception as e: logger.warning(...); return 0`. Trả về số 0 giả định khi port không thể parse.
+#### 2. [controller/monitor.py](file:///home/pbl4/PBL4/controller/monitor.py) (DONE)
+* **Vi phạm 1 (Principle VIII.2, VIII.4 & VIII.8) (done):** Tại dòng [L1136-L1138](file:///home/pbl4/PBL4/controller/monitor.py#L1136-L1138): 
+  - *Trước khi sửa:* Tồn tại tag `# WARNING: HARDCODED / MOCK / FALLBACK` và âm thầm fallback về `base_latency_ms` mà không có log khi thiếu probe.
+  - *Đã khắc phục:* Loại bỏ hoàn toàn tag cảnh báo fallback tĩnh. Bổ sung thu thập danh sách `missing_hops` và ghi log `logger.warning(...)` tường minh chỉ rõ các hop thiếu số đo thực nghiệm trước khi cung cấp `base_latency_ms` danh định để duy trì vòng lặp telemetry mà không che giấu lỗi.
+* **Vi phạm 2 (Principle VIII.2 & VIII.8) - (done):** Tại dòng [L86](file:///home/pbl4/PBL4/controller/monitor.py#L86):
+  - *Trước khi sửa:* Trong `_parse_dpid`, khi chuỗi đầu vào không khớp với các format thông thường, hàm trả về `return s, 0, f"s_{s}"` tạo tuple giả lập âm thầm.
+  - *Đã khắc phục:* Loại bỏ return fallback dummy tuple. Ghi log `logger.error(...)` và ném ngoại lệ `ValueError` fail-fast theo đúng Nguyên tắc VIII.2 & IX.3.
+* **Vi phạm 3 (Principle VIII.8) - (done):** Tại dòng [L307-L309](file:///home/pbl4/PBL4/controller/monitor.py#L307-L309):
+  - *Trước khi sửa:* Trong `_normalize_port`: `except Exception as e: logger.warning(...); return 0`. Trả về số 0 giả định khi port không thể parse hoặc khi `val is None`.
+  - *Đã khắc phục:* Loại bỏ hoàn toàn fallback về `0`. Ghi log `logger.error(...)` và ném ngoại lệ `ValueError` fail-fast khi `val is None` hoặc khi giá trị port không thể parse thành số nguyên theo đúng Nguyên tắc VIII.2 & VIII.8.
 
 ---
 

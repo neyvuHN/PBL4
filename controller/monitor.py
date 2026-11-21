@@ -83,7 +83,10 @@ def _parse_dpid(val: Any) -> tuple[str, int, str]:
         num = int(s_clean[1:])
         return f"{num:016x}", num, f"s{num}"
 
-    return s, 0, f"s_{s}"
+    # Tuân thủ Nguyên tắc VIII.2 & IX.3 (Fail-Fast): Ném ValueError khi không thể phân giải DPID
+    err_msg = f"[DPID Parse Error] DPID '{val!r}' không hợp lệ hoặc không tồn tại trong topology metadata"
+    logger.error(err_msg)
+    raise ValueError(err_msg)
 
 
 def _parse_bandwidth_str(val: Any) -> float:
@@ -167,17 +170,24 @@ def _load_dpid_metadata() -> None:
                         if u_port <= 0 or v_port <= 0:
                             continue
 
-                        hex_u, int_u, name_u = _parse_dpid(raw_u)
-                        hex_v, int_v, name_v = _parse_dpid(raw_v)
+                        devices = meta.get("devices", {})
                         raw_u_str = str(raw_u).strip()
                         raw_v_str = str(raw_v).strip()
-                        name_u_clean = name_u.lower()
-                        name_v_clean = name_v.lower()
-
-                        devices = meta.get("devices", {})
                         u_dev = devices.get(raw_u_str, {})
                         v_dev = devices.get(raw_v_str, {})
-                        is_host_link = ("ip" in u_dev and "mac" in u_dev) or ("ip" in v_dev and "mac" in v_dev)
+
+                        # Nếu đầu mút là Endpoint (Host, Server, User - có ip & mac), không parse DPID cho endpoint đó
+                        u_is_endpoint = ("ip" in u_dev and "mac" in u_dev)
+                        v_is_endpoint = ("ip" in v_dev and "mac" in v_dev)
+
+                        if u_is_endpoint and v_is_endpoint:
+                            continue
+
+                        hex_u, int_u, name_u = ("", 0, raw_u_str) if u_is_endpoint else _parse_dpid(raw_u)
+                        hex_v, int_v, name_v = ("", 0, raw_v_str) if v_is_endpoint else _parse_dpid(raw_v)
+                        name_u_clean = name_u.lower()
+                        name_v_clean = name_v.lower()
+                        is_host_link = u_is_endpoint or v_is_endpoint
 
                         raw_bw = lk.get("capacity") or lk.get("bandwidth")
                         if raw_bw:
@@ -292,9 +302,12 @@ class ControllerMonitor:
     _parse_dpid = staticmethod(_parse_dpid)
 
     def _parse_port(self, val: Any) -> int:
-        """Chuẩn hóa Port sang số nguyên (xử lý cả dạng hex '00000001' và decimal int)."""
+        """
+        Chuẩn hóa Port sang số nguyên (xử lý cả dạng hex '00000001', decimal int, chuỗi 'LOCAL').
+        Tuân thủ Nguyên tắc VIII.2 & VIII.8: Ném ValueError fail-fast khi giá trị port không hợp lệ.
+        """
         if val is None:
-            return 0
+            raise ValueError("[Port Parse Error] Giá trị port không được phép là None theo Principle VIII.2")
         if isinstance(val, int):
             return val
         s = str(val).strip()
@@ -304,9 +317,10 @@ class ControllerMonitor:
             if s.startswith("0x") or (len(s) == 8 and all(c in "0123456789abcdefABCDEF" for c in s)):
                 return int(s, 16)
             return int(s)
-        except Exception as e:
-            logger.warning(f"[Port Parse Warning] Không thể parse port '{val}': {e}. Trả về 0.")
-            return 0
+        except (ValueError, TypeError) as e:
+            err_msg = f"[Port Parse Error] Không thể parse port '{val}' sang số nguyên hợp lệ: {e}"
+            logger.error(err_msg)
+            raise ValueError(err_msg)
 
     def get_topology_switches(self) -> List[Dict[str, Any]]:
         """Lấy danh sách các Switch và Port từ endpoint /v1.0/topology/switches của ryu.app.rest_topology."""
@@ -1106,6 +1120,7 @@ class ControllerMonitor:
         links_data = probe_data.get("links", {})
         if links_data and path_links:
             path_rtts = []
+            missing_hops = []
             for lk in path_links:
                 norm_lk = str(lk).replace("s", "").replace("link_", "").strip()
                 if "_" in norm_lk:
@@ -1126,15 +1141,31 @@ class ControllerMonitor:
                     rtt_val = probe_stat.get("avg_rtt_ms") or probe_stat.get("last_rtt_ms")
                     if rtt_val and float(rtt_val) > 0.0:
                         path_rtts.append(float(rtt_val))
+                    else:
+                        # NHÁNH 1: Tìm thấy bản ghi của link, NHƯNG giá trị RTT không hợp lệ (None hoặc <= 0.0)
+                        missing_hops.append(str(lk))
+                else:
+                    # NHÁNH 2: Hoàn toàn KHÔNG tìm thấy bản ghi nào của link này trong dữ liệu probe trả về
+                    missing_hops.append(str(lk))
 
             # Chỉ trả về tổng RTT thực nghiệm khi TẤT CẢ các hop trong path_links đều đã có số đo hợp lệ
-            # Nếu chỉ mới có số đo của một phần các hop, không cộng thiếu (tránh báo cáo trễ thấp ảo),
-            # mà chuyển sang fallback danh định base_latency_ms
             if path_rtts and len(path_rtts) == len(path_links):
                 return round(sum(path_rtts), 1)
 
-        # 2. Khi chưa có dữ liệu probe cho tuyến, trả về độ trễ danh định của tuyến từ metadata
-        # WARNING: HARDCODED / MOCK / FALLBACK - Fallback sang độ trễ danh định tĩnh base_latency_ms khi chưa có dữ liệu Active Probing thực nghiệm
+            # Cảnh báo tường minh khi thiếu hop thay vì fallback im lặng (Principle VIII.2, VIII.6 & VIII.8)
+            logger.warning(
+                f"[Telemetry Latency Warning] Tuyến {path_links} không thể đo đủ RTT thực nghiệm "
+                f"(thiếu {len(missing_hops)}/{len(path_links)} hops: {missing_hops}). "
+                f"Tạm thời cung cấp độ trễ danh định tĩnh ({base_latency_ms:.1f} ms) để duy trì telemetry."
+            )
+            return round(base_latency_ms, 1)
+
+        # 2. Khi chưa có dữ liệu probe cho tuyến hoặc path_links rỗng
+        if path_links:
+            logger.warning(
+                f"[Telemetry Latency Warning] Active Probing chưa sẵn sàng hoặc không có dữ liệu probe cho tuyến {path_links}. "
+                f"Tạm thời cung cấp độ trễ danh định tĩnh ({base_latency_ms:.1f} ms) để duy trì telemetry."
+            )
         return round(base_latency_ms, 1)
 
 
