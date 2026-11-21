@@ -41,10 +41,12 @@ Tài liệu này tổng hợp toàn diện:
 |                          | - 1.7: POST /control nuốt lỗi, luôn trả success: True | VIII.2              | [CHƯA SỬA - silent failure]   |
 |                          | - 1.8: Backend tự ý bẻ luồng Baseline 1               | I, II               | [CHƯA SỬA - mất tính tự trị]  |
 |                          | - 1.9: Bỏ Active Probing, dùng M/M/1                  | II, VIII.3          | [ĐÃ SỬA - ưu tiên probe RTT]  |
-|                          | - 1.10 (MỚI): Nguy cơ Crash TypeError khi cap <= 0    | IX.2, VIII.2        | [CHƯA SỬA - cap thành None]   |
+|                          | - 1.10 (MỞ RỘNG): Nguy cơ Crash TypeError khi cap=None| IX.2, VIII.2        | [CHƯA SỬA - ở /status,/control|
+|                          |   và polling loop                                     |                     |   và polling loop]            |
+|                          | - 1.11 (MỚI): Dual Telemetry Ingestion Race Condition | I, VIII.1           | [CHƯA SỬA - 2 luồng nạp đè]   |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
 | backend_ai/api/          | - 2.1: Broadcast telemetry ngay cả khi offline        | VIII.2, VIII.3      | [CHƯA SỬA]                    |
-| websocket.py             | - 2.2 (MỚI): CRASH KeyError 'active_path' khi client  | IX.1, IX.2, XI.2    | [CỰC KỲ NGUY HIỂM - CHƯA SỬA] |
+| websocket.py             | - 2.2: CRASH KeyError 'active_path' khi client        | IX.1, IX.2, XI.2    | [CỰC KỲ NGUY HIỂM - CHƯA SỬA] |
 |                          |   kết nối do lệch schema sau refactor                 |                     |                               |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
 | backend_ai/ai/           | - 3.1: Untagged Heuristic Formula & Magic Numbers     | VIII.4, VIII.6      | [CHƯA SỬA - thiếu tag WARNING]|
@@ -56,30 +58,33 @@ Tài liệu này tổng hợp toàn diện:
 |                          | - 5.2: Hardcode confidence_score = 0.95 (95%)         | VIII.1, VIII.3      | [CHƯA SỬA]                    |
 |                          | - 5.3: Bỏ sót tuyến WAN1 trong response               | II, VIII.1          | [ĐÃ SỬA - có available_paths] |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
-| backend_ai/services/     | - 6.1: Ghi đè băng thông ảo vào các liên kết          | VIII.1, VIII.2      | [ĐÃ SỬA - đã xóa ghi đè]      |
+| backend_ai/services/     | - 6.1: Sửa đối phó: Vẫn ghi đè băng thông ảo L725-726 | VIII.1, VIII.2      | [CHƯA SỬA - SỬA ĐỐI PHÓ]      |
 | topology_service.py      | - 6.2: Hardcode host-to-switch link 1ms và src_port 1 | VIII.1, II, X       | [CHƯA SỬA TRIỆT ĐỂ]           |
 |                          | - 6.3: Rớt về trễ 0.0 ms & fallback mù dung lượng     | II, VIII.2          | [ĐÃ SỬA MỘT PHẦN - Tier 2]    |
-|                          | - 10.1 (MỚI): Multi-WAN Domain Framing (type=='wan')  | XI.5                | [CHƯA SỬA - đóng khung WAN]   |
-|                          | - 10.2 (MỚI): Phân chia Forward/Reverse bằng "core"   | XI.6                | [CHƯA SỬA - string heuristic] |
-|                          | - 10.3 (MỚI): Giả định tiền tố chuỗi startswith("s")  | XI.6                | [CHƯA SỬA]                    |
-|                          | - 11.1 (MỚI): Multi-Graph Parallel Link Blindspot     | XI.7                | [CHƯA SỬA - adj ghi đè link]  |
-|                          | - 12.1 (MỚI): Lắp đặt rule cụt cho đường > 3 hops     | XI.3                | [CHƯA SỬA - thiếu rule biên]  |
+|                          | - 10.1: Multi-WAN Domain Framing (type=='wan')        | XI.5                | [CHƯA SỬA - đóng khung WAN]   |
+|                          | - 10.2: Phân chia Forward/Reverse bằng "core"         | XI.6                | [CHƯA SỬA - string heuristic] |
+|                          | - 10.3: Giả định tiền tố chuỗi startswith/lstrip("s") | XI.6                | [CHƯA SỬA]                    |
+|                          | - 11.1: Multi-Graph Parallel Link Blindspot           | XI.7                | [CHƯA SỬA - adj ghi đè link]  |
+|                          | - 12.1: Lắp đặt rule cụt cho đường > 3 hops           | XI.3                | [CHƯA SỬA - thiếu rule biên]  |
+|                          | - 12.2 (MỚI): Brittle parsing filter(str.isdigit)     | XI.6                | [CHƯA SỬA]                    |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
-| backend_ai/services/     | - 7.1: Path tracer OpenFlow hop-by-hop cũ             | VIII.6              | [ĐÃ ARCHIVED / NGỪNG DÙNG]    |
+| backend_ai/services/     | - 7.1: Zombie code tàn dư path_tracer.py              | XII                 | [CHƯA SỬA - VI PHẠM XII]      |
 | path_tracer.py           |                                                       |                     |                               |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
 | backend_ai/decision/     | - 8.1: Hardcode restore_ratio 0.60 & port cố định 3, 4| I, VIII.1           | [ĐÃ SỬA - nạp metadata & Cost]|
 | policy.py                | - 8.2: Khóa cứng dung lượng tuyến đơn 50M             | II, VIII.1          | [ĐÃ SỬA - evaluate động cap]  |
-|                          | - 13.1 (MỚI): Nuốt ngoại lệ fallback về "DEFAULT"     | VIII.2, VIII.6      | [CHƯA SỬA - safe fallback]    |
-|                          | - 13.2 (MỚI): Magic Numbers (9999.0, chia trễ 100.0)  | VIII.1, VIII.6      | [CHƯA SỬA]                    |
+|                          | - 13.1: Nuốt ngoại lệ fallback về "DEFAULT"           | VIII.2, VIII.6      | [CHƯA SỬA - safe fallback]    |
+|                          | - 13.2: Magic Numbers (9999.0, chia trễ 100.0)        | VIII.1, VIII.6      | [CHƯA SỬA]                    |
+|                          | - 13.3 (MỚI): Magic weights (alpha/beta/gamma)        | VIII.1, X           | [CHƯA SỬA - chưa nạp metadata]|
+|                          | - 13.4 (MỚI): Silent Guessing candidate_paths[0]      | VIII.2, VIII.6      | [CHƯA SỬA - đoán mò cap]      |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
 | backend_ai/config/       | - 9.1: Giả mạo switch s3 thành firewall, s5 thành lb  | II                  | [CHƯA SỬA - metadata còn giữ] |
 | topology_metadata.json   |                                                       |                     |                               |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
-| backend_ai/utils/        | - 14.1 (MỚI): Dùng .lstrip("s") lọc tiền tố giòn      | XI.6                | [CHƯA SỬA]                    |
-| topology_validator.py    | - 14.2 (MỚI): Chưa tích hợp vào startup lifespan      | X, VIII             | [CHƯA SỬA - chưa chạy tự động]|
+| backend_ai/utils/        | - 14.1: Dùng .lstrip("s") lọc tiền tố giòn            | XI.6                | [CHƯA SỬA]                    |
+| topology_validator.py    | - 14.2: Chưa tích hợp vào startup lifespan            | X, VIII             | [CHƯA SỬA - chưa chạy tự động]|
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
-| Toàn bộ Tầng 2           | - 15.1 (MỚI): Dùng print() thay vì structured logger  | VIII.7              | [CHƯA SỬA]                    |
+| Toàn bộ Tầng 2           | - 15.1: Dùng print() thay vì structured logger        | VIII.7              | [CHƯA SỬA]                    |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
 ```
 
@@ -280,10 +285,25 @@ Tài liệu này tổng hợp toàn diện:
 
 ### 6. [backend_ai/services/topology_service.py](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py)
 
-#### 6.1. Vi phạm Principle VIII.1 & VIII.2: Ghi Đè Băng Thông Ảo Vào Link
-* **Vị trí vi phạm:** [topology_service.py#L707](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L707)
-* **Trạng thái:** `[ĐÃ SỬA]`
-* **Đánh giá mã hiện tại:** Đoạn code gán đè `current_traffic_mbps = current_bandwidth` khi link có traffic = 0 đã bị xóa hoàn toàn.
+#### 6.1. Vi phạm Principle VIII.1 & VIII.2: Sửa Đối Phó - Vẫn Ghi Đè Băng Thông Ảo Vào Link (Cosmetic Comment Anti-Pattern)
+* **Vị trí vi phạm:** [topology_service.py#L707-L726](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L707-L726)
+* **Trạng thái:** `[CHƯA SỬA - SỬA ĐỐI PHÓ]`
+* **Đoạn mã vi phạm:**
+  ```python
+  # Dòng 707-708 ghi comment khẳng định:
+  # Tính toán trạng thái nghẽn liên kết (is_congested) TUYỆT ĐỐI dựa trên dữ liệu đo đạc thực tế per-port
+  # Triệt tiêu 100% việc gán đè băng thông ảo (Silent Fallback Overwrite) vào các link
+  for lk_entry in links:
+      ...
+      if pair in flow_rate_map:
+          lk_entry["current_traffic_mbps"] = round(flow_rate_map[pair], 1)
+      elif is_in_path and current_bandwidth > 0 and lk_entry["current_traffic_mbps"] == 0.0:
+          lk_entry["current_traffic_mbps"] = round(current_bandwidth, 1)  # LỖI: VẪN CÒN SÓT LỆNH GHI ĐÈ BĂNG THÔNG ẢO!
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Đây là biểu hiện kinh điển của anti-pattern **Cosmetic Comment / Double-think** nêu trong [agent_mistakes_anti_patterns_audit.md](file:///home/pbl4/PBL4/.specify/memory/agent_mistakes_anti_patterns_audit.md): dòng comment phía trên tuyên bố đã triệt tiêu, nhưng ngay tại dòng 725-726 bên dưới vẫn giữ nguyên logic gán đè `current_bandwidth` vào bất kỳ link nào nằm trên path mà có traffic đo được = 0.
+  * Hậu quả: Dữ liệu per-hop trên Dashboard NOC bị làm giả, các liên kết không có tải nhưng nằm trên đường đi đều bị ép nhận số đo cực đại `current_bandwidth`.
+* **Phương án khắc phục:** Xóa bỏ hoàn toàn nhánh `elif is_in_path ...` tại dòng 725-726; giữ nguyên giá trị đo thực tế `0.0 Mbps` từ Ryu Port Stats.
 
 #### 6.2. Vi phạm Principle VIII.1 & II: Hardcode Thuộc Tính Link Host-to-Switch
 * **Vị trí vi phạm:** [topology_service.py#L452-L463](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L452-L463)
@@ -311,8 +331,13 @@ Tài liệu này tổng hợp toàn diện:
 ---
 
 ### 7. [backend_ai/services/path_tracer.py](file:///home/pbl4/PBL4/backend_ai/services/path_tracer.py)
-* **Trạng thái:** `[ĐÃ NGỪNG SỬ DỤNG / ARCHIVED]`
-* Tệp này là tàn dư từ phiên bản phát triển trước và đã được thay thế hoàn toàn bằng `Controller-Authoritative Routing` từ Ryu REST API. Tệp được giữ lại trong repo để đối chiếu lịch sử.
+* **Nguyên tắc vi phạm:** **Principle XII (Dead Code Elimination & Refactoring Hygiene - NON-NEGOTIABLE)**
+* **Trạng thái:** `[CHƯA SỬA - VI PHẠM NGUYÊN TẮC XII]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Tệp này là tàn dư từ phiên bản phát triển trước và đã được thay thế hoàn toàn bằng `Controller-Authoritative Routing` từ Ryu REST API (`/v1.0/topology/active_routes`). Toàn bộ hệ thống hiện tại không có bất kỳ dòng mã nào import hay sử dụng file này.
+  * Hiến pháp Principle XII.1 quy định: *“When new logic or algorithms replace legacy architectures, all corresponding dead variables, orphaned lookup sets, deprecated helper functions, and superseded branching conditions MUST be deleted immediately. Leaving zombie logic in touched files is strictly prohibited”*.
+  * Việc lưu trữ file dead code hàng trăm dòng trong thư mục sản phẩm `backend_ai/services/` với lý do "để đối chiếu lịch sử" là vi phạm trực tiếp Hiến pháp, gây nhiễu nhận thức cho các Agent và nhà phát triển khác.
+* **Phương án khắc phục:** Xóa bỏ hoàn toàn tệp `backend_ai/services/path_tracer.py` khỏi cây mã nguồn (lịch sử git đã lưu trữ đầy đủ).
 
 ---
 
@@ -437,39 +462,67 @@ Tài liệu này tổng hợp toàn diện:
 
 ---
 
-### 14. `backend_ai/api/routes.py`: Rủi Ro Crash `TypeError` Khi `path_capacity <= 0`
+### 14. `backend_ai/api/routes.py`: Rủi Ro Crash `TypeError` Do `capacity_mbps = None` Tại Cả 3 Vị Trí
 * **Nguyên tắc vi phạm:** **Principle IX.2 (Contract Mutation & Empty-State Handling)** và **Principle VIII.2**
-* **Vị trí vi phạm:** [routes.py#L262-L264](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L262-L264) và [routes.py#L344](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L344)
+* **Vị trí vi phạm:** [routes.py#L262-L264, L344](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L262-L264), [routes.py#L388, L418](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L388) và [routes.py#L566, L576](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L566)
 * **Đoạn mã vi phạm:**
   ```python
+  # 1. Tại ryu_polling_loop() (dòng 262-264 và dòng 344):
   base_latency, path_capacity = topology_service.get_active_path_metrics(...)
   if path_capacity <= 0:
       path_capacity = policy_engine.capacity_mbps  # Đang là None!
   ...
-  # Tại dòng 344:
   if bw > (path_capacity * 0.8):  # None * 0.8 => CRASH TypeError!
+
+  # 2. Tại endpoint GET /status (dòng 388 và dòng 418):
+  active_cap = float(active_obj.get("capacity_mbps", policy_engine.capacity_mbps)) if active_obj else policy_engine.capacity_mbps
+  ...
+  surge_threshold_mbps = round(active_cap * policy_engine.surge_threshold_ratio, 2)  # Nếu active_obj=None -> None * float => CRASH!
+
+  # 3. Tại endpoint POST /control (dòng 566 và dòng 576):
+  curr_cap = float(curr_path_obj.get("capacity_mbps", policy_engine.capacity_mbps)) if curr_path_obj else policy_engine.capacity_mbps
+  ...
+  surge_threshold_mbps = round(curr_cap * policy_engine.surge_threshold_ratio, 2)  # Tương tự => CRASH!
   ```
-* **Phân tích kỹ thuật & Hậu quả:** Khi khởi tạo, `policy_engine.capacity_mbps` mang giá trị `None`. Khi mạng rảnh rỗi hoặc chưa có route, `path_capacity` bị gán bằng `None`. Ở chế độ `BASELINE_1`, phép nhân `path_capacity * 0.8` ném `TypeError`, đánh sập vòng lặp `ryu_polling_loop`.
-* **Phương án khắc phục:** Tra cứu dung lượng mặc định từ `default_path_id` của đồ thị thay vì fallback sang thuộc tính `None`.
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Khối `AutonomousPolicyEngine` được khởi tạo singleton mặc định với `capacity_mbps = None`.
+  * Khi mạng đang khởi động, mạng rảnh rỗi hoặc chưa tìm thấy đối tượng tuyến (`active_obj = None`), các biến `active_cap`, `curr_cap`, `path_capacity` đều nhận giá trị `None`.
+  * Bất kỳ phép toán số học nào (`* 0.8` hoặc `* surge_threshold_ratio`) đều lập tức kích hoạt `TypeError: unsupported operand type(s) for *: 'NoneType' and 'float'`, làm sập hoàn toàn tiến trình ngầm `ryu_polling_loop` và trả về lỗi HTTP 500 cho các API chính của hệ thống.
+* **Phương án khắc phục:**
+  * Tra cứu dung lượng mặc định từ cấu hình đồ thị `topology_service.discover_transit_paths().get("sorted_paths")` thay vì fallback sang giá trị `None` của singleton policy engine.
+  * Đặt kiểm tra an toàn `if active_cap is None: active_cap = 0.0`.
 
 ---
 
-### 15. `backend_ai/decision/policy.py`: Nuốt Ngoại Lệ Bằng Safe Fallback & Magic Numbers
-* **Nguyên tắc vi phạm:** **Principle VIII.2, VIII.6, VIII.7 (No 'pass'/Safe Fallbacks) & VIII.1 (Magic Numbers)**
-* **Vị trí vi phạm:** [policy.py#L94](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L94), [policy.py#L101](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L101) và [policy.py#L136-L139](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L136-L139)
+### 15. `backend_ai/decision/policy.py`: Magic Weights, Hằng Số Ma Thuật & Silent Guessing Fallback
+* **Nguyên tắc vi phạm:** **Principle VIII.1 (No Magic Numbers), VIII.2, VIII.6 (No Safe Fallbacks & Guessing) & X (SSOT)**
+* **Vị trí vi phạm:** [policy.py#L37-L39](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L37-L39), [policy.py#L94](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L94), [policy.py#L101](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L101), [policy.py#L136-L139](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L136-L139) và [policy.py#L150-L151](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L150-L151)
 * **Đoạn mã vi phạm:**
   ```python
-  # Magic numbers:
-  if cap <= 0: return 9999.0
-  norm_delay = min(1.0, base_delay / 100.0)  # Mẫu số chia trễ 100.0 ms
+  # 1. Magic Weights gán cứng trong constructor (dòng 37-39):
+  def __init__(..., alpha: float = 0.5, beta: float = 0.3, gamma: float = 0.2):
 
-  # Nuốt ngoại lệ:
+  # 2. Magic Penalty & Scale (dòng 94 và dòng 101):
+  if cap <= 0: return 9999.0
+  norm_delay = min(1.0, base_delay / 100.0)  # Mẫu số chia trễ 100.0 ms cố định
+
+  # 3. Nuốt ngoại lệ fallback về chuỗi giả "DEFAULT" (dòng 136-139):
   except Exception as e:
       print(f"[PolicyEngine WARNING] ...: {e}")
       candidate_paths = candidate_paths or []
-      default_path_id = default_path_id or "DEFAULT"  # Fallback ngầm về chuỗi "DEFAULT"
+      default_path_id = default_path_id or "DEFAULT"
+
+  # 4. Silent Guessing Fallback lấy candidate_paths[0] (dòng 150-151):
+  elif candidate_paths and "capacity_mbps" in candidate_paths[0]:
+      active_capacity = float(candidate_paths[0]["capacity_mbps"])  # ĐOÁN MÒ DUNG LƯỢNG!
   ```
-* **Phân tích kỹ thuật:** Khi gặp lỗi nạp đường đi, hàm tự động gán `default_path_id = "DEFAULT"` để âm thầm chạy tiếp thay vì báo lỗi xác thực theo Principle VIII.6. Đồng thời dùng các hằng số ma thuật `9999.0` và `100.0 ms`.
+* **Phân tích kỹ thuật & Hậu quả:**
+  * **Trọng số hàm chi phí đa mục tiêu (`alpha, beta, gamma`)** không được nạp từ cấu hình `policy_thresholds` của `topology_metadata.json` (vi phạm Principle X).
+  * **Silent Guessing Fallback:** Khi `curr_path` không khớp với bất kỳ tuyến nào, thay vì ném ngoại lệ fail-fast (`KeyError`), thuật toán lại tự tiện gán `active_capacity = float(candidate_paths[0]["capacity_mbps"])`. Đây là hành vi phỏng đoán ngầm định bị cấm theo Principle VIII.2 & VIII.6.
+  * **Magic Scale `100.0 ms`:** Tự quy ước độ trễ tối đa là 100ms. Trên các topology WAN liên lục địa có RTT > 100ms, tỷ lệ chuẩn hóa bị kịch trần (bão hòa 1.0) làm mất tính chính xác của hàm chi phí.
+* **Phương án khắc phục:**
+  * Nạp `alpha, beta, gamma, max_nominal_delay_ms` trực tiếp từ `policy_thresholds` trong metadata.
+  * Khi không tìm thấy `curr_path`, ném `KeyError` fail-fast có mô tả rõ ràng.
 
 ---
 
@@ -492,6 +545,45 @@ Tài liệu này tổng hợp toàn diện:
 
 ---
 
+### 18. `backend_ai/api/routes.py`: Xung Đột Cạnh Tranh Dữ Liệu Do Duy Trì 2 Nguồn Nạp Telemetry (Dual Telemetry Ingestion Race Condition)
+* **Nguyên tắc vi phạm:** **Principle I (Separation of Concerns) & Principle VIII.1 (Architectural Truthfulness)**
+* **Vị trí vi phạm:** [backend_ai/main.py#L26](file:///home/pbl4/PBL4/backend_ai/main.py#L26) đối chiếu với endpoint `POST /api/network/telemetry` tại [routes.py#L446-L519](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L446-L519)
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Hiện tại hệ thống có **2 cơ chế thu thập dữ liệu độc lập cùng ghi đè vào một biến `system_state`**:
+    1. Vòng lặp nền `ryu_polling_loop()` (chu kỳ 0.5s) truy vấn trực tiếp Ryu REST API và gọi `policy_engine.evaluate()`.
+    2. Endpoint `@router.post("/telemetry")` nhận dữ liệu từ `controller/client.py` (chu kỳ 1.0s) và cũng tự cập nhật `system_state["history"]` rồi gọi `policy_engine.evaluate()`.
+  * Hậu quả:
+    - Xảy ra hiện tượng **tranh chấp dữ liệu (Race Condition)**: Mảng `history` bị nạp đúp các mẫu đo từ 2 nguồn khác nhau, làm méo mó chuỗi thời gian nạp vào AI Predictor.
+    - Hai tiến trình cùng đánh giá và đồng thời phát lệnh nắn luồng `apply_path_steering()`, gây nghẽn REST API xuống Ryu Controller và tạo ra hiện tượng giật cục (Route Flapping).
+* **Phương án khắc phục:** Hợp nhất một đường nạp duy nhất: Chọn `ryu_polling_loop()` nội bộ làm nguồn thu thập chính; nếu sử dụng daemon ngoài `controller/client.py` thì phải tắt vòng lặp nền trong FastAPI để tránh ghi đè dữ liệu.
+
+---
+
+### 19. `backend_ai/services/topology_service.py`: Phân Tích Chuỗi Giòn & Giả Định Cú Pháp Đặt Tên Thiết Bị
+* **Nguyên tắc vi phạm:** **Principle XI.6 (Absolute Prohibition of Device Name, Label, or Substring Dependency)**
+* **Vị trí vi phạm:** [topology_service.py#L498-L501](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L498-L501) và [topology_service.py#L642-L644](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L642-L644)
+* **Đoạn mã vi phạm:**
+  ```python
+  # Dòng 498-501: Dùng filter(str.isdigit) để rút trích số hiệu switch:
+  u_num = int(''.join(filter(str.isdigit, src_name))) if any(c.isdigit() for c in src_name) else 0
+  v_num = int(''.join(filter(str.isdigit, dst_name))) if any(c.isdigit() for c in dst_name) else 0
+  pair_key = f"{min(u_num, v_num)}-{max(u_num, v_num)}"
+
+  # Dòng 642: Dùng .lstrip("s") để lọc tên node:
+  traversed_wan_nodes = [
+      str(n).lstrip("s").strip()
+      for n in full_path_nodes
+      if str(n).lstrip("s").strip() in wan_paths
+  ]
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Lệnh `filter(str.isdigit, src_name)` giả định mọi switch đều có số nguyên định danh nhúng trong tên. Nếu một topology tổng quát đặt tên switch là `sw_edge_alpha`, `spine_west`, `leaf_dc`, hàm sẽ rút ra `0` và tạo ra `pair_key = "0-0"`, dẫn đến xung đột toàn bộ các liên kết trong mạng!
+  * Lệnh `.lstrip("s")` là một substring heuristic giòn (brittle heuristic): nó xóa ký tự `s` đầu tiên một cách vô tội vạ, làm biến dạng các định danh hợp lệ (ví dụ `server1` -> `erver1`, `south_gateway` -> `outh_gateway`).
+* **Phương án khắc phục:**
+  * Chuẩn hóa đỉnh và cặp liên kết dựa trên DPID Hex chuẩn (`_parse_dpid()`) hoặc ID canonical chuỗi khai báo tường minh trong `topology_metadata.json`, tuyệt đối không dùng `filter(str.isdigit)` hay `.lstrip("s")`.
+
+---
+
 ## KẾ HOẠCH HÀNH ĐỘNG KHẮC PHỤC THEO MỨC ĐỘ ƯU TIÊN
 
 ```
@@ -501,18 +593,27 @@ Tài liệu này tổng hợp toàn diện:
 | Mức độ   | Tác vụ khắc phục                                        | Tệp liên quan                   | Nguyên tắc liên quan     |
 +----------+---------------------------------------------------------+---------------------------------+--------------------------+
 | P0       | Sửa lỗi KeyError 'active_path' làm sập WebSocket        | backend_ai/api/websocket.py     | IX.1, IX.2, XI.2         |
-| (Blocker)| Sửa lỗi TypeError (None * 0.8) khi path_capacity <= 0   | backend_ai/api/routes.py        | IX.2, VIII.2             |
+| (Blocker)| Sửa lỗi Crash TypeError (None * ratio) tại cả 3 vị trí  | backend_ai/api/routes.py        | IX.2, VIII.2             |
+|          | (/status, /control, và ryu_polling_loop)                |                                 |                          |
+|          | Xóa bỏ triệt để đoạn ghi đè băng thông ảo tại L725-726  | backend_ai/services/            | VIII.1, VIII.2           |
+|          |                                                         |   topology_service.py           |                          |
 +----------+---------------------------------------------------------+---------------------------------+--------------------------+
 | P1       | Xóa bỏ phân loại chiều Forward/Reverse bằng "core"       | backend_ai/services/            | XI.5, XI.6               |
 | (Critical| Thu hẹp đo đạc thắt cổ chai về Scoped Bottleneck Path   |   topology_service.py           | VI                       |
 | SDD)     | Sinh rule nắn luồng end-to-end cho tuyến > 3 hops       | backend_ai/api/routes.py        | XI.3                     |
 |          | Sửa silent failure tại endpoint POST /control           |                                 | VIII.2                   |
+|          | Giải quyết xung đột Dual Telemetry Ingestion            |                                 | I, VIII.1                |
+|          | Xóa bỏ hoàn toàn tệp zombie code path_tracer.py         | backend_ai/services/path_tracer | XII                      |
 +----------+---------------------------------------------------------+---------------------------------+--------------------------+
 | P2       | Tích hợp topology_validator vào startup lifespan        | backend_ai/main.py              | X, VIII                  |
 | (High    | Xóa mock data torch.randn trong train.py                | backend_ai/ai/train.py          | VIII.3                   |
 | Data     | Loại bỏ giá trị default ngầm trong Schemas              | backend_ai/schemas.py           | VIII.2, VIII.8           |
 | Truth)   | Điều chỉnh switch 3, 5 trong metadata về "type": switch | backend_ai/config/metadata.json | II                       |
 |          | Reset latency_ms và history khi Controller offline      | backend_ai/api/routes.py        | VIII.2                   |
+|          | Nạp trọng số alpha/beta/gamma từ metadata thresholds    | backend_ai/decision/policy.py   | VIII.1, X                |
+|          | Xóa silent guessing candidate_paths[0] trong Policy     |                                 | VIII.2, VIII.6           |
+|          | Thay thế filter(str.isdigit) & .lstrip("s") bằng DPID   | backend_ai/services/            | XI.6                     |
+|          | canonical parsing                                       |   topology_service.py           |                          |
 +----------+---------------------------------------------------------+---------------------------------+--------------------------+
 | P3       | Thay thế toàn bộ print() bằng structured logger         | Toàn bộ Tầng 2                  | VIII.7                   |
 | (Hygiene)| Bổ sung tag cảnh báo # WARNING: HARDCODED cho Predictor | backend_ai/ai/predictor.py      | VIII.4                   |
