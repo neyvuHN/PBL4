@@ -118,6 +118,13 @@ class BaseRoutingStrategy(ABC):
             val = metric_map.get(f"{dpid}_{port_no}")
         if val is None:
             val = metric_map.get(f"s{dpid}_{port_no}")
+        if val is None:
+            try:
+                from controller.monitor import _parse_dpid
+                _, _, sw_name = _parse_dpid(dpid)
+                val = metric_map.get(f"{sw_name}_{port_no}")
+            except Exception as e:
+                logger.debug(f"[BaseRoutingStrategy] Bỏ qua tra cứu tên switch từ metadata cho dpid={dpid}: {e}")
 
         if val is not None:
             try:

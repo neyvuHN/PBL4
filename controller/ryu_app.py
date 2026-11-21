@@ -36,15 +36,25 @@ from ryu.app.wsgi import ControllerBase, WSGIApplication, route, Response
 WSGI_AVAILABLE = True
 
 from controller.routing.dijkstra import DijkstraRoutingStrategy
+from controller.monitor import _parse_dpid
 
 def _normalize_dpid(dpid) -> int:
     """
     Chuẩn hóa DPID sang số nguyên dương nhận diện (Topology-Agnostic).
-    Hỗ trợ int, hex string ('000000000000000c', '0x0c'), switch name ('s12').
-    Từ chối dữ liệu không hợp lệ (Fail-Fast theo Principle VIII & XI, cấm tuyệt đối except: pass).
+    Hỗ trợ int, hex string ('000000000000000c', '0x0c'), switch name ('s12', 'sw_spine_1', 'leaf1').
+    Tra cứu động từ topology_metadata.json qua _parse_dpid, từ chối dữ liệu không hợp lệ
+    (Fail-Fast theo Principle VIII & XI, cấm tuyệt đối except: pass).
     """
     if isinstance(dpid, int) and dpid > 0:
         return dpid
+
+    if dpid is not None:
+        try:
+            _, int_val, _ = _parse_dpid(dpid)
+            if int_val > 0:
+                return int_val
+        except ValueError as e:
+            logger.debug(f"[Ryu App Debug] _parse_dpid không tìm thấy '{dpid}' trong metadata: {e}")
 
     if isinstance(dpid, str):
         s = dpid.strip().lower()

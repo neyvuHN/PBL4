@@ -34,6 +34,7 @@ from ryu.lib import hub
 
 from controller.routing.least_loaded import LeastLoadedRoutingStrategy
 from controller.ryu_app import AutonomousSdnController, _normalize_dpid
+from controller.monitor import _parse_dpid
 
 logger = logging.getLogger("Baseline1LeastLoadedController")
 
@@ -125,10 +126,12 @@ class Baseline1LeastLoadedController(AutonomousSdnController):
                         tx_mbps = round((tx_delta * 8.0) / (dt * 1e6), 2)
                         port_mbps = max(rx_mbps, tx_mbps)
 
-                        # Cập nhật bảng thông lượng với hỗ trợ đa hình format tra cứu
+                        # Cập nhật bảng thông lượng với hỗ trợ đa hình format tra cứu (Topology-Agnostic)
+                        _, _, sw_name = _parse_dpid(norm_dpid)
                         self.port_bandwidth_map[key] = port_mbps
                         self.port_bandwidth_map[(dpid, port_no)] = port_mbps
                         self.port_bandwidth_map[f"{norm_dpid}_{port_no}"] = port_mbps
+                        self.port_bandwidth_map[f"{sw_name}_{port_no}"] = port_mbps
                         self.port_bandwidth_map[f"s{norm_dpid}_{port_no}"] = port_mbps
 
                 self._prev_port_stats[key] = (rx_bytes, tx_bytes, now)
@@ -141,7 +144,7 @@ class Baseline1LeastLoadedController(AutonomousSdnController):
         """
         Cập nhật hoặc đồng bộ thủ công bảng port_bandwidth_map từ nguồn Telemetry bên ngoài
         (ControllerMonitor, REST API, hoặc bài kiểm thử định lượng/benchmark).
-        Hỗ trợ đa hình key: Tuple (dpid, port), 'dpid_port', 'sdpid_port'.
+        Hỗ trợ đa hình key: Tuple (dpid, port), 'dpid_port', '<sw_name>_port'.
         """
         target_monitor = monitor or self.monitor
         if bw_map is None and target_monitor is not None:
@@ -159,19 +162,25 @@ class Baseline1LeastLoadedController(AutonomousSdnController):
                 if isinstance(k, tuple) and len(k) == 2:
                     u, p = k
                     norm_u = _normalize_dpid(u)
+                    _, _, sw_name = _parse_dpid(norm_u)
                     self.port_bandwidth_map[(norm_u, p)] = bw_val
                     self.port_bandwidth_map[f"{norm_u}_{p}"] = bw_val
+                    self.port_bandwidth_map[f"{sw_name}_{p}"] = bw_val
                     self.port_bandwidth_map[f"s{norm_u}_{p}"] = bw_val
                 elif isinstance(k, str) and "_" in k:
-                    parts = k.split("_", 1)
-                    try:
-                        norm_u = _normalize_dpid(parts[0])
-                        p_num = int(parts[1])
-                        self.port_bandwidth_map[(norm_u, p_num)] = bw_val
-                        self.port_bandwidth_map[f"{norm_u}_{p_num}"] = bw_val
-                        self.port_bandwidth_map[f"s{norm_u}_{p_num}"] = bw_val
-                    except (ValueError, TypeError):
-                        pass
+                    parts = k.rsplit("_", 1)
+                    if len(parts) == 2 and parts[1].isdigit():
+                        try:
+                            _, norm_u, sw_name = _parse_dpid(parts[0])
+                            p_num = int(parts[1])
+                            self.port_bandwidth_map[(norm_u, p_num)] = bw_val
+                            self.port_bandwidth_map[f"{norm_u}_{p_num}"] = bw_val
+                            self.port_bandwidth_map[f"{sw_name}_{p_num}"] = bw_val
+                            self.port_bandwidth_map[f"s{norm_u}_{p_num}"] = bw_val
+                        except (ValueError, TypeError) as e:
+                            logger.warning(
+                                f"[Baseline 1 Warning] Không thể phân giải DPID từ key port_bandwidth_map '{k}': {e}"
+                            )
 
     def get_candidate_paths(self, src_dpid: int, dst_dpid: int, max_extra_hops: int = 1) -> List[List[int]]:
         """Ủy quyền tìm kiếm candidate paths cho LeastLoadedRoutingStrategy."""

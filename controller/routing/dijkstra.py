@@ -3,15 +3,12 @@
 Dijkstra Static OSPF Routing Strategy (Baseline 0)
 ================================================================================
 Chiến lược định tuyến tĩnh Dijkstra dựa trên chi phí OSPF Cost:
-- Cost = Reference_BW (1000M) / Link_BW (Mbps).
+- Cost = Reference_BW / Link_BW (Mbps).
 - Không thích ứng với tải hay nghẽn (Zero Adaptive Traffic Engineering).
 - Phù hợp làm baseline truyền thống (Baseline 0).
-Tìm đường đi tối ưu nhất giữa 2 switch qua giải thuật Dijkstra có trọng số băng thông.
-        Trọng số link: Cost = Ref_BW (1000M) / Link_BW.
-        - WAN2 (s16 - 50M) có Cost = 20 (Được ưu tiên chọn làm Tuyến chính Primary Path B)
-        - WAN1 (s15 - 20M) có Cost = 50 (Tuyến phụ Path A)
-        - WAN3 (s17 - 10M) có Cost = 100 (Tuyến dự phòng Backup Path)
-        Triệt tiêu 100% hiện tượng chọn nhầm WAN1 do BFS unweighted.
+- Tìm đường đi tối ưu nhất giữa 2 switch bất kỳ trên đồ thị mạng tổng quát
+  (Topology-Agnostic) qua giải thuật Dijkstra có trọng số băng thông,
+  ưu tiên tuyến có tổng chi phí OSPF thấp nhất thay vì BFS không trọng số.
 """
 
 import heapq

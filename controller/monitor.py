@@ -18,6 +18,7 @@ _DPID_BY_HEX: Dict[str, tuple] = {}
 _DPID_BY_INT: Dict[str, tuple] = {}
 _DPID_BY_NAME: Dict[str, tuple] = {}
 _PORT_CAPACITY_MAP: Dict[str, float] = {}
+_LINK_DELAY_MAP: Dict[str, float] = {}
 _METADATA_LOADED: bool = False
 _LOADING_METADATA: bool = False
 
@@ -124,9 +125,37 @@ def _parse_bandwidth_str(val: Any) -> float:
         raise
 
 
+def _parse_delay_str(val: Any) -> float:
+    """Chuyển đổi chuỗi độ trễ ('1ms', '10ms', '0.5s') sang số float ms."""
+    if val is None:
+        raise ValueError("[Metadata Error] Giá trị độ trễ (delay) không được phép là None theo Principle VIII.")
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip().lower()
+    if s.endswith("ms"):
+        num = s[:-2].strip()
+        try:
+            return float(num)
+        except ValueError as e:
+            logger.error(f"[Metadata Error] Lỗi parse delay '{val}' (ms): {e}")
+            raise
+    if s.endswith("s"):
+        num = s[:-1].strip()
+        try:
+            return float(num) * 1000.0
+        except ValueError as e:
+            logger.error(f"[Metadata Error] Lỗi parse delay '{val}' (s): {e}")
+            raise
+    try:
+        return float(s)
+    except ValueError as e:
+        logger.error(f"[Metadata Error] Lỗi parse delay chuỗi '{val}': {e}")
+        raise
+
+
 def _load_dpid_metadata() -> None:
-    """Tải và khởi tạo bảng tra cứu DPID và Port Capacity từ topology_metadata.json (chỉ tải 1 lần)."""
-    global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME, _PORT_CAPACITY_MAP, _METADATA_LOADED, _LOADING_METADATA
+    """Tải và khởi tạo bảng tra cứu DPID, Port Capacity và Link Delay từ topology_metadata.json (chỉ tải 1 lần)."""
+    global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME, _PORT_CAPACITY_MAP, _LINK_DELAY_MAP, _METADATA_LOADED, _LOADING_METADATA
     if _METADATA_LOADED or _LOADING_METADATA:
         return
 
@@ -145,12 +174,13 @@ def _load_dpid_metadata() -> None:
                         if "dpid" in dev_v:
                             hex_str = str(dev_v["dpid"]).strip().lower()
                             int_val = int(hex_str, 16)
-                            sw_name = f"s{dev_k}"
+                            dev_k_str = str(dev_k).strip()
+                            sw_name = dev_v.get("name") or (f"s{dev_k_str}" if dev_k_str.isdigit() else dev_k_str)
                             entry = (hex_str, int_val, sw_name)
                             _DPID_BY_HEX[hex_str] = entry
                             _DPID_BY_INT[int_val] = entry
                             _DPID_BY_NAME[sw_name.lower()] = entry
-                            _DPID_BY_NAME[dev_k.lower()] = entry
+                            _DPID_BY_NAME[dev_k_str.lower()] = entry
 
                     # Nạp dung lượng băng thông cho từng cổng switch từ mảng links trong topology_metadata.json (Single Source of Truth)
                     for lk in meta.get("links", []):
@@ -223,6 +253,25 @@ def _load_dpid_metadata() -> None:
                             v_prefixes.add(hex_v.lower())
                         for prefix in v_prefixes:
                             _PORT_CAPACITY_MAP[f"{prefix}_{v_port}"] = bw
+
+                        raw_delay = lk.get("delay")
+                        if raw_delay is not None:
+                            delay_ms = _parse_delay_str(raw_delay)
+                            for up in u_prefixes:
+                                for vp in v_prefixes:
+                                    _LINK_DELAY_MAP[f"{up}-{vp}"] = delay_ms
+                                    _LINK_DELAY_MAP[f"{vp}-{up}"] = delay_ms
+                                    _LINK_DELAY_MAP[f"{up}:{u_port}-{vp}:{v_port}"] = delay_ms
+                                    _LINK_DELAY_MAP[f"{vp}:{v_port}-{up}:{u_port}"] = delay_ms
+                            if int_u > 0 and int_v > 0:
+                                _LINK_DELAY_MAP[f"{min(int_u, int_v)}-{max(int_u, int_v)}"] = delay_ms
+                        elif not is_host_link:
+                            err_msg = (
+                                f"[Metadata Error] Thiếu cấu hình độ trễ (delay) trong topology_metadata.json "
+                                f"cho liên kết {name_u}-{name_v}. Cấm phỏng đoán theo Principle VIII."
+                            )
+                            logger.error(err_msg)
+                            raise KeyError(err_msg)
 
                     # Nạp dung lượng băng thông cho các cổng switch kết nối Endpoint (Host, Server, Cloud)
                     for dev_k, dev_v in meta.get("devices", {}).items():
@@ -1103,18 +1152,71 @@ class ControllerMonitor:
 
         return 0.0
 
+    def _resolve_nominal_path_latency(self, path_links: Optional[List[str]]) -> float:
+        """
+        Tự động tính tổng độ trễ danh định (ms) của toàn bộ các chặng trong path_links
+        trực tiếp từ bảng _LINK_DELAY_MAP (nạp từ topology_metadata.json - SSOT).
+        Triệt tiêu hoàn toàn việc phụ thuộc vào tham số 0.0 mặc định từ caller.
+        """
+        if not path_links:
+            return 0.0
+        _load_dpid_metadata()
+        total_delay = 0.0
+        for lk in path_links:
+            lk_str = str(lk).strip()
+            if lk_str.startswith("link_"):
+                lk_str = lk_str[5:].strip()
+
+            if lk_str in _LINK_DELAY_MAP:
+                total_delay += _LINK_DELAY_MAP[lk_str]
+                continue
+
+            u_raw, v_raw = "", ""
+            if "-" in lk_str:
+                parts = lk_str.split("-", 1)
+                u_raw = parts[0].split(":", 1)[0].strip()
+                v_raw = parts[1].split(":", 1)[0].strip()
+            elif "_" in lk_str:
+                parts = lk_str.split("_")
+                if len(parts) >= 2:
+                    u_raw = parts[0].split(":", 1)[0].strip()
+                    v_raw = parts[1].split(":", 1)[0].strip()
+
+            if u_raw and v_raw:
+                try:
+                    _, u_int, u_name = self._parse_dpid(u_raw)
+                    _, v_int, v_name = self._parse_dpid(v_raw)
+                    for ck in (
+                        f"{u_int}-{v_int}",
+                        f"{min(u_int, v_int)}-{max(u_int, v_int)}",
+                        f"{u_name.lower()}-{v_name.lower()}",
+                    ):
+                        if ck in _LINK_DELAY_MAP:
+                            total_delay += _LINK_DELAY_MAP[ck]
+                            break
+                except ValueError as e:
+                    logger.warning(f"[Telemetry Latency Warning] Không thể phân giải độ trễ danh định cho link '{lk}': {e}")
+        return round(total_delay, 1)
+
     def calculate_latency_ms(
         self,
-        base_latency_ms: float = 0.0,
+        base_latency_ms: Optional[float] = None,
         path_links: Optional[List[str]] = None
     ) -> float:
         """
         Tính toán độ trễ RTT thực tế theo từng tuyến đường (Path-Scoped RTT).
         Ưu tiên đọc số liệu RTT đo thực nghiệm từ Active Probing Engine cho các liên kết thuộc tuyến.
         Nếu truyền path_links (danh sách cặp link như ['12-16', '16-7']), tổng hợp RTT thực của các link đó.
-        Nếu không truyền path_links hoặc probe chưa sẵn sàng, sử dụng base_latency_ms (độ trễ danh định của tuyến).
+        Nếu probe chưa sẵn sàng, sử dụng base_latency_ms hoặc tự động tra cứu tổng độ trễ danh định
+        của path_links từ _LINK_DELAY_MAP (topology_metadata.json - SSOT).
         Tuyệt đối không lấy trung bình cộng toàn mạng (tránh pha loãng theo Principle II & V).
         """
+        effective_base_latency = (
+            float(base_latency_ms)
+            if (base_latency_ms is not None and float(base_latency_ms) > 0.0)
+            else self._resolve_nominal_path_latency(path_links)
+        )
+
         # 1. Thử lấy RTT đo thực tế từ Active Probing cho các liên kết thuộc tuyến đường
         probe_data = self.get_active_probe_metrics()
         links_data = probe_data.get("links", {})
@@ -1122,20 +1224,42 @@ class ControllerMonitor:
             path_rtts = []
             missing_hops = []
             for lk in path_links:
-                norm_lk = str(lk).replace("s", "").replace("link_", "").strip()
-                if "_" in norm_lk:
-                    parts = norm_lk.split("_")
-                    if len(parts) >= 2:
-                        norm_lk = f"{parts[0]}-{parts[1]}"
+                lk_str = str(lk).strip()
+                if lk_str.startswith("link_"):
+                    lk_str = lk_str[5:].strip()
 
-                probe_stat = links_data.get(norm_lk)
-                # Kiểm tra deterministic format 'u-v' tránh dùng try...except làm control flow theo Principle VIII.3
-                if not probe_stat and "-" in norm_lk:
-                    parts = norm_lk.split("-")
-                    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-                        u_int, v_int = int(parts[0]), int(parts[1])
-                        min_max = f"{min(u_int, v_int)}-{max(u_int, v_int)}"
-                        probe_stat = links_data.get(min_max)
+                u_raw, v_raw = "", ""
+                if "-" in lk_str:
+                    parts = lk_str.split("-", 1)
+                    u_raw = parts[0].split(":", 1)[0].strip()
+                    v_raw = parts[1].split(":", 1)[0].strip()
+                elif "_" in lk_str:
+                    parts = lk_str.split("_")
+                    if len(parts) >= 2:
+                        u_raw = parts[0].split(":", 1)[0].strip()
+                        v_raw = parts[1].split(":", 1)[0].strip()
+
+                probe_stat = None
+                if u_raw and v_raw:
+                    try:
+                        _, u_int, u_name = self._parse_dpid(u_raw)
+                        _, v_int, v_name = self._parse_dpid(v_raw)
+                        candidate_keys = [
+                            f"{u_int}-{v_int}",
+                            f"{min(u_int, v_int)}-{max(u_int, v_int)}",
+                            f"{u_name}-{v_name}",
+                            f"{v_name}-{u_name}",
+                            lk_str
+                        ]
+                        for ck in candidate_keys:
+                            if ck in links_data:
+                                probe_stat = links_data[ck]
+                                break
+                    except ValueError as e:
+                        logger.warning(f"[Telemetry Latency Warning] Không thể phân giải DPID trong liên kết '{lk}': {e}")
+                        probe_stat = links_data.get(lk_str)
+                else:
+                    probe_stat = links_data.get(lk_str)
 
                 if probe_stat:
                     rtt_val = probe_stat.get("avg_rtt_ms") or probe_stat.get("last_rtt_ms")
@@ -1156,17 +1280,17 @@ class ControllerMonitor:
             logger.warning(
                 f"[Telemetry Latency Warning] Tuyến {path_links} không thể đo đủ RTT thực nghiệm "
                 f"(thiếu {len(missing_hops)}/{len(path_links)} hops: {missing_hops}). "
-                f"Tạm thời cung cấp độ trễ danh định tĩnh ({base_latency_ms:.1f} ms) để duy trì telemetry."
+                f"Tạm thời cung cấp độ trễ danh định tĩnh ({effective_base_latency:.1f} ms) để duy trì telemetry."
             )
-            return round(base_latency_ms, 1)
+            return round(effective_base_latency, 1)
 
         # 2. Khi chưa có dữ liệu probe cho tuyến hoặc path_links rỗng
         if path_links:
             logger.warning(
                 f"[Telemetry Latency Warning] Active Probing chưa sẵn sàng hoặc không có dữ liệu probe cho tuyến {path_links}. "
-                f"Tạm thời cung cấp độ trễ danh định tĩnh ({base_latency_ms:.1f} ms) để duy trì telemetry."
+                f"Tạm thời cung cấp độ trễ danh định tĩnh ({effective_base_latency:.1f} ms) để duy trì telemetry."
             )
-        return round(base_latency_ms, 1)
+        return round(effective_base_latency, 1)
 
 
 if __name__ == "__main__":
