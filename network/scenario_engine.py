@@ -23,6 +23,9 @@ import signal
 import threading
 import argparse
 from typing import Optional, Dict, Any, List
+from backend_ai.services.topology_service import topology_service
+import yaml
+from network.traffic_generator import TrafficGenerator, FlowRecord
 
 # Đảm bảo import được network package dù chạy từ thư mục nào
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -36,9 +39,6 @@ if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
     except Exception as e:
         sys.stderr.write(f"[Terminal Init Warning] Không thể cấu hình stdout UTF-8: {e}\n")
-
-import yaml
-from network.traffic_generator import TrafficGenerator, FlowRecord
 
 class ScenarioEngine:
     """
@@ -221,11 +221,12 @@ class ScenarioEngine:
     @classmethod
     def _is_wan_flow(cls, src: str, dst_ip: str) -> bool:
         """
-        Kiểm tra luồng có đi qua nút thắt đường truyền WAN hay không (Topology-Agnostic):
-        Xác định động 100% dựa trên đồ thị mạng và tập Switch WAN được khai báo trong SSOT
-        topology_metadata.json (Principle VIII.1 & XI), tuyệt đối không hardcode tên Zone ("REMOTE_A", "REMOTE_B").
+        Kiểm tra luồng có truyền qua các liên kết giữa các Switch (Inter-Switch Transit Flow) hay không.
+        Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture):
+        - Vận hành thuần túy trên lý thuyết đồ thị (Graph Theory).
+        - Tuyệt đối không kiểm tra nhãn 'wan' hay 'zone == WAN' (hỗ trợ mọi topology Leaf-Spine, Mesh, Campus).
+        - Bất kỳ luồng nào có switch nguồn khác switch đích (sw_src != sw_dst) đều là transit flow.
         """
-        from backend_ai.services.topology_service import topology_service
 
         sw_src = topology_service._resolve_switch_for_endpoint(src)
         sw_dst = topology_service._resolve_switch_for_endpoint(dst_ip)
@@ -234,21 +235,8 @@ class ScenarioEngine:
             # Nếu là endpoint chưa gán switch cụ thể, kiểm tra luồng liên vùng
             return cls._resolve_zone(src) != cls._resolve_zone(dst_ip)
 
-        if sw_src == sw_dst:
-            return False
-
-        # Tập hợp tất cả DPID/ID của các switch WAN được cấu hình trong metadata (SSOT)
-        wan_switch_ids = {
-            dev.get("meta_id") for dev in topology_service.devices_by_id.values()
-            if dev.get("type") == "wan" or dev.get("zone") == "WAN"
-        }
-
-        paths = topology_service.find_all_simple_paths(sw_src, sw_dst)
-        if not paths:
-            return False
-
-        shortest_path = min(paths, key=len)
-        return any(node in wan_switch_ids for node in shortest_path)
+        # Hai thiết bị thuộc cùng một switch truy cập (intra-switch) không đi qua mạng truyền dẫn giữa các switch
+        return sw_src != sw_dst
 
     def _get_nominal_target_bandwidth_at_second(self, current_sec: int) -> float:
         """

@@ -717,32 +717,17 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 * **Phương án khắc phục:**
   Ghi nhận lỗi chi tiết kèm ngữ cảnh `(u, v)`, thời điểm và kiểu ngoại lệ để phục vụ audit.
 
-##### 4.9. Vi phạm Principle II & VIII.2: Thất Thoát `link_capacities` Khi Sự Cố Cáp Xảy Ra Và Khôi Phục Trong Ryu Controller [NEW]
-* **Vị trí vi phạm:** [ryu_app.py#L840-L858](file:///home/pbl4/PBL4/controller/ryu_app.py#L840-L858)
-* **Đoạn mã vi phạm:**
-  ```python
-  elif link_status == "DOWN":
-      for (u, v) in affected_links:
-          self.links.pop((u, v), None)
-          self.links.pop((v, u), None)
-          self.link_costs.pop((u, v), None)
-          self.link_costs.pop((v, u), None)
-          # THIẾU: self.link_capacities.pop((u, v), None)
-  elif link_status == "UP":
-      for (u, v) in affected_links:
-          if (u, v) in self.original_links:
-              self.links[(u, v)] = self.original_links[(u, v)]
-          if (u, v) in self.original_link_costs:
-              self.link_costs[(u, v)] = self.original_link_costs[(u, v)]
-          # THIẾU: self.link_capacities phục hồi từ self.original_link_capacities
-  ```
-* **Phân tích kỹ thuật & Hậu quả:**
-  * Khi sự cố đứt cáp (Link DOWN), `self.links` và `self.link_costs` được xóa, nhưng `self.link_capacities` lại không được xóa tương ứng.
-  * Khi khôi phục cáp (Link UP), controller phục hồi `self.links` và `self.link_costs`, nhưng lại thiếu dictionary `self.original_link_capacities` để phục hồi dung lượng liên kết.
-  * Hậu quả: Sau sự cố đứt nối cáp, các chiến lược định tuyến động (`LeastLoadedRoutingStrategy`, `CostBasedRoutingStrategy`) sẽ đọc sai hoặc thiếu dung lượng liên kết, dẫn tới tính toán sai mức tải thắt cổ chai của tuyến.
-* **Phương án khắc phục:** Bổ sung `self.original_link_capacities` trong `__init__()`, thực hiện xóa và phục hồi song song `link_capacities` đồng bộ với `links` và `link_costs`.
+##### 4.9. Vi phạm Principle II & VIII.2: Thất Thoát `link_capacities` Và `link_delays` Khi Sự Cố Cáp Xảy Ra Và Khôi Phục Trong Ryu Controller (done)
+* **Vị trí vi phạm:** [ryu_app.py#L868-L904](file:///home/pbl4/PBL4/controller/ryu_app.py#L868-L904)
+* **Đoạn mã vi phạm (đã xử lý):**
+  * Từng tồn tại việc khi cáp DOWN chỉ pop `links` và `link_costs`, bỏ quên `link_capacities`.
+  * Khi cáp UP chỉ phục hồi `links` và `link_costs` từ `original_*`, thiếu hoàn toàn `original_link_capacities` và `original_link_delays`.
+* **Kết quả khắc phục:**
+  * Đã bổ sung `self.original_link_capacities` và `self.original_link_delays` tại `__init__` ([ryu_app.py#L164-L165](file:///home/pbl4/PBL4/controller/ryu_app.py#L164-L165)).
+  * Tại `port_status_handler`, khi `link_status == "DOWN"`, đã xóa đồng bộ cả 4 từ điển: `links`, `link_costs`, `link_capacities`, `link_delays`.
+  * Khi `link_status == "UP"`, phục hồi đồng bộ cả 4 từ điển từ `self.original_*`. Toàn bộ dữ liệu dung lượng và trễ của tuyến cáp phục hồi được bảo toàn 100%. Đã kiểm thử tự động vượt qua.
 
-##### 4.10. Vi phạm Principle IX.3 & XI: Thiếu Chuẩn Hóa Đa Hình DPID Khi Nạp `self.links` Từ Metadata [NEW]
+##### 4.10. Vi (phạm Principle IX.3 & XI: Thiếu Chuẩn Hóa Đa Hình DPID Khi Nạp `self.links` Từ Metadata [NEW] ) (done)
 * **Vị trí vi phạm:** [ryu_app.py#L246-L253](file:///home/pbl4/PBL4/controller/ryu_app.py#L246-L253)
 * **Đoạn mã vi phạm:**
   ```python
@@ -766,52 +751,20 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 
 ---
 
-#### 4.B. [controller/baseline_controller.py & baseline_least_loaded_controller.py]
+#### 4.B. [controller/baseline_controller.py & baseline_least_loaded_controller.py] (DONE)
 
-##### 4.B.1. Vi phạm Principle I & Clean Architecture (Strategy Pattern): Xung Đột Tổ Chức Giữa Baseline Controller và `controller/routing/` (SỬA SAU ĐI - REFACTOR)
-* **Vị trí vi phạm:** [baseline_least_loaded_controller.py#L63-L96](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L63-L96) và [baseline_controller.py#L40-L53](file:///home/pbl4/PBL4/controller/baseline_controller.py#L40-L53)
-* **Phân tích kỹ thuật & Hậu quả:**
-  * **Sự phân chia mục đích:** Thư mục `controller/routing/` (`base.py`, `dijkstra.py`, `least_loaded.py`, `cost_based.py`) là nơi chứa thuần túy các giải thuật toán học tìm đường theo **Strategy Pattern** (độc lập, dễ unit-test mà không cần Ryu runtime). Trong khi các file `baseline_*.py` là các file thực thi (executable entrypoints) kế thừa `AutonomousSdnController` để chạy độc lập qua lệnh `ryu-manager` trong các bài benchmark so sánh đối chứng.
-  * **Xung đột hiện tại:** Các file `baseline_*.py` đang override lại `find_path()` và lặp lại logic logging / candidate paths mà lẽ ra chỉ cần ủy quyền (delegate) hoàn toàn cho `routing_strategy`.
-  * **Đặc biệt nguy hiểm (Zombie Polling Loop):** `baseline_least_loaded_controller.py` gửi `OFPPortStatsRequest` định kỳ mỗi 1.0 giây nhưng lại thiếu hoàn toàn handler `@set_ev_cls(ofp_event.EventOFPPortStatsReply)` để tính toán Mbps nạp vào `port_bandwidth_map`. Hậu quả là `port_bandwidth_map` luôn rỗng (`0.0 Mbps`), khiến giải thuật Least-Loaded khi chạy thực tế trên Mininet bị "mù", không nhận diện được nghẽn để bẻ luồng!
-* **Phương án khắc phục:**
-  1. Giữ nguyên mô hình Strategy Pattern: Mọi logic toán học nằm trọn vẹn trong `controller/routing/`, lớp con không override `find_path()` thừa thãi.
-  2. Bổ sung `_port_stats_reply_handler` trong `baseline_least_loaded_controller.py` để tính delta bytes qua thời gian và nạp đúng thông số tức thời vào `self.port_bandwidth_map`.
+##### 4.B.1. Vi phạm Principle I & XII: Xóa Bỏ Luồng Bắn Gói Thừa Thãi (Zombie Polling Loop) Và Đồng Bộ Nguồn Đo Telemetry (done)
+* **Vị trí vi phạm:** [baseline_least_loaded_controller.py](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py)
+* **Đoạn mã vi phạm (đã xử lý):**
+  * Từng tồn tại vòng lặp `_monitor_port_stats_loop` tự ý gửi `OFPPortStatsRequest` mỗi 1.0 giây xuống switch nhưng không có handler hứng, tạo thành Zombie Polling Loop và vi phạm nguyên tắc một nguồn đo đạc duy nhất (Single Telemetry Source) => Tự thu thập dữ liệu nhưng không thu dữ liệu, khi chạy thì lấy dữ liệu do monitor cung cấp => code thừa.
+* **Kết quả khắc phục:** Đã loại bỏ hoàn toàn `_monitor_port_stats_loop` và các import dư thừa (`hub`, `ofproto`). Dữ liệu băng thông cổng được cấp thống nhất từ Telemetry Layer (`ControllerMonitor`) qua `port_bandwidth_map`. Code được rút gọn, chuẩn kiến trúc Strategy Pattern và toàn bộ unit test/benchmark đều PASS.
 
-##### 4.B.2. Vi phạm Principle XI: `Baseline1LeastLoadedController` Ép Buộc Metadata Phải Có Thiết Bị `"WAN"` Gây Crash Controller [NEW]
-* **Vị trí vi phạm:** [baseline_least_loaded_controller.py#L98-L111](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L98-L111)
-* **Đoạn mã vi phạm:**
-  ```python
-  for dev_k, dev_v in devices.items():
-      zone = str(dev_v.get("zone", "")).upper()
-      dev_type = str(dev_v.get("type", "")).lower()
-      if zone == "WAN" or dev_type == "wan":
-          ...
-  if not self.wan_switches:
-      err_msg = f"[Baseline 1 CRITICAL ERROR] Không tìm thấy Switch WAN nào trong {loaded_path}!"
-      raise ValueError(err_msg)
-  ```
-* **Phân tích kỹ thuật & Hậu quả:**
-  * Controller Baseline 1 kiểm tra cưỡng bức: nếu không tìm thấy switch nào có `zone == "WAN"` hoặc `type == "wan"` thì quăng lỗi `ValueError` làm sập tiến trình controller.
-  * Nghịch lý: Tập `self.wan_switches` này sau đó **hoàn toàn không được sử dụng ở bất kỳ hàm tìm đường nào** (vốn đã ủy quyền trực tiếp cho `LeastLoadedRoutingStrategy` duyệt trên toàn bộ đồ thị `self.links`).
-  * Hậu quả: Khi áp dụng topology mới như Data Center Fabric hay mạng Enterprise Campus không sử dụng nhãn WAN, controller đối chứng Baseline 1 sẽ không thể khởi động được.
-* **Phương án khắc phục:** Loại bỏ hoàn toàn khối kiểm tra cưỡng bức `if not self.wan_switches: raise ValueError`.
-
-##### 4.B.3. Vi phạm Principle VIII.2 & X: Silent Fallback Độ Trễ `delay_ms = 1.0` Trong `controller/routing/cost_based.py` [NEW]
-* **Vị trí vi phạm:** [cost_based.py#L126](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L126) đối chiếu với [ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py)
-* **Đoạn mã vi phạm:**
-  ```python
-  # Trong CostBasedRoutingStrategy.evaluate_path():
-  delay_ms = link_delays.get((u, v), 1.0)
-  ```
-* **Phân tích kỹ thuật & Hậu quả:**
-  * Trong `controller/ryu_app.py`, thuộc tính `self.link_delays` **chưa từng được khởi tạo và nạp từ `metadata["link_profiles"]`**.
-  * Khi giải thuật đề xuất `CostBasedRoutingStrategy` chạy trên Ryu Controller, toàn bộ các liên kết trong mạng đều bị **silent fallback về độ trễ `1.0 ms`**.
-  * Hậu quả: Thành phần độ trễ $\beta D'_p$ trong hàm mục tiêu $\text{Cost}(p) = \alpha U_p + \beta D'_p + \gamma L_p$ bị vô hiệu hóa hoàn toàn (mọi tuyến đường đều coi như có độ trễ 1.0 ms), làm sai lệch kết quả tối ưu hóa khi chạy trên topology mới.
-* **Phương án khắc phục:**
-  1. Trong `AutonomousSdnController._load_topology_config()`, nạp đầy đủ `self.link_delays[(u, v)] = delay_val` từ `link_profiles`.
-  2. Trong `cost_based.py`, nếu một liên kết thiếu thông số độ trễ trong metadata, ném `KeyError` rõ ràng thay vì gán ngầm `1.0`.
-
+##### 4.B.2. Vi phạm Principle XI & XII: `Baseline1LeastLoadedController` Ép Buộc Metadata Phải Có Thiết Bị `"WAN"` Và Lặp Code Nạp Metadata (done)
+* **Vị trí vi phạm:** [baseline_least_loaded_controller.py#L95-L147](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L95-L147)
+* **Đoạn mã vi phạm (đã xử lý):**
+  * Từng tồn tại đoạn code kiểm tra cưỡng bức `zone == "WAN"` hoặc `type == "wan"`, nếu không có thì `raise ValueError`.
+  * Đồng thời lặp lại logic đọc JSON metadata để nạp `self.link_capacities` trong khi lớp cha `AutonomousSdnController` đã nạp đầy đủ.
+* **Kết quả khắc phục:** Đã loại bỏ hoàn toàn `self.wan_switches`, `self.wan_edge_switches` (Principle XII - Purge Zombie Code) và loại bỏ hoàn toàn hàm `_load_capacities_and_wan_topology()`. Controller kế thừa 100% `self.link_capacities` từ lớp cha (Principle X - SSOT, Principle XI - Topology Agnostic). Toàn bộ unit tests và benchmark script đều vượt qua thành công.
 
 ---
 
@@ -956,25 +909,52 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
 
 
 
-##### 7.6. Vi phạm Principle VIII.1 & XI: Hardcode Danh Sách Zone Chi Nhánh `branch_zones = {"REMOTE_A", "REMOTE_B"}` (done)
-* **Vị trí vi phạm:** [scenario_engine.py#L266](file:///home/pbl4/PBL4/network/scenario_engine.py#L266)
+##### 7.6. Vi phạm Principle VIII.1 & XI: Giả Định Đóng Khung Vùng WAN Và Hardcode Logic Trong `_is_wan_flow` (done)
+* **Vị trí vi phạm:** [scenario_engine.py#L222-L241](file:///home/pbl4/PBL4/network/scenario_engine.py#L222-L241)
+* **Đoạn mã vi phạm (đã xử lý):**
+  * Từng tồn tại hardcode `branch_zones = {"REMOTE_A", "REMOTE_B"}`.
+  * Sau đó sửa thành kiểm tra `dev.get("type") == "wan"` hoặc `dev.get("zone") == "WAN"`. Cách này vẫn vi phạm **Principle XI (Topology-Agnostic Zero-Code-Modification)** do áp đặt tư duy Multi-WAN framing lên đồ thị mạng tổng quát, làm sai lệch mức tải danh định khi đưa vào topo Data Center/Campus.
+* **Kết quả khắc phục:** Đã tái cấu trúc hàm `_is_wan_flow` vận hành thuần túy trên lý thuyết đồ thị (Graph Theory):
+  * Một luồng là transit flow giữa các switch khi và chỉ khi `sw_src != sw_dst` (hoặc kiểm tra liên vùng nếu chưa gán switch).
+  * Triệt tiêu hoàn toàn sự phụ thuộc vào nhãn `"wan"` hay `"zone == WAN"`. Toàn bộ unit tests của `ScenarioEngine` đều PASS.
+
+---
+
+#### 8. [controller/routing/cost_based.py](file:///home/pbl4/PBL4/controller/routing/cost_based.py) [NEW]
+
+##### 8.1. Vi phạm Principle VIII.2 & X: Silent Fallback Độ Trễ `delay_ms = 1.0` Do Thiếu `link_delays` Trong Controller [NEW] (done)
+* **Vị trí vi phạm:** [cost_based.py#L126](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L126) đối chiếu với [ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py)
+* **Đoạn mã vi phạm (đã xử lý):**
+  * Từng tồn tại việc `cost_based.py` tự ý gán ngầm `delay_ms = link_delays.get((u, v), 1.0)`.
+  * Trong khi đó `AutonomousSdnController` lại chưa từng nạp `self.link_delays` từ metadata.
+* **Kết quả khắc phục:**
+  1. Trong `controller/ryu_app.py`: Đã nạp đầy đủ `self.link_delays` trực tiếp từ `link_profiles` trong metadata với cơ chế parse an toàn và fail-fast. Đồng thời lưu trữ `original_link_delays` và `original_link_capacities` để tự động phục hồi khi sự cố nối lại cáp xảy ra (xử lý triệt để cả Mục 4.9).
+  2. Trong `controller/routing/cost_based.py`: Loại bỏ hoàn toàn fallback `1.0`. Nếu một liên kết thiếu `delay_ms`, tuyến đó lập tức bị đánh dấu vô hạn `float('inf')` để bảo đảm tính trung thực của dữ liệu. Toàn bộ unit tests và benchmark đối đầu 3 thuật toán đều vượt qua thành công.
+
+##### 8.2. Vi phạm Principle IX.1 & IX.3: Lệch Pha Định Dạng Key `port_loss_map` Khiến Tỷ Lệ Mất Gói Luôn Bị Bỏ Qua (= 0.0) [NEW]
+* **Vị trí vi phạm:** [cost_based.py#L131](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L131) đối chiếu với [controller/monitor.py#L762-L780](file:///home/pbl4/PBL4/controller/monitor.py#L762-L780)
 * **Đoạn mã vi phạm:**
   ```python
-  @classmethod
-  def _is_wan_flow(cls, src: str, dst_ip: str) -> bool:
-      src_zone = cls._resolve_zone(src)
-      dst_zone = cls._resolve_zone(dst_ip)
-      branch_zones = {"REMOTE_A", "REMOTE_B"}
-      if src_zone in branch_zones and dst_zone != src_zone:
-          return True
-      if dst_zone in branch_zones and src_zone != dst_zone:
-          return True
-      return False
+  # Trong CostBasedRoutingStrategy.evaluate_path():
+  loss_rate = port_loss_map.get((u, out_port), 0.0)
   ```
 * **Phân tích kỹ thuật & Hậu quả:**
-  * Hàm xác định luồng WAN `_is_wan_flow` bị gán cứng danh sách tên zone của topology cũ là `{"REMOTE_A", "REMOTE_B"}`.
-  * Nếu đưa vào Topology mới sử dụng các tên zone khác (như `"BRANCH_1"`, `"BRANCH_2"`, `"SITE_HN"`, `"EDGE_ZONE"`), hàm luôn trả về `False` cho **100% các luồng**.
-  * Hậu quả: Biến `total_bw` trong kịch bản luôn bằng `0.0 Mbps`.
-* **Phương án khắc phục:** Xác định luồng đi qua WAN động 100% dựa trên đồ thị mạng và tập Switch WAN được khai báo trong SSOT `topology_metadata.json` (`dev.get("type") == "wan"` hoặc `dev.get("zone") == "WAN"`). Đường đi ngắn nhất của luồng đi qua bất kỳ switch WAN nào trong tập này thì được coi là luồng WAN. Hoàn toàn topology-agnostic.
+  * Trong `controller/monitor.py`, `port_loss_map` lưu trữ key dưới dạng **chuỗi string**: `f"{dpid}_{port_no}"` (vd: `"12_3"`) hoặc `f"{sw_name}_{port_no}"` (vd: `"s12_3"`).
+  * Trong khi đó, `cost_based.py` lại tra cứu bằng **tuple số nguyên**: `(u, out_port)` (vd: `(12, 3)`).
+  * Hậu quả: Phép tra cứu `port_loss_map.get((u, out_port), 0.0)` luôn luôn không khớp key và trả về mặc định `0.0`! Thành phần phạt mất gói $\gamma L_p$ trong hàm mục tiêu hoàn toàn bị "mù" khi chạy với dữ liệu đo đạc thực tế của hệ thống.
+* **Phương án khắc phục:** Chuẩn hóa đa hình tra cứu key trong `cost_based.py` để hỗ trợ cả tuple `(u, out_port)`, chuỗi `f"{u}_{out_port}"` và `f"s{u}_{out_port}"`.
 
-
+##### 8.3. Vi phạm Principle VIII.1 & XI: Hardcode Magic Number `ref_max_delay_ms = 50.0` Gây Méo Hàm Mục Tiêu Khi Thay Đổi Topology [NEW]
+* **Vị trí vi phạm:** [cost_based.py#L33](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L33) và [cost_based.py#L141](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L141)
+* **Đoạn mã vi phạm:**
+  ```python
+  def __init__(..., ref_max_delay_ms: float = 50.0):
+      ...
+      self.ref_max_delay_ms = max(1.0, float(ref_max_delay_ms))
+  ...
+  norm_d = total_delay_ms / self.ref_max_delay_ms
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Giá trị `50.0 ms` là một Magic Number được gán cứng, ước lượng chủ quan dựa trên topology hiện tại.
+  * Khi đưa vào các topology khác nhau (ví dụ: Data Center có trễ tính bằng micro-giây hoặc WAN xuyên lục địa có trễ 200ms - 500ms), hằng số gán cứng này làm thành phần độ trễ hoặc bị triệt tiêu về 0, hoặc bùng nổ lấn át hoàn toàn băng thông và mất gói.
+* **Phương án khắc phục:** Tự động xác định `ref_max_delay_ms` động từ tập candidate paths đang khảo sát trong đồ thị (Min-Max Normalization hoặc Max delay quan sát được trong context) hoặc nạp từ `policy_thresholds` trong metadata theo đúng Principle X (SSOT).

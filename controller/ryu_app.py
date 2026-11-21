@@ -150,6 +150,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         self.links = {}
         self.link_costs = {}
         self.link_capacities = {}
+        self.link_delays = {}
         self.port_bandwidth_map = {}
 
         # Strategy Pattern: Giao diện chiến lược định tuyến (Mặc định: DijkstraRoutingStrategy)
@@ -160,6 +161,8 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         # Lưu bản sao danh sách liên kết gốc và trọng số gốc để khôi phục khi Link UP
         self.original_links = dict(self.links)
         self.original_link_costs = dict(self.link_costs)
+        self.original_link_capacities = dict(self.link_capacities)
+        self.original_link_delays = dict(self.link_delays)
 
         # Lịch sử các sự kiện PORT_STATUS (phục vụ giám sát, audit và REST API)
         self.port_events_log = []
@@ -238,19 +241,23 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 if ip and mac:
                     self.ip_to_mac[ip] = mac.lower()
                 if mac and sw:
-                    sw_num = int("".join(filter(str.isdigit, sw))) if any(c.isdigit() for c in sw) else 0
-                    if sw_num > 0:
+                    try:
+                        sw_num = _normalize_dpid(sw)
                         self.host_locations[mac.lower()] = (sw_num, int(port))
+                    except ValueError as e:
+                        print(f"[Ryu App Warning] Bỏ qua host location do DPID không hợp lệ: {e}")
 
         raw_links = metadata.get("links", [])
         for lk in raw_links:
-            u = lk.get("src")
+            raw_u = lk.get("src")
+            raw_v = lk.get("dst")
             u_port = lk.get("src_port")
-            v = lk.get("dst")
             v_port = lk.get("dst_port")
-            if u and v and u_port and v_port:
-                self.links[(u, v)] = u_port
-                self.links[(v, u)] = v_port
+            if raw_u is not None and raw_v is not None and u_port is not None and v_port is not None:
+                u = _normalize_dpid(raw_u)
+                v = _normalize_dpid(raw_v)
+                self.links[(u, v)] = int(u_port)
+                self.links[(v, u)] = int(v_port)
 
         # ==============================================================================
         # TÍNH TOÁN BĂNG THÔNG THAM CHIẾU (REFERENCE BANDWIDTH) TỰ ĐỘNG
@@ -318,9 +325,40 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 print(err_msg)
                 raise ValueError(err_msg)
 
+            # Đọc và parse thông số delay từ link_profiles (Principle VIII.2 & X)
+            delay_raw = prof.get("delay")
+            if delay_raw is None:
+                err_msg = (
+                    f"[Ryu SDN Controller CRITICAL ERROR] Liên kết Switch s{u} <-> s{v} thiếu thông số 'delay' "
+                    f"trong 'link_profiles' tại {loaded_path}! Hệ thống TỪ CHỐI silent fallback."
+                )
+                print(err_msg)
+                raise ValueError(err_msg)
+
+            delay_val = None
+            if isinstance(delay_raw, (int, float)):
+                delay_val = float(delay_raw)
+            elif isinstance(delay_raw, str):
+                d_clean = delay_raw.lower().replace("ms", "").replace("s", "").strip()
+                try:
+                    delay_val = float(d_clean)
+                    if delay_raw.lower().endswith("s") and not delay_raw.lower().endswith("ms"):
+                        delay_val *= 1000.0
+                except ValueError as e:
+                    print(f"[Ryu App Warning] Lỗi parse delay '{delay_raw}' cho s{u}-s{v}: {e}")
+
+            if delay_val is None or delay_val < 0:
+                err_msg = (
+                    f"[Ryu SDN Controller CRITICAL ERROR] Độ trễ '{delay_raw}' của liên kết s{u} <-> s{v} không hợp lệ! "
+                    "Hệ thống TỪ CHỐI silent fallback."
+                )
+                print(err_msg)
+                raise ValueError(err_msg)
+
             cost = max(1, int(self.reference_bandwidth_mbps / bw_val))
             self.link_costs[(u, v)] = cost
             self.link_capacities[(u, v)] = bw_val
+            self.link_delays[(u, v)] = delay_val
 
         if not self.links or not self.ip_to_mac:
             err_msg = (
@@ -832,7 +870,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     affected_links.append((u, v))
 
             if link_status == "DOWN":
-                # ĐỨT CÁP: Gỡ liên kết khỏi self.links và self.link_costs
+                # ĐỨT CÁP: Gỡ liên kết khỏi self.links, self.link_costs, self.link_capacities, self.link_delays
                 for (u, v) in affected_links:
                     print(f"[SDN Topology Alert] Phát hiện ĐỨT CÁP giữa Switch s{u} và Switch s{v}!")
                     # Xóa cả 2 chiều liên kết khỏi đồ thị định tuyến
@@ -840,11 +878,15 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     self.links.pop((v, u), None)
                     self.link_costs.pop((u, v), None)
                     self.link_costs.pop((v, u), None)
+                    self.link_capacities.pop((u, v), None)
+                    self.link_capacities.pop((v, u), None)
+                    self.link_delays.pop((u, v), None)
+                    self.link_delays.pop((v, u), None)
                     # Xóa các flow đang chạy qua liên kết này và kích hoạt Instant Failover Reroute
                     self.delete_flows_for_link(u, v)
 
             elif link_status == "UP":
-                # KHÔI PHỤC CÁP: Phục hồi lại liên kết vào self.links và self.link_costs
+                # KHÔI PHỤC CÁP: Phục hồi lại liên kết vào self.links, self.link_costs, self.link_capacities, self.link_delays
                 for (u, v) in affected_links:
                     print(f"[SDN Topology Recovery] Cáp giữa Switch s{u} và Switch s{v} đã KHÔI PHỤC thành công!")
                     if (u, v) in self.original_links:
@@ -855,6 +897,14 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                         self.link_costs[(u, v)] = self.original_link_costs[(u, v)]
                     if (v, u) in self.original_link_costs:
                         self.link_costs[(v, u)] = self.original_link_costs[(v, u)]
+                    if (u, v) in self.original_link_capacities:
+                        self.link_capacities[(u, v)] = self.original_link_capacities[(u, v)]
+                    if (v, u) in self.original_link_capacities:
+                        self.link_capacities[(v, u)] = self.original_link_capacities[(v, u)]
+                    if (u, v) in self.original_link_delays:
+                        self.link_delays[(u, v)] = self.original_link_delays[(u, v)]
+                    if (v, u) in self.original_link_delays:
+                        self.link_delays[(v, u)] = self.original_link_delays[(v, u)]
 
                 # TỰ ĐỘNG KHÔI PHỤC TUYẾN CHÍNH (REVERTIVE FAILOVER)
                 # Tái đánh giá các luồng đang chạy: nếu tìm thấy đường mới tốt hơn, xóa flow cũ và chuyển về tuyến tối ưu

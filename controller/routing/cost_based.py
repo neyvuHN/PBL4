@@ -122,8 +122,11 @@ class CostBasedRoutingStrategy(BaseRoutingStrategy):
                 max_util = util
 
             # 2. Delay D_p (Tổng trễ tích lũy trên tuyến)
-            # Nếu context có cấu hình link_delays đọc từ topology_metadata, sử dụng nó
-            delay_ms = link_delays.get((u, v), 1.0)
+            # Đọc động từ link_delays trong topology metadata (Principle VIII.2 & X: No Silent Fallback)
+            delay_ms = link_delays.get((u, v))
+            if delay_ms is None or delay_ms < 0:
+                # Tuyến thiếu cấu hình độ trễ trong metadata sẽ bị loại bỏ ngay lập tức (phạt vô hạn)
+                return float('inf'), 1.0, float('inf'), 1.0
             total_delay_ms += delay_ms
 
             # 3. Packet Loss L_p (Xác suất rớt gói tích lũy)
