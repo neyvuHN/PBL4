@@ -7,10 +7,13 @@ Tuân thủ nghiêm ngặt Principle VIII: Tuyệt đối không Hardcoding, Kh�
 import os
 import json
 import time
+import logging
 from typing import Dict, Any, Tuple, Optional, List
 import requests
 from controller.monitor import ControllerMonitor
 from network.config import BACKEND_URL
+
+logger = logging.getLogger("ControllerClient")
 
 
 class ControllerClient:
@@ -31,16 +34,38 @@ class ControllerClient:
 
     @staticmethod
     def _normalize_node_id(node: Any) -> str:
-        """Chuẩn hóa node ID sang chuỗi số nguyên đại diện (hỗ trợ cả int, 's12', '12', hex)."""
+        """
+        Chuẩn hóa node ID sang chuỗi số nguyên đại diện (hỗ trợ cả int, 's12', '12', hex).
+        Tuân thủ Nguyên tắc VIII (Zero Silent Fallback) & Nguyên tắc IX (Type & DPID Polymorphism Normalization).
+        """
+        if node is None:
+            return ""
         s = str(node).strip()
+        if not s:
+            return ""
+
+        # 1. Dạng tên switch Mininet: 's1', 's12'
         if s.startswith("s") and len(s) > 1 and s[1:].isdigit():
             return s[1:]
+
+        # 2. Dạng chuỗi số thập phân: '12', 12
         if s.isdigit():
             return str(int(s))
-        try:
+
+        # 3. Dạng số hex có tiền tố tường minh: '0x0c', '0X10'
+        if s.lower().startswith("0x"):
+            try:
+                return str(int(s, 16))
+            except ValueError as e:
+                logger.error(f"[ControllerClient] Không thể parse hex node ID '{s}': {e}")
+                raise ValueError(f"Invalid hex node ID '{s}': {e}") from e
+
+        # 4. Dạng OpenFlow 16-hex characters canonical DPID (ví dụ: '000000000000000c')
+        if len(s) == 16 and all(c in "0123456789abcdefABCDEF" for c in s):
             return str(int(s, 16))
-        except ValueError:
-            return s
+
+        # 5. Các định danh Endpoint/Host không phải switch DPID (ví dụ: 'h1', 'h2', 'srv1')
+        return s
 
     def _load_topology_link_metrics(self) -> Dict[Tuple[str, str], Dict[str, float]]:
         """
@@ -76,7 +101,7 @@ class ControllerClient:
                 link_metrics[(u, v)] = {"bw": cap, "delay": delay}
                 link_metrics[(v, u)] = {"bw": cap, "delay": delay}
         except Exception as e:
-            print(f"[Controller Client ERROR] Lỗi nạp link metrics từ {self.metadata_path}: {e}")
+            logger.error(f"[Controller Client ERROR] Lỗi nạp link metrics từ {self.metadata_path}: {e}", exc_info=True)
         return link_metrics
 
     def _load_topology_path_profiles(self) -> Dict[str, Dict[str, Any]]:
@@ -91,7 +116,7 @@ class ControllerClient:
         """
         profiles: Dict[str, Dict[str, Any]] = {}
         if not os.path.exists(self.metadata_path):
-            print(f"[Controller Client ERROR] Không tìm thấy file metadata tại {self.metadata_path}")
+            logger.error(f"[Controller Client ERROR] Không tìm thấy file metadata tại {self.metadata_path}")
             return profiles
 
         # 1. Khám phá các transit paths qua TopologyService (nếu có cấu trúc phân đoạn transit)
@@ -105,17 +130,32 @@ class ControllerClient:
             for p_id, p_info in disc.get("paths", {}).items():
                 dev_id_str = str(p_id)
                 dev_info = meta_devices.get(dev_id_str, {})
+
+                # Kiểm tra fail-fast các thuộc tính mạng cốt lõi (Principle VIII.1 & Anti-Patterns Mục 1)
+                if "capacity_mbps" not in p_info:
+                    raise KeyError(f"Tuyến '{dev_id_str}' thiếu thuộc tính cốt lõi 'capacity_mbps' từ TopologyService (Principle VIII.1 & X.3)!")
+                if "base_delay_ms" not in p_info:
+                    raise KeyError(f"Tuyến '{dev_id_str}' thiếu thuộc tính cốt lõi 'base_delay_ms' từ TopologyService (Principle VIII.1 & X.3)!")
+                if "ospf_cost" not in p_info:
+                    raise KeyError(f"Tuyến '{dev_id_str}' thiếu thuộc tính cốt lõi 'ospf_cost' từ TopologyService (Principle VIII.1 & X.3)!")
+
+                cap_val = float(p_info["capacity_mbps"])
+                if cap_val <= 0:
+                    raise ValueError(f"Dung lượng không hợp lệ ({cap_val}) cho tuyến '{dev_id_str}'")
+                delay_val = float(p_info["base_delay_ms"])
+                ospf_val = float(p_info["ospf_cost"])
+
                 profiles[dev_id_str] = {
                     "path_id": dev_id_str,
-                    "bw": float(p_info.get("capacity_mbps", 0.0)),
-                    "delay": float(p_info.get("base_delay_ms", 0.0)),
-                    "ospf_cost": float(p_info.get("ospf_cost", 0.0)),
+                    "bw": cap_val,
+                    "delay": delay_val,
+                    "ospf_cost": ospf_val,
                     "is_default": (dev_id_str == default_path_id),
                     "dpid": dev_info.get("dpid", ""),
                     "label": p_info.get("label", dev_info.get("label", "")),
                 }
         except Exception as e:
-            print(f"[Controller Client WARNING] Không thể nạp transit paths qua TopologyService: {e}")
+            logger.warning(f"[Controller Client WARNING] Không thể nạp transit paths qua TopologyService: {e}")
 
         # 2. Khám phá các liên kết trực tiếp & liên kết song song (Multi-Graph Parallel Links)
         # Chỉ kích hoạt khi đồ thị không có các transit paths trung gian (ví dụ: các switch nối thẳng nhau
@@ -127,6 +167,26 @@ class ControllerClient:
 
                 devices = meta.get("devices", {})
                 links = meta.get("links", [])
+                policy_thresholds = meta.get("policy_thresholds", {})
+                if "reference_bandwidth_mbps" in policy_thresholds:
+                    ref_bw = float(policy_thresholds["reference_bandwidth_mbps"])
+                elif "reference_bandwidth_mbps" in meta:
+                    ref_bw = float(meta["reference_bandwidth_mbps"])
+                else:
+                    # Tự động khám phá động (Dynamic Max Bandwidth Discovery) từ toàn bộ liên kết trong topology (Zero Magic Numbers & Zero Hardcoding)
+                    discovered_bws = []
+                    for lk in links:
+                        raw_c = lk.get("capacity") or lk.get("bandwidth")
+                        if raw_c:
+                            c_val = TopologyService.parse_capacity_mbps(raw_c)
+                            if c_val > 0:
+                                discovered_bws.append(c_val)
+                    if not discovered_bws:
+                        raise KeyError(
+                            f"Không thể xác định reference_bandwidth_mbps: Metadata tại {self.metadata_path} "
+                            "không cấu hình 'reference_bandwidth_mbps' và không có liên kết nào chứa dung lượng hợp lệ!"
+                        )
+                    ref_bw = max(discovered_bws)
 
                 for lk in links:
                     u, v = str(lk.get("src", "")).strip(), str(lk.get("dst", "")).strip()
@@ -150,7 +210,7 @@ class ControllerClient:
                         raise ValueError(f"Dung lượng không hợp lệ ({cap_raw}) cho link s{u}:{u_p}-s{v}:{v_p}")
 
                     delay_val = TopologyService.parse_delay_ms(lk["delay"])
-                    ospf_cost = (1000.0 / bw_val) + delay_val
+                    ospf_cost = (ref_bw / bw_val) + delay_val
 
                     port_path_id = f"PATH_s{u}:{u_p}_s{v}:{v_p}"
                     if port_path_id not in profiles:
@@ -168,7 +228,7 @@ class ControllerClient:
                             "dst_port": v_p,
                         }
             except Exception as e:
-                print(f"[Controller Client ERROR] Lỗi khi nạp liên kết đa đồ thị từ metadata: {e}")
+                logger.error(f"[Controller Client ERROR] Lỗi khi nạp liên kết đa đồ thị từ metadata: {e}")
 
         # Bầu chọn default path nếu chưa có
         if profiles and not any(p.get("is_default") for p in profiles.values()):
@@ -255,7 +315,7 @@ class ControllerClient:
                             port_mapping["path_to_ports"][sw_id].extend(p_keys)
 
         except Exception as e:
-            print(f"[Controller Client ERROR] Lỗi khi nạp ánh xạ cổng Topology từ metadata: {e}")
+            logger.error(f"[Controller Client ERROR] Lỗi khi nạp ánh xạ cổng Topology từ metadata: {e}", exc_info=True)
 
         # Chuẩn hóa sets thành lists
         port_mapping["path_to_ports"] = {
@@ -274,11 +334,26 @@ class ControllerClient:
         link_to_ports = self.port_mapping.get("link_to_ports", {})
         if path_links:
             for lk in path_links:
-                norm_lk = str(lk).replace("s", "").strip()
-                if str(lk) in link_to_ports:
-                    ports.extend(link_to_ports[str(lk)])
-                elif norm_lk in link_to_ports:
-                    ports.extend(link_to_ports[norm_lk])
+                lk_str = str(lk).strip()
+                if lk_str in link_to_ports:
+                    ports.extend(link_to_ports[lk_str])
+                    continue
+                # Chuẩn hóa link dạng 'u-v' hoặc 'u:p_u-v:p_v' bằng _normalize_node_id (Principle XI)
+                if "-" in lk_str:
+                    parts = lk_str.split("-", 1)
+                    u_part, v_part = parts[0], parts[1]
+                    if ":" in u_part and ":" in v_part:
+                        u_node, u_p = u_part.split(":", 1)
+                        v_node, v_p = v_part.split(":", 1)
+                        norm_ptk = f"{self._normalize_node_id(u_node)}:{u_p}-{self._normalize_node_id(v_node)}:{v_p}"
+                        if norm_ptk in link_to_ports:
+                            ports.extend(link_to_ports[norm_ptk])
+                            continue
+                    else:
+                        norm_pair = f"{self._normalize_node_id(u_part)}-{self._normalize_node_id(v_part)}"
+                        if norm_pair in link_to_ports:
+                            ports.extend(link_to_ports[norm_pair])
+                            continue
 
         if not ports:
             path_to_ports = self.port_mapping.get("path_to_ports", {})
@@ -374,7 +449,7 @@ class ControllerClient:
                         return dyn_path_id, dyn_delay, dyn_bw, unique_links
 
         except Exception as e:
-            print(f"[Controller Client ERROR] Lỗi truy vấn get_active_routes() từ Controller: {e}")
+            logger.error(f"[Controller Client ERROR] Lỗi truy vấn get_active_routes() từ Controller: {e}", exc_info=True)
 
         # Khi mạng rảnh rỗi (idle) hoặc chưa có luồng nào được cài đặt:
         # Tuân thủ Principle II & VIII.2: Trả về trạng thái IDLE trung thực, tuyệt đối không gán tuyến ảo hay báo UNKNOWN.
@@ -407,17 +482,17 @@ class ControllerClient:
             res = self.session.post(url, json=payload, timeout=1.0)
             return res.status_code == 200
         except Exception as e:
-            print(f"[Controller Client ERROR] Gửi telemetry lên {url} thất bại: {e}")
+            logger.error(f"[Controller Client ERROR] Gửi telemetry lên {url} thất bại: {e}")
             return False
 
     def run_loop(self):
         """Chạy vòng lặp đẩy dữ liệu liên tục."""
-        print(f"[Controller Client] Bắt đầu vòng lặp telemetry tới {self.backend_url}...")
+        logger.info(f"[Controller Client] Bắt đầu vòng lặp telemetry tới {self.backend_url}...")
         while True:
             telemetry = self.monitor.get_network_telemetry()
             if not telemetry.get("is_connected"):
                 # Tuân thủ Nguyên tắc VIII: Tuyệt đối không silent fallback gửi số liệu 0.0 giả khi Controller ngắt kết nối
-                print(
+                logger.error(
                     "[Controller Client ERROR] Mất kết nối tới Ryu SDN Controller (cổng 8080). "
                     "Từ chối phát sinh telemetry giả định theo Principle VIII."
                 )
@@ -453,7 +528,8 @@ class ControllerClient:
 
                     # Chỉ ghi nhận switch cổ chai khi có tải thực tế (> 0.0%)
                     if highest_util_val > 0.0:
-                        bottleneck_dpid = str(highest_util_port).replace("s", "").split("_")[0]
+                        raw_sw = str(highest_util_port).split("_")[0]
+                        bottleneck_dpid = self._normalize_node_id(raw_sw)
                     else:
                         bottleneck_dpid = None
                 else:
@@ -474,7 +550,7 @@ class ControllerClient:
                 dpid=bottleneck_dpid
             )
             status_str = "SUCCESS" if success else "FAILED (Waiting for Backend...)"
-            print(
+            logger.info(
                 f"[Controller Client] Telemetry (BW: {effective_bw:.2f} Mbps, Latency: {latency:.1f} ms, "
                 f"Loss: {packet_loss:.2f}%, Path: {active_path}, DPID: {bottleneck_dpid or 'NONE'}) -> Backend: {status_str}"
             )

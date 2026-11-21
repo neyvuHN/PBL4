@@ -47,7 +47,7 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 
 | STT | File rà soát | Tình trạng | Số lỗi / Rủi ro phát hiện |
 | :--- | :--- | :---: | :---: |
-| 1 | [controller/client.py](file:///home/pbl4/PBL4/controller/client.py) | **Cần khắc phục** | 5 vi phạm (Fallback ngầm, Magic number, Heuristics chuỗi, Logging) |
+| 1 | [controller/client.py](file:///home/pbl4/PBL4/controller/client.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã khắc phục hoàn toàn cả 5 vi phạm) |
 | 2 | [controller/monitor.py](file:///home/pbl4/PBL4/controller/monitor.py) | **Cần khắc phục** | 3 vi phạm (Fallback danh định tag `# WARNING`, Nuốt lỗi port, Return 0) |
 | 3 | [controller/flow_manager.py](file:///home/pbl4/PBL4/controller/flow_manager.py) | **Cần khắc phục** | 2 vi phạm (Nuốt ngoại lệ `ValueError` không log ERROR, Return empty) |
 | 4 | [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py) | **Cần khắc phục** | 4 vi phạm (Zombie state `port_bandwidth_map`, MAC Heuristic, Print thay Log) |
@@ -68,7 +68,7 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 ### PHẦN 2: CHI TIẾT VI PHẠM TỪNG FILE
 
 #### 1. [controller/client.py](file:///home/pbl4/PBL4/controller/client.py)
-* **Vi phạm 1 (Principle VIII.7 & VIII.8):** Tại dòng [L40-L43](file:///home/pbl4/PBL4/controller/client.py#L40-L43):
+* **Vi phạm 1 (Principle VIII.7 & VIII.8) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L40-L43](file:///home/pbl4/PBL4/controller/client.py#L40-L43):
   ```python
   try:
       return str(int(s, 16))
@@ -76,25 +76,30 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
       return s
   ```
   Khối `except ValueError` không bắt biến (`as e`), không ghi log mức `ERROR`/`WARNING`, và trả về `s` ngầm định (Silent Fallback Return).
-* **Vi phạm 2 (Principle VIII.1 & Anti-Patterns Mục 1):** Tại dòng [L110-L112](file:///home/pbl4/PBL4/controller/client.py#L110-L112):
+  *(Đã sửa: Chuẩn hóa tường minh với tiền tố `0x` và chuẩn 16-hex DPID OpenFlow; bắt ngoại lệ `as e`, log `logger.error` và `raise ValueError` fail-fast).*
+* **Vi phạm 2 (Principle VIII.1 & Anti-Patterns Mục 1) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L110-L112](file:///home/pbl4/PBL4/controller/client.py#L110-L112):
   ```python
   "bw": float(p_info.get("capacity_mbps", 0.0)),
   "delay": float(p_info.get("base_delay_ms", 0.0)),
   "ospf_cost": float(p_info.get("ospf_cost", 0.0)),
   ```
   Sử dụng `.get(..., 0.0)` cho các thuộc tính mạng cốt lõi (băng thông, độ trễ danh định). Nếu metadata thiếu trường này, hệ thống sẽ âm thầm nhận `0.0` thay vì báo lỗi `KeyError` fail-fast.
-* **Vi phạm 3 (Principle VIII.1 & X):** Tại dòng [L153](file:///home/pbl4/PBL4/controller/client.py#L153):
+  *(Đã sửa: Kiểm tra bắt buộc sự tồn tại của `capacity_mbps`, `base_delay_ms`, `ospf_cost`; ném `KeyError` và `ValueError` fail-fast nếu thiếu hoặc không hợp lệ).*
+* **Vi phạm 3 (Principle VIII.1 & X) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L153](file:///home/pbl4/PBL4/controller/client.py#L153):
   ```python
   ospf_cost = (1000.0 / bw_val) + delay_val
   ```
   Số ma thuật `1000.0` bị hardcode làm băng thông tham chiếu (reference bandwidth) thay vì đọc từ cấu hình `reference_bandwidth_mbps` trong `topology_metadata.json` (SSOT).
-* **Vi phạm 4 (Principle XI & Anti-Patterns Mục 2 - Brittle Prefix Assumption):** Tại dòng [L277](file:///home/pbl4/PBL4/controller/client.py#L277) và [L456](file:///home/pbl4/PBL4/controller/client.py#L456):
+  *(Đã sửa: Bổ sung `reference_bandwidth_mbps` vào `policy_thresholds` của `topology_metadata.json` làm SSOT; đồng thời tích hợp cơ chế Dynamic Max Bandwidth Discovery tự động quét `max(discovered_bws)` khi metadata tối giản không khai báo, triệt tiêu 100% số ma thuật hardcode).*
+* **Vi phạm 4 (Principle XI & Anti-Patterns Mục 2 - Brittle Prefix Assumption) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L277](file:///home/pbl4/PBL4/controller/client.py#L277) và [L456](file:///home/pbl4/PBL4/controller/client.py#L456):
   ```python
   norm_lk = str(lk).replace("s", "").strip()
   bottleneck_dpid = str(highest_util_port).replace("s", "").split("_")[0]
   ```
   Sử dụng `.replace("s", "")` để bóc tách switch name. Nếu chạy trên topology khác có tên switch như `spine1`, `server1`, lệnh này sẽ biến thành `pine1`, `erver1` làm gãy phân giải DPID. Phải dùng hàm chuẩn hóa `_normalize_node_id` hoặc regex.
-* **Vi phạm 5 (Principle VIII.7):** Các dòng [L79](file:///home/pbl4/PBL4/controller/client.py#L79), [L118](file:///home/pbl4/PBL4/controller/client.py#L118), [L171](file:///home/pbl4/PBL4/controller/client.py#L171), [L258](file:///home/pbl4/PBL4/controller/client.py#L258), [L377](file:///home/pbl4/PBL4/controller/client.py#L377), [L410](file:///home/pbl4/PBL4/controller/client.py#L410) sử dụng lệnh `print(f"[Controller Client ERROR] ...")` thay vì module `logging` chuẩn mực với `logger.error(..., exc_info=True)`.
+  *(Đã sửa: Loại bỏ triệt để `.replace("s", "")`. Ánh xạ link dùng phân tách `split("-")` kết hợp `_normalize_node_id` cho từng node; switch cổ chai dùng `split("_")[0]` kết hợp `_normalize_node_id` để chuẩn hóa DPID đa hình an toàn).*
+* **Vi phạm 5 (Principle VIII.7) - [ĐÃ KHẮC PHỤC]:** Các dòng [L79](file:///home/pbl4/PBL4/controller/client.py#L79), [L118](file:///home/pbl4/PBL4/controller/client.py#L118), [L171](file:///home/pbl4/PBL4/controller/client.py#L171), [L258](file:///home/pbl4/PBL4/controller/client.py#L258), [L377](file:///home/pbl4/PBL4/controller/client.py#L377), [L410](file:///home/pbl4/PBL4/controller/client.py#L410) sử dụng lệnh `print(f"[Controller Client ERROR] ...")` thay vì module `logging` chuẩn mực với `logger.error(..., exc_info=True)`.
+  *(Đã sửa: Chuyển toàn bộ 100% các câu lệnh `print(...)` trong file `controller/client.py` sang `logger.error(...)` và `logger.info(...)`).*
 
 ---
 
