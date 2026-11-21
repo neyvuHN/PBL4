@@ -259,12 +259,12 @@ Nó thấy đi tiếp qua WAN2 thì $Cost$ sẽ cực kỳ cao. Controller sẽ 
 
 **ĐÃ ĐƯỢC TRIỂN KHAI VÀ CHẠY THỰC TẾ 100% TRONG DỰ ÁN RỒI!**
 
-Trong mã nguồn, logic này nằm ở Controller chính: `controller/ryu_app_strategy.py` (dùng cho target `make case-2` trong Makefile).
+Trong mã nguồn, logic này nằm ở Controller chính: `controller/ryu_app.py` (dùng cho target `make case-2` trong Makefile).
 
 Chi tiết 3 khối mã nguồn thực tế:
 
 #### 1. Code phát hiện và "chỉ mặt điểm tên" luồng lớn nhất (Elephant Flow):
-Nằm ở dòng [719 - 727](controller/ryu_app_strategy.py#L719-L727):
+Nằm ở hàm `_inspect_bottlenecks_and_reroute` trong [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py):
 ```python
 # 1. Sắp xếp tất cả các flow đang chạy trên link theo bitrate giảm dần:
 flows.sort(key=lambda item: (item['bitrate_mbps'], item['byte_count']), reverse=True)
@@ -278,7 +278,7 @@ self._reroute_elephant_flow(u, v, out_port, elephant)
 ```
 
 #### 2. Code tính toán tuyến mới bằng thuật toán `CostBasedRoutingStrategy`:
-Nằm ở dòng [754 - 765](controller/ryu_app_strategy.py#L754-L765):
+Nằm ở hàm `_reroute_elephant_flow` trong [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py):
 ```python
 # Gọi module Cost-Based Routing để tính đường có Cost thấp nhất tránh link nghẽn:
 from controller.routing.cost_based import CostBasedRoutingStrategy
@@ -291,7 +291,7 @@ print(f"                     Giữ nguyên toàn bộ các luồng nhỏ (Mice F
 ```
 
 #### 3. Code cài đặt luật OpenFlow đè lên riêng luồng voi:
-Nằm ở dòng [767 - 800](controller/ryu_app_strategy.py#L767-L800):
+Nằm ở [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py):
 ```python
 # Khớp đích danh 5-tuple hoặc IP nguồn và IP đích của luồng voi:
 match_kwargs = {

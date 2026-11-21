@@ -70,6 +70,63 @@ class TestBaseline1LeastLoadedController(unittest.TestCase):
         best_path = self.controller.find_path(12, 7)
         self.assertEqual(best_path, [12, 17, 7])
 
+    def test_06_update_port_bandwidth_map_polymorphic(self):
+        """Kiểm tra cập nhật port_bandwidth_map qua hàm update_port_bandwidth_map với key đa hình."""
+        self.controller.port_bandwidth_map.clear()
+        self.controller.update_port_bandwidth_map({(12, 3): 25.0})
+        self.assertEqual(self.controller.port_bandwidth_map.get((12, 3)), 25.0)
+        self.assertEqual(self.controller.port_bandwidth_map.get("12_3"), 25.0)
+        self.assertEqual(self.controller.port_bandwidth_map.get("s12_3"), 25.0)
+
+        # Cập nhật bằng key chuỗi 's12_4'
+        self.controller.update_port_bandwidth_map({"s12_4": 15.5})
+        self.assertEqual(self.controller.port_bandwidth_map.get((12, 4)), 15.5)
+        self.assertEqual(self.controller.port_bandwidth_map.get("12_4"), 15.5)
+        self.assertEqual(self.controller.port_bandwidth_map.get("s12_4"), 15.5)
+
+    def test_07_port_stats_reply_handler_bandwidth_calculation(self):
+        """Kiểm tra tính toán thông lượng thực tế từ EventOFPPortStatsReply."""
+        from unittest.mock import MagicMock
+        import time
+
+        mock_dp = MagicMock()
+        mock_dp.id = 12
+
+        mock_stat1 = MagicMock()
+        mock_stat1.port_no = 3
+        mock_stat1.rx_bytes = 1000000
+        mock_stat1.tx_bytes = 2000000
+
+        mock_ev1 = MagicMock()
+        mock_ev1.msg.datapath = mock_dp
+        mock_ev1.msg.body = [mock_stat1]
+
+        # Lần 1: Khởi tạo mốc byte ban đầu
+        self.controller._port_stats_reply_handler(mock_ev1)
+        self.assertIn((12, 3), self.controller._prev_port_stats)
+
+        # Lần 2: Sau 1.0 giây, truyền thêm 1,250,000 bytes (tương đương 10.0 Mbps tx)
+        time.sleep(0.1)  # Đảm bảo dt > 0
+        mock_stat2 = MagicMock()
+        mock_stat2.port_no = 3
+        mock_stat2.rx_bytes = 1000000
+        # Giả lập prev_time lùi 1.0 giây để kiểm tra chính xác công thức Mbps
+        prev_rx, prev_tx, prev_t = self.controller._prev_port_stats[(12, 3)]
+        self.controller._prev_port_stats[(12, 3)] = (prev_rx, prev_tx, time.time() - 1.0)
+        mock_stat2.tx_bytes = 2000000 + 1250000  # 1.25 MB * 8 = 10.0 Mb trong 1.0s
+
+        mock_ev2 = MagicMock()
+        mock_ev2.msg.datapath = mock_dp
+        mock_ev2.msg.body = [mock_stat2]
+
+        self.controller._port_stats_reply_handler(mock_ev2)
+
+        # Kiểm tra port_bandwidth_map được cập nhật tự động
+        bw = self.controller.port_bandwidth_map.get((12, 3))
+        self.assertIsNotNone(bw)
+        self.assertAlmostEqual(bw, 10.0, delta=0.5)
+        self.assertAlmostEqual(self.controller.port_bandwidth_map.get("s12_3"), 10.0, delta=0.5)
+
 
 if __name__ == "__main__":
     unittest.main()

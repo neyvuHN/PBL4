@@ -13,7 +13,7 @@ flowchart TD
     subgraph T1["TẦNG 1: Mininet & SDN Control Plane"]
         MN["Mininet Hosts (iperf3, ping)<br/><i>network/topo_v1.py</i><br/><i>network/traffic_generator.py</i>"]
         OVS["OpenFlow OVS Switches (s1 - s17)<br/><i>Kernel TCLink & OVS Queues</i>"]
-        RYU["Ryu SDN Controller (:8080)<br/><i>controller/ryu_app.py</i><br/><i>controller/ryu_app_strategy.py</i>"]
+        RYU["Ryu SDN Controller (:8080)<br/><i>controller/ryu_app.py</i>"]
         MON["Controller Monitor & Client<br/><i>controller/monitor.py</i><br/><i>controller/client.py</i>"]
         FM["Flow Manager (Flow Mod REST)<br/><i>controller/flow_manager.py</i>"]
         
@@ -173,11 +173,8 @@ Nơi sinh tải thực, chuyển tiếp gói tin thực trên Switch OpenFlow, �
 * [controller/flow_manager.py](file:///home/pbl4/PBL4/controller/flow_manager.py)  
   * **Vai trò:** Đẩy Flow Mod rule (chuyển tuyến WAN, QoS) xuống switch qua Ryu REST API.
   * **Dạng rủi ro:** Hardcode `match_fields = {"in_port": 1}` mặc định; cần kiểm tra báo lỗi trung thực khi lệnh flow mod thất bại.
-* [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py)  
-  * **Vai trò:** Ứng dụng điều khiển SDN chính chạy trên ryu-manager (LLDP discovery, ARP learning, packet-in handling).
-  * **Dạng rủi ro:** Rà soát xem có switch port nào bị hardcode hoặc flow path nào bị ép cứng bỏ qua thuật toán động.
-* [controller/ryu_app_strategy.py](file:///home/pbl4/PBL4/controller/ryu_app_strategy.py)  
-  * **Vai trò:** Phiên bản nâng cao áp dụng Strategy Pattern cho phép chuyển đổi linh hoạt các giải thuật định tuyến.
+* [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py) *(Hợp nhất duy nhất toàn bộ logic SDN Controller & Strategy Pattern, đã dọn sạch ryu_app_strategy.py cũ)*
+  * **Vai trò:** Ứng dụng điều khiển SDN chính chạy trên ryu-manager (LLDP discovery, ARP learning, packet-in handling, Dynamic Strategy Routing).
 * [controller/baseline_controller.py](file:///home/pbl4/PBL4/controller/baseline_controller.py) & [controller/baseline_least_loaded_controller.py](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py)  
   * **Vai trò:** Controller đối chứng Baseline 0 (Dijkstra/OSPF) và Baseline 1 (Least-Loaded Dynamic).
 * [controller/routing/base.py](file:///home/pbl4/PBL4/controller/routing/base.py), [dijkstra.py](file:///home/pbl4/PBL4/controller/routing/dijkstra.py), [least_loaded.py](file:///home/pbl4/PBL4/controller/routing/least_loaded.py)  

@@ -51,9 +51,9 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 | 2 | [controller/monitor.py](file:///home/pbl4/PBL4/controller/monitor.py) | **Cần khắc phục** | 3 vi phạm (Fallback danh định tag `# WARNING`, Nuốt lỗi port, Return 0) |
 | 3 | [controller/flow_manager.py](file:///home/pbl4/PBL4/controller/flow_manager.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã khắc phục hoàn toàn cả 2 vi phạm) |
 | 4 | [controller/ryu_app.py](file:///home/pbl4/PBL4/controller/ryu_app.py) | **Cần khắc phục** | 4 vi phạm (Zombie state `port_bandwidth_map`, MAC Heuristic, Print thay Log) |
-| 5 | `controller/ryu_app_strategy.py` | **FILE KHÔNG TỒN TẠI** | Vi phạm Nguyên tắc XII (Dead Code / Lingering Reference) |
-| 6 | [controller/baseline_controller.py](file:///home/pbl4/PBL4/controller/baseline_controller.py) | **Cần khắc phục** | 3 vi phạm (Docstring tham chiếu file đã xóa, Hardcode path comment, Print) |
-| 7 | [controller/baseline_least_loaded_controller.py](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py) | **LỖI KIẾN TRÚC NGHIÊM TRỌNG** | 2 vi phạm (`port_bandwidth_map` bị rỗng vĩnh viễn, giải thuật bị mù tải) |
+| 5 | `controller/ryu_app_strategy.py` | **ĐÃ DỌN DẸP** | 0 vi phạm (Đã dọn dẹp sạch toàn bộ docstring và tài liệu tham chiếu) |
+| 6 | [controller/baseline_controller.py](file:///home/pbl4/PBL4/controller/baseline_controller.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã khắc phục hoàn toàn cả 3 vi phạm) |
+| 7 | [controller/baseline_least_loaded_controller.py](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã khắc phục hoàn toàn cả 2 vi phạm) |
 | 8 | [controller/routing/base.py](file:///home/pbl4/PBL4/controller/routing/base.py) | **Cần khắc phục** | 1 vi phạm (Silent return 0.0 khi metric_map rỗng) |
 | 9 | [controller/routing/dijkstra.py](file:///home/pbl4/PBL4/controller/routing/dijkstra.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã fail-fast bằng `KeyError` đúng chuẩn) |
 | 10 | [controller/routing/least_loaded.py](file:///home/pbl4/PBL4/controller/routing/least_loaded.py) | **Cần khắc phục** | 2 vi phạm (Dùng `dict.get` fallback cost 1, Silent return `inf`) |
@@ -147,29 +147,39 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 
 ---
 
-#### 5. `controller/ryu_app_strategy.py`
-* **Vi phạm (Principle XII - Dead Code / Ghost Reference):**
-  File này được liệt kê trong danh sách kiểm kê [inventory L179](file:///home/pbl4/PBL4/docs/Các%20file%20liên%20quan%20đến:%20data_flow_review_inventory%20(nhằm%20fix%20lỗi%20hard).md#L179) và được docstring của `baseline_controller.py` nhắc đến, nhưng **hoàn toàn không tồn tại trên ổ đĩa** (đã bị xóa/gộp vào `ryu_app.py`). Cần dọn dẹp các tài liệu và docstring tham chiếu đến nó.
+#### 5. `controller/ryu_app_strategy.py` (done)
+* **Vi phạm (Principle XII - Dead Code / Ghost Reference) - [ĐÃ DỌN DẸP / KHẮC PHỤC]:**
+  File này từng được liệt kê trong danh sách kiểm kê [inventory L179](file:///home/pbl4/PBL4/docs/Các%20file%20liên%20quan%20đến:%20data_flow_review_inventory%20(nhằm%20fix%20lỗi%20hard).md#L179) và được docstring của `baseline_controller.py` nhắc đến, nhưng **hoàn toàn không tồn tại trên ổ đĩa** (đã được dọn dẹp/hợp nhất duy nhất vào `ryu_app.py`).
+  *(Đã sửa: Dọn dẹp sạch toàn bộ docstring trong `controller/baseline_controller.py` và toàn bộ các tài liệu `MININET_LIVE_EXPERIMENT_GUIDE.md`, `ORCHESTRATION_EVALUATION_METRICS.md`, `Thắc mắc và giải đáp.md`, `PLAN_BASELINE2_...` để chỉ tham chiếu duy nhất tới `controller/ryu_app.py`).*
 
 ---
 
-#### 6. [controller/baseline_controller.py](file:///home/pbl4/PBL4/controller/baseline_controller.py)
-* **Vi phạm 1 (Principle XII - Lingering Deprecated Reference):** Tại dòng [L7](file:///home/pbl4/PBL4/controller/baseline_controller.py#L7):
+#### 6. [controller/baseline_controller.py](file:///home/pbl4/PBL4/controller/baseline_controller.py) (done)
+* **Vi phạm 1 (Principle XII - Lingering Deprecated Reference) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L7](file:///home/pbl4/PBL4/controller/baseline_controller.py#L7):
   Docstring ghi: `1. Kế thừa trực tiếp từ AutonomousSdnController (ryu_app_strategy.py)` trong khi thực tế import từ `controller.ryu_app`.
-* **Vi phạm 2 (Principle XI.2 & Anti-Patterns Mục 2):** Tại dòng [L46](file:///home/pbl4/PBL4/controller/baseline_controller.py#L46):
+  *(Đã sửa: Cập nhật docstring thành `1. Kế thừa trực tiếp từ AutonomousSdnController (controller/ryu_app.py)`).*
+* **Vi phạm 2 (Principle XI.2 & Anti-Patterns Mục 2) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L46](file:///home/pbl4/PBL4/controller/baseline_controller.py#L46):
   Docstring ghi: `Đường đi cố định luôn ưu tiên tuyến có chi phí OSPF nhỏ nhất (WAN2 - s16)`. Đây là tàn dư tư duy hardcode nhãn WAN và switch cụ thể (`WAN2 - s16`) trong phần diễn giải.
-* **Vi phạm 3 (Principle VIII.7):** Dòng [L49](file:///home/pbl4/PBL4/controller/baseline_controller.py#L49) và [L57](file:///home/pbl4/PBL4/controller/baseline_controller.py#L57) sử dụng `print()` thay vì `logging`.
+  *(Đã sửa: Viết lại docstring theo lý thuyết đồ thị tổng quát: `Tìm đường đi ngắn nhất dựa trên tổng chi phí OSPF Cost tối ưu trên đồ thị mạng`, triệt tiêu hoàn toàn nhãn WAN/switch cứng).*
+* **Vi phạm 3 (Principle VIII.7) - [ĐÃ KHẮC PHỤC]:** Dòng [L49](file:///home/pbl4/PBL4/controller/baseline_controller.py#L49) và [L57](file:///home/pbl4/PBL4/controller/baseline_controller.py#L57) sử dụng `print()` thay vì `logging`.
+  *(Đã sửa: Chuyển toàn bộ 100% các câu lệnh `print(...)` trong file `controller/baseline_controller.py` sang `logger.info(...)` và `logger.error(...)`).*
 
 ---
 
 #### 7. [controller/baseline_least_loaded_controller.py](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py)
-* **Vi phạm 1 (Principle IX, XII & VIII.3 - LỖI KIẾN TRÚC NGHIÊM TRỌNG):** Tại dòng [L39](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L39):
+* **Vi phạm 1 (Principle IX, XII & VIII.3 - LỖI KIẾN TRÚC NGHIÊM TRỌNG) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L39](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L39):
   ```python
   self.port_bandwidth_map: Dict[Tuple[int, int], float] = {}
   ```
   Biến `self.port_bandwidth_map` được khai báo nhưng **không hề có bất kỳ tiến trình ngầm (thread/hub worker) nào trong Ryu cập nhật dữ liệu cho nó**. Dữ liệu port stats chỉ được thu thập bên ngoài bởi `ControllerMonitor` (tiến trình riêng biệt).
   * **Hậu quả:** Khi `find_path()` chạy, `port_bw_map` luôn luôn rỗng (`{}`). Hàm `evaluate_path()` trong `least_loaded.py` luôn tính ra `util = 0.0` cho mọi cổng và mọi tuyến. **Bộ điều khiển Baseline 1 hoàn toàn bị "mù tải"**, luôn hòa điểm tải ở mức 0% và thoái hóa thành so sánh số bước nhảy tĩnh, làm sai lệch hoàn toàn kết quả Golden Benchmark!
-* **Vi phạm 2 (Principle VIII.7):** Sử dụng `print()` thay vì `logging`.
+  * *(Đã sửa: Triển khai toàn diện bộ máy thu thập OpenFlow Port Stats thời gian thực trong Ryu:
+    1. Khởi chạy Greenlet `_monitor_port_stats_loop()` (chu kỳ 1.0s) tự động gửi `OFPPortStatsRequest` đến toàn bộ switch đang kết nối qua `hub.spawn()`.
+    2. Đăng ký xử lý sự kiện `@set_ev_cls(ofp_event.EventOFPPortStatsReply, MAIN_DISPATCHER)` để tính toán thông lượng thực tế `port_mbps = max(rx_mbps, tx_mbps)` qua độ lệch byte `delta_bytes` và khoảng thời gian `dt`, cập nhật trực tiếp vào `self.port_bandwidth_map`.
+    3. Cung cấp hàm `update_port_bandwidth_map(bw_map, monitor)` hỗ trợ đồng bộ đa hình key (tuple, string) cho Telemetry Layer ngoài `ControllerMonitor` và bộ test benchmark.
+    4. Cảnh báo tường minh `logger.warning` khi `port_bandwidth_map` rỗng, chấm dứt việc mù tải âm thầm).*
+* **Vi phạm 2 (Principle VIII.7) - [ĐÃ KHẮC PHỤC]:** Sử dụng `print()` thay vì `logging`.
+  * *(Đã sửa: Thay thế 100% các câu lệnh `print(...)` trong `__init__`, `find_path()`, `_monitor_port_stats_loop()`, và `__main__` sang module logging chuẩn với logger `Baseline1LeastLoadedController`).*
 
 ---
 

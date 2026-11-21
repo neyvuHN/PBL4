@@ -3,7 +3,7 @@
 **Dự án:** PBL4 — SDN AI Network Orchestrator  
 **Phạm vi:** Module Điều phối Lưu lượng (Traffic Orchestration Engine)  
 **Tham chiếu mã nguồn:**  
-- [`controller/ryu_app_strategy.py`](../controller/ryu_app_strategy.py) — Orchestration Engine (Elephant Flow Rerouting, Failover)  
+- [`controller/ryu_app.py`](../controller/ryu_app.py) — Orchestration Engine (Elephant Flow Rerouting, Failover)  
 - [`controller/routing/dijkstra.py`](../controller/routing/dijkstra.py) — Baseline 0: Static Dijkstra OSPF Cost  
 - [`controller/routing/least_loaded.py`](../controller/routing/least_loaded.py) — Baseline 1: Least-Loaded (Min Max Utilization)  
 - [`controller/routing/cost_based.py`](../controller/routing/cost_based.py) — Proposed: Cost-Based Multi-Objective $Cost(p) = \alpha U_p + \beta D_p + \gamma L_p$  

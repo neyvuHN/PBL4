@@ -135,7 +135,7 @@ flowchart TD
   - Cập nhật `controller/routing/__init__.py` để expose `CostBasedRoutingStrategy`.
 
 ### Giai đoạn 2: Hiện thực hóa Cơ chế Bẻ Luồng Thông Minh (Selective Flow Rerouting)
-- [ ] **Mở rộng `controller/ryu_app_strategy.py`:**
+- [ ] **Mở rộng `controller/ryu_app.py`:**
   - Bổ sung luồng kiểm tra định kỳ (Periodic Bottleneck Inspector / Congestion Handler):
     - Quét toàn bộ 27 liên kết mạng.
     - Nhận diện liên kết vượt ngưỡng an toàn ($Utilization \ge 80\%$).

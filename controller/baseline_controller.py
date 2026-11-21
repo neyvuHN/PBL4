@@ -3,7 +3,7 @@
 PBL4 - Baseline 0: Static Dijkstra (OSPF-like) SDN Controller
 ================================================================================
 Bộ điều khiển đối chứng mạng truyền thống (Baseline 0):
-1. Kế thừa trực tiếp từ AutonomousSdnController (ryu_app_strategy.py).
+1. Kế thừa trực tiếp từ AutonomousSdnController (controller/ryu_app.py).
 2. Tái sử dụng bảng ARP Proxy động, vị trí host, ma trận liên kết giữa các Switch.
 3. Sử dụng Strategy Pattern qua DijkstraRoutingStrategy (controller/routing/dijkstra.py).
    - Triệt tiêu 100% trùng lặp mã nguồn (Clean Architecture - DRY Principle).
@@ -14,9 +14,12 @@ Bộ điều khiển đối chứng mạng truyền thống (Baseline 0):
 ================================================================================
 """
 
+import logging
 from typing import List, Optional
 from controller.ryu_app import AutonomousSdnController
 from controller.routing.dijkstra import DijkstraRoutingStrategy
+
+logger = logging.getLogger("Baseline0Controller")
 
 
 class Baseline0DijkstraController(AutonomousSdnController):
@@ -30,7 +33,7 @@ class Baseline0DijkstraController(AutonomousSdnController):
         # Thiết lập chiến lược Dijkstra tĩnh OSPF
         kwargs['routing_strategy'] = DijkstraRoutingStrategy()
         super(Baseline0DijkstraController, self).__init__(*args, **kwargs)
-        print(
+        logger.info(
             f"[Baseline 0 Controller] Khởi tạo thành công! "
             f"Kế thừa {len(self.link_costs)} liên kết OSPF Cost tĩnh từ topology_metadata.json "
             f"(Reference BW: {self.reference_bandwidth_mbps} Mbps). "
@@ -40,7 +43,7 @@ class Baseline0DijkstraController(AutonomousSdnController):
     def find_path(self, src_dpid: int, dst_dpid: int) -> Optional[List[int]]:
         """
         Ủy quyền tìm đường trực tiếp cho DijkstraRoutingStrategy:
-        Đường đi cố định luôn ưu tiên tuyến có chi phí OSPF nhỏ nhất (WAN2 - s16).
+        Tìm đường đi ngắn nhất dựa trên tổng chi phí OSPF Cost tối ưu trên đồ thị mạng.
         """
         path = self.routing_strategy.calculate_path(src_dpid, dst_dpid, context=self)
         if path:
@@ -51,12 +54,12 @@ class Baseline0DijkstraController(AutonomousSdnController):
                 if link_pair not in self.link_costs:
                     raise KeyError(f"Thiếu link cost cho cặp nút {link_pair} trong link_costs (Principle VIII.2 & X.3)!")
                 total_cost += self.link_costs[link_pair]
-            print(f"[Baseline 0 Static Dijkstra] Tuyến tĩnh s{src_dpid} -> s{dst_dpid}: {path} (Tổng Cost: {total_cost})")
+            logger.info(f"[Baseline 0 Static Dijkstra] Tuyến tĩnh s{src_dpid} -> s{dst_dpid}: {path} (Tổng Cost: {total_cost})")
         else:
-            print(f"[Baseline 0 ERROR] Không tìm thấy tuyến đường giữa s{src_dpid} và s{dst_dpid}")
+            logger.error(f"[Baseline 0 ERROR] Không tìm thấy tuyến đường giữa s{src_dpid} và s{dst_dpid}")
         return path
 
 
 if __name__ == "__main__":
-    print("[Baseline 0 Main] Chạy bộ điều khiển đối chứng qua lệnh:")
-    print("ryu-manager controller/baseline_controller.py ryu.app.ofctl_rest ryu.app.rest_topology")
+    logger.info("[Baseline 0 Main] Chạy bộ điều khiển đối chứng qua lệnh:")
+    logger.info("ryu-manager controller/baseline_controller.py ryu.app.ofctl_rest ryu.app.rest_topology")

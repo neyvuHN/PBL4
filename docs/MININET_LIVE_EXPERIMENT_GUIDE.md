@@ -126,7 +126,7 @@ source .venv/bin/activate
   ```bash
   cd ~/PBL4
   source .venv/bin/activate
-  ROUTING_STRATEGY=cost_based ryu-manager controller/ryu_app_strategy.py
+  ROUTING_STRATEGY=cost_based ryu-manager controller/ryu_app.py
   ```
   *(Log báo: `[Traffic Orchestrator] Luồng giám sát định kỳ khởi chạy (Chu kỳ: 2.0s, Ngưỡng nghẽn: 80%)...`)*
 
