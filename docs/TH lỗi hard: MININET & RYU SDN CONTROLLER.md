@@ -951,7 +951,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Hậu quả: Khi chạy thực tế trên Mininet, cả 2 giải thuật này đều không khớp key và trả về mặc định `0.0`. Cả Least-Loaded và Cost-Based đều bị "mù" trước tình trạng nghẽn băng thông và mất gói trên mạng thật.
 * **Phương án khắc phục:** Định nghĩa phương thức chuẩn hóa đa hình `get_port_metric(metric_map, dpid, port_no)` dùng chung tại lớp cha `BaseRoutingStrategy` (`controller/routing/base.py`) để hỗ trợ tra cứu cả tuple `(dpid, port_no)` lẫn chuỗi `f"{dpid}_{port_no}"` và `f"s{dpid}_{port_no}"`. Cả 2 lớp con tái sử dụng từ lớp cha.
 
-##### 8.3. Vi phạm Principle VIII.1 & XI: Hardcode Magic Number `ref_max_delay_ms = 50.0` Gây Méo Hàm Mục Tiêu Khi Thay Đổi Topology [NEW] (done)
+##### 8.3. Vi phạm Principle VIII.1 & XI: Hardcode Magic Number `ref_max_delay_ms = 50.0` Gây Méo Hàm Mục Tiêu Khi Thay Đổi Topology (done)
 * **Vị trí vi phạm:** [cost_based.py#L33](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L33) và [cost_based.py#L144](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L144)
 * **Đoạn mã vi phạm:**
   ```python
@@ -977,7 +977,7 @@ Do Tầng 1 là nguồn phát sinh dữ liệu gốc, bất kỳ sai lệch, har
   * Đưa `sla_max_delay_ms: 100.0` vào `policy_thresholds` của `topology_metadata.json` (SSOT).
   * Trong `CostBasedRoutingStrategy`, hàm `get_topology_ref_delay(context)` đọc trực tiếp từ `policy_thresholds` (hoặc fallback theo cận trên đường kính đồ thị), triệt tiêu 100% hardcode magic number. Đồng bộ hóa với `BaselineCostBasedController` và test suite benchmark.
 
-##### 8.4. Vi phạm DRY Principle & Clean Architecture: Trùng Lặp 100% Mã Nguồn Thuật Toán `get_candidate_paths` Giữa `cost_based.py` Và `least_loaded.py` [NEW] (done)
+##### 8.4. Vi phạm DRY Principle & Clean Architecture: Trùng Lặp 100% Mã Nguồn Thuật Toán `get_candidate_paths` Giữa `cost_based.py` Và `least_loaded.py` (done)
 * **Vị trí vi phạm:** [cost_based.py#L54-L86](file:///home/pbl4/PBL4/controller/routing/cost_based.py#L54-L86) và [least_loaded.py#L26-L58](file:///home/pbl4/PBL4/controller/routing/least_loaded.py#L26-L58)
 * **Đoạn mã vi phạm:**
   Toàn bộ 33 dòng code duyệt BFS tìm đường đi đơn loop-free (với tham số `max_extra_hops`) trong `CostBasedRoutingStrategy` được copy nguyên bản từ `LeastLoadedRoutingStrategy`.
