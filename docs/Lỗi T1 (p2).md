@@ -223,10 +223,13 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 
 ---
 
-#### 11. [network/topo_v1.py](file:///home/pbl4/PBL4/network/topo_v1.py)
-* **Vi phạm 1 (Principle VIII.7):** Tại dòng [L38](file:///home/pbl4/PBL4/network/topo_v1.py#L38):
-  Khối `except ImportError:` tạo lớp `StandaloneTopo` để chạy trên môi trường không có Mininet kernel nhưng chưa được đánh dấu tag chú thích `# WARNING: SILENT_EXCEPTION_ALLOWED - Soft dependency for testing outside Mininet VM` theo quy định.
-* **Vi phạm 2 (Principle VIII.7):** Tại dòng [L268](file:///home/pbl4/PBL4/network/topo_v1.py#L268) và [L276](file:///home/pbl4/PBL4/network/topo_v1.py#L276), khi gặp lỗi khởi chạy hoặc dọn dẹp Scenario Engine, code chỉ gọi `info(...)` của Mininet thay vì ghi nhận vào hệ thống `logging.error`.
+#### 11. [network/topo_v1.py](file:///home/pbl4/PBL4/network/topo_v1.py) (DONE)
+* **Vi phạm 1 (Principle VIII.7) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L38](file:///home/pbl4/PBL4/network/topo_v1.py#L38):
+  - *Trước khi sửa:* Khối `except ImportError:` tạo lớp `StandaloneTopo` để chạy trên môi trường không có Mininet kernel nhưng chưa bắt biến lỗi và chưa đánh dấu tag chú thích `# WARNING: SILENT_EXCEPTION_ALLOWED`.
+  - *Đã khắc phục:* Bắt biến `except ImportError as e:`, in thông báo giải thích ra `stderr` và gắn tag chú thích `# WARNING: SILENT_EXCEPTION_ALLOWED - Soft dependency for testing outside Mininet VM` theo đúng Principle VIII.7.
+* **Vi phạm 2 (Principle VIII.7) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L268](file:///home/pbl4/PBL4/network/topo_v1.py#L268) và [L276](file:///home/pbl4/PBL4/network/topo_v1.py#L276), khi gặp lỗi khởi chạy hoặc dọn dẹp Scenario Engine:
+  - *Trước khi sửa:* Chỉ gọi `info(...)` của Mininet thay vì ghi nhận vào hệ thống `logging.error`.
+  - *Đã khắc phục:* Thêm `import logging`, thiết lập `logger = logging.getLogger(__name__)`, ghi log đầy đủ `logger.error(..., exc_info=True)` trước khi gọi `info(...)` hiển thị trên Mininet CLI console.
 *(Điểm tốt: Đã cài đặt kiểm tra `max_queue_size` fail-fast bằng `KeyError` tại L174-L177, đúng chuẩn Hiến pháp).*
 
 ---
