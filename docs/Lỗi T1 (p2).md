@@ -56,7 +56,7 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 | 7 | [controller/baseline_least_loaded_controller.py](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã khắc phục hoàn toàn cả 2 vi phạm) |
 | 8 | [controller/routing/base.py](file:///home/pbl4/PBL4/controller/routing/base.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã khắc phục hoàn toàn vi phạm Silent Fallback) |
 | 9 | [controller/routing/dijkstra.py](file:///home/pbl4/PBL4/controller/routing/dijkstra.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã fail-fast bằng `KeyError` đúng chuẩn) |
-| 10 | [controller/routing/least_loaded.py](file:///home/pbl4/PBL4/controller/routing/least_loaded.py) | **Cần khắc phục** | 2 vi phạm (Dùng `dict.get` fallback cost 1, Silent return `inf`) |
+| 10 | [controller/routing/least_loaded.py](file:///home/pbl4/PBL4/controller/routing/least_loaded.py) | **ĐẠT CHUẨN** | 0 vi phạm (Đã khắc phục hoàn toàn cả 2 vi phạm) |
 | 11 | [network/topo_v1.py](file:///home/pbl4/PBL4/network/topo_v1.py) | **Cần khắc phục** | 2 vi phạm (ImportError thiếu tag cảnh báo, Mininet info thay vì Logging) |
 | 12 | [topo_v1.py](file:///home/pbl4/PBL4/topo_v1.py) | **Cảnh báo kiến trúc** | Trùng tên wrapper ở thư mục gốc (Rủi ro phân mảnh file) |
 | 13 | [network/config.py](file:///home/pbl4/PBL4/network/config.py) | **ĐẠT CHUẨN** | 0 vi phạm (Chỉ chứa biến môi trường dịch vụ, không chứa shadow mapping) |
@@ -206,18 +206,20 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 
 ---
 
-#### 10. [controller/routing/least_loaded.py](file:///home/pbl4/PBL4/controller/routing/least_loaded.py)
-* **Vi phạm 1 (Principle VIII.2 & Anti-Patterns Mục 1 - Fallback qua `dict.get`):** Tại dòng [L48](file:///home/pbl4/PBL4/controller/routing/least_loaded.py#L48):
+#### 10. [controller/routing/least_loaded.py](file:///home/pbl4/PBL4/controller/routing/least_loaded.py) (done)
+* **Vi phạm 1 (Principle VIII.2 & Anti-Patterns Mục 1 - Fallback qua `dict.get`) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L48](file:///home/pbl4/PBL4/controller/routing/least_loaded.py#L48):
   ```python
   total_cost += link_costs.get((u, v), 1)
   ```
   Tự tiện gán giá trị mặc định `1` khi `(u, v)` không có trong `link_costs`. Trái ngược hoàn toàn với `dijkstra.py` (ném `KeyError`). Đây là lỗi ngụy trang fallback qua `dict.get()` điển hình bị cấm tuyệt đối ở Mục 1 của cẩm nang.
-* **Vi phạm 2 (Principle VIII.2 & VIII.8):** Tại dòng [L39](file:///home/pbl4/PBL4/controller/routing/least_loaded.py#L39):
+  * *(Đã sửa: Loại bỏ 100% việc gán mặc định `1` qua `dict.get()`. Thay thế bằng cấu trúc kiểm tra tường minh `if (u, v) not in link_costs: raise KeyError(...)` và cộng trực tiếp `total_cost += link_costs[(u, v)]`, đồng bộ chặt chẽ với hành vi fail-fast của `dijkstra.py`).*
+* **Vi phạm 2 (Principle VIII.2 & VIII.8) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L39](file:///home/pbl4/PBL4/controller/routing/least_loaded.py#L39):
   ```python
   if out_port is None or cap is None or cap <= 0:
       return float('inf'), 0.0, float('inf')
   ```
   Khi thiếu `out_port` hoặc `cap is None`, hàm tự động trả về `float('inf')` để loại tuyến một cách âm thầm thay vì ghi log lỗi hoặc ném ngoại lệ cấu hình thiếu.
+  * *(Đã sửa: Triệt tiêu việc âm thầm nuốt lỗi bằng `return float('inf')`. Khi phát hiện `out_port is None` hoặc `cap is None or cap <= 0`, code lập tức ghi log `logger.error(...)` và ném `KeyError` fail-fast báo lỗi cấu hình metadata hoặc đồ thị liên kết).*
 
 ---
 
@@ -270,6 +272,6 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 Theo quy định bắt buộc của **Principle VIII.5**:
 1. **Điểm tự kiềm chế đã thực hiện:** Tuân thủ triệt để chỉ thị `"không sửa file gì"` của bạn, không tự ý can thiệp, không tạo commit hay chỉnh sửa tạm thời bất kỳ file nào trong quá trình kiểm toán.
 2. **Rủi ro tiềm tàng nghiêm trọng nhất được phát hiện:** 
-   * Lỗi **`port_bandwidth_map` luôn rỗng** tại `Baseline1LeastLoadedController` ([L39](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L39)) khiến chiến lược định tuyến động hoàn toàn mất tác dụng và chạy mù số liệu.
-   * Lỗi **fallback chi phí OSPF bằng 1** tại `least_loaded.py` ([L48](file:///home/pbl4/PBL4/controller/routing/least_loaded.py#L48)) tạo sự bất đồng bộ với `dijkstra.py`.
-   * Lỗi **bóc tách chuỗi `.replace("s", "")`** tại `client.py` có nguy cơ gây crash khi áp dụng trên các topology tổng quát không dùng tiền tố `s` cho switch.
+   * Lỗi **`port_bandwidth_map` luôn rỗng** tại `Baseline1LeastLoadedController` ([L39](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L39)) - *(Đã khắc phục hoàn toàn)*.
+   * Lỗi **fallback chi phí OSPF bằng 1** tại `least_loaded.py` ([L48](file:///home/pbl4/PBL4/controller/routing/least_loaded.py#L48)) - *(Đã khắc phục hoàn toàn)*.
+   * Lỗi **bóc tách chuỗi `.replace("s", "")`** tại `client.py` - *(Đã khắc phục hoàn toàn)*.

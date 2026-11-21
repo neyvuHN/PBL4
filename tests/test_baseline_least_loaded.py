@@ -127,6 +127,29 @@ class TestBaseline1LeastLoadedController(unittest.TestCase):
         self.assertAlmostEqual(bw, 10.0, delta=0.5)
         self.assertAlmostEqual(self.controller.port_bandwidth_map.get("s12_3"), 10.0, delta=0.5)
 
+    def test_08_evaluate_path_fail_fast_on_missing_metadata(self):
+        """Kiểm tra LeastLoadedRoutingStrategy ném KeyError fail-fast khi thiếu link, capacity, hoặc cost."""
+        # 1. Thiếu out_port trong links
+        saved_links = dict(self.controller.links)
+        del self.controller.links[(12, 16)]
+        with self.assertRaises(KeyError):
+            self.controller.evaluate_path_metrics([12, 16, 7])
+        self.controller.links = saved_links
+
+        # 2. Thiếu capacity trong link_capacities
+        saved_caps = dict(self.controller.link_capacities)
+        del self.controller.link_capacities[(12, 16)]
+        with self.assertRaises(KeyError):
+            self.controller.evaluate_path_metrics([12, 16, 7])
+        self.controller.link_capacities = saved_caps
+
+        # 3. Thiếu OSPF Cost trong link_costs (cấm tuyệt đối fallback = 1)
+        saved_costs = dict(self.controller.link_costs)
+        del self.controller.link_costs[(12, 16)]
+        with self.assertRaises(KeyError):
+            self.controller.evaluate_path_metrics([12, 16, 7])
+        self.controller.link_costs = saved_costs
+
 
 if __name__ == "__main__":
     unittest.main()
