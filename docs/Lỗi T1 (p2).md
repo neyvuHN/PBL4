@@ -263,14 +263,17 @@ Dưới đây là kết quả rà soát chi tiết từng tệp ở **Tầng 1 (
 ---
 
 #### 15. [network/scenario_engine.py](file:///home/pbl4/PBL4/network/scenario_engine.py)
-* **Vi phạm 1 (Principle IV & Anti-Patterns Mục 1 - Fallback Seed):** Tại dòng [L66](file:///home/pbl4/PBL4/network/scenario_engine.py#L66):
+* **Vi phạm 1 (Principle IV & Anti-Patterns Mục 1 - Fallback Seed) (ko ct):** Tại dòng [L66](file:///home/pbl4/PBL4/network/scenario_engine.py#L66):
   ```python
   effective_seed = seed if seed is not None else self.config.get("seed", 42)
   ```
   Sử dụng giá trị mặc định ngầm `42` khi cả CLI và YAML không cung cấp seed, vi phạm yêu cầu cấm fallback seed tự động.
-* **Vi phạm 2 (Principle XI.3 & Anti-Patterns Mục 2 - Multi-WAN Domain Framing):** Tại dòng [L222-L265](file:///home/pbl4/PBL4/network/scenario_engine.py#L222-L265):
-  Tên hàm `_is_wan_flow` và các comment tại dòng 248, 257 (`# 1. Tải nền (chỉ tính các luồng đi qua WAN)`) vẫn mang nặng tư duy đóng khung vào nhãn WAN, mặc dù logic bên dưới đã được sửa thành kiểm tra liên kết giữa các switch (`sw_src != sw_dst`). Cần đổi tên thành `_is_transit_flow`.
-* **Vi phạm 3 (Principle VIII.7):** Các khối ngoại lệ tại dòng [L205](file:///home/pbl4/PBL4/network/scenario_engine.py#L205), [L353](file:///home/pbl4/PBL4/network/scenario_engine.py#L353), [L418](file:///home/pbl4/PBL4/network/scenario_engine.py#L418) sử dụng lệnh `print(...)` thay vì ghi log hệ thống.
+* **Vi phạm 2 (Principle XI.3 & Anti-Patterns Mục 2 - Multi-WAN Domain Framing) - [ĐÃ KHẮC PHỤC]:** Tại dòng [L222-L265](file:///home/pbl4/PBL4/network/scenario_engine.py#L222-L265):
+  - *Trước khi sửa:* Tên hàm `_is_wan_flow` và các comment tại dòng 248, 257 (`# 1. Tải nền (chỉ tính các luồng đi qua WAN)`) mang nặng tư duy đóng khung vào nhãn WAN.
+  - *Đã khắc phục:* Đổi tên hàm thành `_is_transit_flow(cls, src: str, dst_ip: str) -> bool` và cập nhật comment thành luồng trung chuyển giữa các switch (Inter-Switch Transit Flow) theo chuẩn lý thuyết đồ thị tổng quát (Principle XI).
+* **Vi phạm 3 (Principle VIII.7) - [ĐÃ KHẮC PHỤC]:** Các khối ngoại lệ tại dòng [L205](file:///home/pbl4/PBL4/network/scenario_engine.py#L205), [L353](file:///home/pbl4/PBL4/network/scenario_engine.py#L353), [L418](file:///home/pbl4/PBL4/network/scenario_engine.py#L418):
+  - *Trước khi sửa:* Sử dụng lệnh `print(...)` thay vì ghi log hệ thống.
+  - *Đã khắc phục:* Bổ sung `logger.error(..., exc_info=True)` và `logger.warning(..., exc_info=True)` trước khi in thông báo ra console.
 
 ---
 

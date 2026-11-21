@@ -20,12 +20,15 @@ import os
 import sys
 import time
 import signal
+import logging
 import threading
 import argparse
 from typing import Optional, Dict, Any, List
 from backend_ai.services.topology_service import topology_service
 import yaml
 from network.traffic_generator import TrafficGenerator, FlowRecord
+
+logger = logging.getLogger(__name__)
 
 # Đảm bảo import được network package dù chạy từ thư mục nào
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -203,6 +206,7 @@ class ScenarioEngine:
                             try:
                                 net.configLinkStatus(node1, node2, action)
                             except Exception as e:
+                                logger.error(f"Không thể đổi trạng thái liên kết {node1} <-> {node2} sang {action}: {e}", exc_info=True)
                                 print(f"  [LỖI CẤU HÌNH] Không thể đổi trạng thái liên kết {node1} <-> {node2} sang {action}: {e}")
 
     @classmethod
@@ -219,7 +223,7 @@ class ScenarioEngine:
         return topology_service.get_zone(s)
 
     @classmethod
-    def _is_wan_flow(cls, src: str, dst_ip: str) -> bool:
+    def _is_transit_flow(cls, src: str, dst_ip: str) -> bool:
         """
         Kiểm tra luồng có truyền qua các liên kết giữa các Switch (Inter-Switch Transit Flow) hay không.
         Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture):
@@ -245,18 +249,18 @@ class ScenarioEngine:
         cho thông lượng đo đạc thực tế của OpenFlow Switch. Lưu lượng thực tế được đo độc quyền bởi Ryu Controller.
         """
         total_bw = 0.0
-        # 1. Tải nền (chỉ tính các luồng đi qua WAN)
+        # 1. Tải nền (chỉ tính các luồng trung chuyển inter-switch transit flows)
         if self.normal_cfg.get("enabled", False):
             for f in self.normal_cfg.get("flows", []):
-                if self._is_wan_flow(f.get("src", ""), f.get("dst_ip", "")):
+                if self._is_transit_flow(f.get("src", ""), f.get("dst_ip", "")):
                     if "base_rate_mbps" not in f:
                         raise KeyError(f"[Scenario Engine ERROR] Luồng normal_workload thiếu 'base_rate_mbps'! (Principle VIII & X)")
                     total_bw += float(f["base_rate_mbps"])
 
-        # 2. Các sự kiện burst đi qua WAN đang diễn ra tại giây current_sec
+        # 2. Các sự kiện burst trung chuyển inter-switch transit đang diễn ra tại giây current_sec
         for ev in self.events_cfg:
             if ev.get("type") == "traffic_burst":
-                if self._is_wan_flow(ev.get("src", ""), ev.get("dst_ip", "")):
+                if self._is_transit_flow(ev.get("src", ""), ev.get("dst_ip", "")):
                     start_t = int(ev.get("time_sec", -1))
                     duration = int(ev.get("duration_sec", 30))
                     if start_t <= current_sec < (start_t + duration):
@@ -351,6 +355,7 @@ class ScenarioEngine:
             signal.signal(signal.SIGINT, handle_signal)
             signal.signal(signal.SIGTERM, handle_signal)
         except Exception as e:
+            logger.warning(f"Không thể gán bộ xử lý tín hiệu OS: {e}", exc_info=True)
             print(f"  [CẢNH BÁO] Không thể gán bộ xử lý tín hiệu OS: {e}")
 
         try:
@@ -416,6 +421,7 @@ class ScenarioEngine:
                     try:
                         net.configLinkStatus(node1, node2, "up")
                     except Exception as e:
+                        logger.error(f"Không thể khôi phục liên kết {node1} <-> {node2}: {e}", exc_info=True)
                         print(f"  [LỖI NGHIÊM TRỌNG] Không thể khôi phục liên kết {node1} <-> {node2}: {e}")
             self.modified_links.clear()
 
