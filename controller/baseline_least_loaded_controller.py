@@ -168,19 +168,20 @@ class Baseline1LeastLoadedController(AutonomousSdnController):
                     self.port_bandwidth_map[f"{sw_name}_{p}"] = bw_val
                     self.port_bandwidth_map[f"s{norm_u}_{p}"] = bw_val
                 elif isinstance(k, str) and "_" in k:
-                    parts = k.rsplit("_", 1)
-                    if len(parts) == 2 and parts[1].isdigit():
-                        try:
-                            _, norm_u, sw_name = _parse_dpid(parts[0])
-                            p_num = int(parts[1])
-                            self.port_bandwidth_map[(norm_u, p_num)] = bw_val
-                            self.port_bandwidth_map[f"{norm_u}_{p_num}"] = bw_val
-                            self.port_bandwidth_map[f"{sw_name}_{p_num}"] = bw_val
-                            self.port_bandwidth_map[f"s{norm_u}_{p_num}"] = bw_val
-                        except (ValueError, TypeError) as e:
-                            logger.warning(
-                                f"[Baseline 1 Warning] Không thể phân giải DPID từ key port_bandwidth_map '{k}': {e}"
-                            )
+                    parts = k.split("_", 1)
+                    try:
+                        norm_u = _normalize_dpid(parts[0])
+                        p_num = int(parts[1])
+                        self.port_bandwidth_map[(norm_u, p_num)] = bw_val
+                        self.port_bandwidth_map[f"{norm_u}_{p_num}"] = bw_val
+                        self.port_bandwidth_map[f"s{norm_u}_{p_num}"] = bw_val
+                    except (ValueError, TypeError) as e:
+                        logger.error(
+                            "[Baseline1LeastLoadedController] Lỗi phân giải key port bandwidth map '%s': %s",
+                            k,
+                            e,
+                            exc_info=True,
+                        )
 
     def get_candidate_paths(self, src_dpid: int, dst_dpid: int, max_extra_hops: int = 1) -> List[List[int]]:
         """Ủy quyền tìm kiếm candidate paths cho LeastLoadedRoutingStrategy."""

@@ -101,16 +101,7 @@ Sau đây là bản **đánh giá kiểm toán độc lập và trung thực 100
 1. **Trạng thái Mạng Idle trung thực:**
    - **Đạt:** Trong [controller/monitor.py#L911-L1001](file:///home/pbl4/PBL4/controller/monitor.py#L911-L1001), khi không có lưu lượng, danh sách `active_flows` trả về rỗng `[]`, lưu lượng trả về `0.0 Mbps`. Không tự sinh flow ảo.
 2. **Cấm Nuốt Lỗi (`except: pass` & `return 0` ngầm):**
-   - **VI PHẠM NGHIÊM TRỌNG:** Tại [controller/baseline_least_loaded_controller.py#L173-L174](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L173-L174):
-     ```python
-     try:
-         norm_u = _normalize_dpid(parts[0])
-         p_num = int(parts[1])
-         ...
-     except (ValueError, TypeError):
-         pass
-     ```
-     Đoạn code này dùng `except: pass` làm control flow, không gán biến `as e`, không ghi log. Điều này vi phạm nghiêm trọng quy tắc bất di bất dịch của Hiến pháp Điều VIII.2 & AGENTS.md (*"No 'except: pass': Never use pass or bare empty blocks in exception handlers"*).
+   - **Đạt:** Tại [controller/baseline_least_loaded_controller.py#L167-L180](file:///home/pbl4/PBL4/controller/baseline_least_loaded_controller.py#L167-L180), đã loại bỏ hoàn toàn khối `except: pass`. Mọi lỗi phân giải khóa DPID và port trong `update_port_bandwidth_map` đều được bắt tường minh `except (ValueError, TypeError) as e` và ghi log `logger.error` đầy đủ stack trace (`exc_info=True`), tuân thủ triệt để Principle VIII.2 & VIII.7.
 3. **Fail-Fast khi thiếu thuộc tính cấu hình:**
    - **Đạt:** 
      - [network/topo_v1.py#L175-L184](file:///home/pbl4/PBL4/network/topo_v1.py#L175-L184): Ném `KeyError` fail-fast nếu thiếu `capacity/bandwidth`, `delay`, hoặc `max_queue_size`.
