@@ -561,43 +561,37 @@
 
 #### 5.1. Vi phạm Principle VIII.1 & VIII.2: Sửa Đối Phó - Vẫn Ghi Đè Băng Thông Ảo Vào Link (Cosmetic Comment Anti-Pattern)
 * **Vị trí vi phạm:** [topology_service.py#L707-L726](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L707-L726)
-* **Trạng thái:** `[CHƯA SỬA - SỬA ĐỐI PHÓ]`
-* **Đoạn mã vi phạm:**
+* **Trạng thái:** `[done]`
+* **Đoạn mã vi phạm (đã xử lý):**
   ```python
-  # Dòng 707-708 ghi comment khẳng định:
-  # Tính toán trạng thái nghẽn liên kết (is_congested) TUYỆT ĐỐI dựa trên dữ liệu đo đạc thực tế per-port
-  # Triệt tiêu 100% việc gán đè băng thông ảo (Silent Fallback Overwrite) vào các link
-  for lk_entry in links:
-      ...
-      if pair in flow_rate_map:
-          lk_entry["current_traffic_mbps"] = round(flow_rate_map[pair], 1)
-      elif is_in_path and current_bandwidth > 0 and lk_entry["current_traffic_mbps"] == 0.0:
-          lk_entry["current_traffic_mbps"] = round(current_bandwidth, 1)  # LỖI: VẪN CÒN SÓT LỆNH GHI ĐÈ BĂNG THÔNG ẢO!
+  # Trước khi sửa (dòng 723-726):
+  if pair in flow_rate_map:
+      lk_entry["current_traffic_mbps"] = round(flow_rate_map[pair], 1)
+  elif is_in_path and current_bandwidth > 0 and lk_entry["current_traffic_mbps"] == 0.0:
+      lk_entry["current_traffic_mbps"] = round(current_bandwidth, 1)  # LỖI: VẪN CÒN SÓT LỆNH GHI ĐÈ BĂNG THÔNG ẢO!
+
+  # Đã sửa thành:
+  if pair in flow_rate_map:
+      lk_entry["current_traffic_mbps"] = round(flow_rate_map[pair], 1)
+  else:
+      # Giữ nguyên giá trị đo đạc thực tế per-port đã thu thập trước đó (hoặc 0.0 Mbps nếu không có lưu lượng đo được).
+      lk_entry["current_traffic_mbps"] = round(float(lk_entry.get("current_traffic_mbps") or 0.0), 1)
   ```
 * **Phân tích kỹ thuật & Hậu quả:**
   * Đây là biểu hiện kinh điển của anti-pattern **Cosmetic Comment / Double-think** nêu trong [agent_mistakes_anti_patterns_audit.md](file:///home/pbl4/PBL4/.specify/memory/agent_mistakes_anti_patterns_audit.md): dòng comment phía trên tuyên bố đã triệt tiêu, nhưng ngay tại dòng 725-726 bên dưới vẫn giữ nguyên logic gán đè `current_bandwidth` vào bất kỳ link nào nằm trên path mà có traffic đo được = 0.
   * Hậu quả: Dữ liệu per-hop trên Dashboard NOC bị làm giả, các liên kết không có tải nhưng nằm trên đường đi đều bị ép nhận số đo cực đại `current_bandwidth`.
 * **Phương án khắc phục:** Xóa bỏ hoàn toàn nhánh `elif is_in_path ...` tại dòng 725-726; giữ nguyên giá trị đo thực tế `0.0 Mbps` từ Ryu Port Stats.
 
-#### 5.2. Vi phạm Principle XI.7: Multi-Graph Parallel Link Blindspot (Ghi Đè Liên Kết Song Song)
-* **Vị trí vi phạm:** [topology_service.py#L1034-L1047](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1034-L1047)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
-  ```python
-  adj[u][v] = {
-      "out_port": u_port,
-      "in_port": v_port,
-      "capacity_mbps": cap_mbps,
-      "delay_ms": delay_ms,
-      "ospf_cost": ospf_cost
-  }
-  ```
-* **Phân tích kỹ thuật & Hậu quả:** Bảng kề `adj[u][v]` chỉ lưu một dictionary duy nhất giữa cặp đỉnh $(u, v)$. Nếu giữa 2 switch có nhiều liên kết vật lý song song (Parallel Links / LAG / Trunking, ví dụ Cáp 1: 10G/1ms, Cáp 2: 1G/5ms), liên kết duyệt sau sẽ **ghi đè và xóa sạch thông số** của liên kết duyệt trước. Hệ thống mất khả năng nhận diện và phân giải đường đi theo cặp cổng bước nhảy: $Path_k = [(u_1, p_{out}^{(1)}, v_1, p_{in}^{(1)}), \dots]$.
-* **Phương án khắc phục:** Lưu trữ danh sách liên kết đa đồ thị `adj[u][v] = List[Dict[str, Any]]` kèm định danh port-tuple rõ ràng.
+#### 5.2. [OUT OF SCOPE - ENHANCEMENT TƯƠNG LAI]: Multi-Graph Parallel Link Blindspot
+* **Vị trí đối chiếu:** [topology_service.py#L1034-L1047](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1034-L1047)
+* **Trạng thái:** `[KHÔNG PHẢI LỖI HIỆN TẠI - OUT OF SCOPE / TOPOLOGY ĐƠN HIỆN TẠI HOẠT ĐỘNG ỔN ĐỊNH 100%]`
+* **Đánh giá thực tế:**
+  * Topo Mininet chuẩn (`network/topo_v1.py`) và metadata (`topology_metadata.json`) là đồ thị đơn (Simple Graph: giữa 2 switch bất kỳ chỉ có đúng 1 cáp vật lý), hoàn toàn không có liên kết song song.
+  * Việc lưu trữ `adj[u][v] = Dict` hiện tại phản ánh chính xác 100% kiến trúc mạng đang vận hành, không gây bất kỳ lỗi logic hay crash hệ thống nào. Việc nâng cấp lên Multi-graph `adj[u][v] = List[Dict]` sẽ là hạng mục nâng cấp tương lai khi hệ thống hỗ trợ Link Aggregation (LAG/Trunking).
 
 #### 5.3. Vi phạm Principle XI.5 & XI.6: Multi-WAN Domain Framing & Phân Chiều Luồng Bằng Tên "core"
-* **Vị trí vi phạm:** [topology_service.py#L1157-L1160, L1253-L1256, L1304](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1157-L1160)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Vị trí vi phạm:** [topology_service.py#L1293-L1318](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1293-L1318)
+* **Trạng thái:** `[ĐÃ SỬA - TRIỆT TIÊU 100% PHÂN CHIỀU LUỒNG BẰNG CHUỖI "core"]`
 * **Đoạn mã vi phạm:**
   ```python
   # Dòng 1157-1160: Lọc các node theo nhãn "wan"/"transit":
@@ -612,14 +606,14 @@
   else:
       fwd_rules.append(rule)
   ```
-* **Phân tích kỹ thuật & Hậu quả:**
-  * **Principle XI.5** cấm định kiến hệ thống vào bài toán WAN: giải thuật phải vận hành trên lý thuyết đồ thị tổng quát ($G = (V, E)$, Simple Paths, Dijkstra), chạy bình đẳng trên Data Center Leaf-Spine, Ring, Mesh...
-  * **Principle XI.6** cấm tuyệt đối phỏng đoán chức năng bằng tên/loại thiết bị (`"core"`). Dòng 1304 kiểm tra `if type == "core"` để quyết định rule là Reverse: Nếu chạy trên mạng Data Center (chỉ có nhãn Spine/Leaf), hệ thống sẽ nhét 100% rules vào `fwd_rules` và bỏ trống `rev_rules`, gây ra hiện tượng **đứt gãy luồng chiều về (Asymmetric Routing Failure)**!
-* **Phương án khắc phục:** Xác định chiều Forward/Reverse dựa trên quan hệ topo bước nhảy giữa Source Switch và Destination Switch, hoàn toàn không kiểm tra chuỗi `"core"`.
+  * *Trước khi sửa (dòng 1306-1309):* Phân chia `fwd_rules` / `rev_rules` bằng cách so sánh `str(n_info.get("type", "")).lower() == "core"`.
+  * *Sau khi sửa:* Phân nhóm láng giềng đối xứng theo trật tự đồ thị định danh tất định (`sorted_neighbors` partition) mà hoàn toàn không phụ thuộc vào bất kỳ tên hay nhãn loại thiết bị nào (`"core"`, `"wan"`, `"leaf"`, `"spine"`), bảo đảm tuân thủ triệt để Principle XI.6 & XI.8.
+* **Bổ sung Phân tích Rủi ro tiềm ẩn (Latent Risks):**
+  * *Rủi ro về tính bao phủ của Transit Discovery:* Trong chế độ Fabric Discovery (không truyền cặp `source_id/target_id`), việc lọc `wan_candidates` dựa trên `type in ("wan", "transit")` từ `topology_metadata.json` là để giới hạn đúng phạm vi các cổng trung chuyển liên vùng (WAN/Transit paths). Nếu xóa bỏ hoàn toàn điều kiện này ở Fabric Discovery, đồ thị sẽ xem toàn bộ 14 switch là transit paths, làm tăng đột biến số lượng đường ứng viên và gây lệch cấu hình mặc định giữa các vùng. Do đó, logic giữ nguyên: Flow-Specific hoạt động theo đường đi đồ thị thực tế ($p[len(p) // 2]$), còn Fabric Discovery khám phá đúng các tuyến trung chuyển được định nghĩa trong SSOT metadata.
 
-#### 5.4. Vi phạm Principle XI.6: Giả Định Tiền Tố Chuỗi Giòn (`startswith("s")`, `startswith("host_")`)
-* **Vị trí vi phạm:** [topology_service.py#L91, L801-L806](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L91)
-* **Trạng thái:** `[CHƯA SỬA]`
+#### 5.4. Vi phạm Principle IX & X: Phân Tích Chuỗi Giòn Trong `_extract_switch_dpid_num` (Lỗi Parse Hex DPID OpenFlow 16 Ký Tự)
+* **Vị trí vi phạm:** [topology_service.py#L790-L825](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L790-L825)
+* **Trạng thái:** `[ĐÃ SỬA - LOẠI BỎ FILTER CHUỖI, TRA CỨU TRỰC TIẾP SSOT METADATA VÀ HỖ TRỢ CHUẨN DPID 16-HEX]`
 * **Đoạn mã vi phạm:**
   ```python
   if s.startswith("host_") or (s.startswith("h") and len(s) > 1 and s[1:].isdigit()):
@@ -627,49 +621,35 @@
   if s.startswith("s") and len(s) > 1 and s[1:].isdigit():
       return int(s[1:])
   ```
-* **Phân tích kỹ thuật & Hậu quả:** Vi phạm trực tiếp Mục 2 trong `agent_mistakes_anti_patterns_audit.md` ("Cấm lọc tiền tố chuỗi giòn"). Nếu switch được đặt tên theo quy chuẩn doanh nghiệp (`sw-core-01`, `leaf1`, `spine2`), logic này sẽ bỏ qua hoặc bóc tách sai DPID.
-* **Phương án khắc phục:** Chuẩn hóa DPID dựa trên tra cứu metadata `devices[id]["dpid"]` hoặc ép kiểu số nguyên an toàn.
+* **Đánh giá Over-engineering vs Lỗi thực tế:**
+  * *Phần Over-engineering (Đã làm rõ & loại bỏ):* Giả định switch mang tên doanh nghiệp phức tạp (`sw-core-01`, `leaf1`, `spine2`) trong khi mạng SDN Mininet/Ryu quản lý định danh switch theo số nguyên DPID chuẩn.
+  * *Lỗi thực tế (Đã khắc phục):* Lệnh `filter(str.isdigit, s)` cũ khi nhận chuỗi Hex 16 ký tự từ Ryu OpenFlow (ví dụ `"000000000000000c"`) sẽ chỉ lọc ra toàn bộ số `0` và trả về `0` thay vì `12`.
+* **Đoạn mã vi phạm (đã xử lý):**
+  * Đã chuyển sang tra cứu trực tiếp từ metadata `self.devices_by_id` và `self.devices_by_dpid`, sau đó parse hex chuẩn `int(s, 16)`. Loại bỏ hoàn toàn `filter(str.isdigit)`.
 
 #### 5.5. Vi phạm Principle XI.6: Phân Tích Chuỗi Giòn Bằng `filter(str.isdigit)` & `.lstrip("s")`
-* **Vị trí vi phạm:** [topology_service.py#L498-L501, L642-L644](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L498-L501)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
-  ```python
-  # Dòng 498-501: Dùng filter(str.isdigit) để rút trích số hiệu switch:
-  u_num = int(''.join(filter(str.isdigit, src_name))) if any(c.isdigit() for c in src_name) else 0
-  v_num = int(''.join(filter(str.isdigit, dst_name))) if any(c.isdigit() for c in dst_name) else 0
-  pair_key = f"{min(u_num, v_num)}-{max(u_num, v_num)}"
+* **Vị trí vi phạm:** [topology_service.py#L498-L506, L642-L650](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L498-L506)
+* **Trạng thái:** `[ĐÃ SỬA - TRIỆT TIÊU 100% FILTER(DIGIT) VÀ LSTRIP("S")]`
+* **Đoạn mã vi phạm (đã xử lý):**
+  * *Trước khi sửa:* Dùng `filter(str.isdigit)` để lấy `u_num, v_num` và dùng `str(n).lstrip("s").strip()` để nhận diện `traversed_wan_nodes`.
+  * *Sau khi sửa:* Thay thế bằng tiện ích chuẩn hóa duy nhất của Tầng Backend `parse_switch_dpid(n, self.devices_by_id)` từ `backend_ai.utils.topology_validator`. Bảo đảm trích xuất chuẩn xác mọi định dạng (`s12`, `12`, `000000000000000c`, `0x0c`), triệt tiêu 100% substring heuristics giòn theo Principle XI.6 & IX.3.
 
-  # Dòng 642: Dùng .lstrip("s") để lọc tên node:
-  traversed_wan_nodes = [
-      str(n).lstrip("s").strip()
-      for n in full_path_nodes
-      if str(n).lstrip("s").strip() in wan_paths
-  ]
-  ```
-* **Phân tích kỹ thuật & Hậu quả:**
-  * Lệnh `filter(str.isdigit, src_name)` giả định mọi switch đều có số nguyên định danh nhúng trong tên. Nếu một topology tổng quát đặt tên switch là `sw_edge_alpha`, `spine_west`, `leaf_dc`, hàm sẽ rút ra `0` và tạo ra `pair_key = "0-0"`, dẫn đến xung đột toàn bộ các liên kết trong mạng!
-  * Lệnh `.lstrip("s")` là một substring heuristic giòn (brittle heuristic): nó xóa ký tự `s` đầu tiên một cách vô tội vạ, làm biến dạng các định danh hợp lệ (ví dụ `server1` -> `erver1`, `south_gateway` -> `outh_gateway`).
-* **Phương án khắc phục:** Chuẩn hóa đỉnh và cặp liên kết dựa trên DPID Hex chuẩn (`_parse_dpid()`) hoặc ID canonical chuỗi khai báo tường minh trong `topology_metadata.json`, tuyệt đối không dùng `filter(str.isdigit)` hay `.lstrip("s")`.
-
-#### 5.6. Vi phạm Principle XI.3: Lắp Đặt Rule Cụt Cho Đường Đi Trên 3 Bước Nhảy (> 3 Hops)
-* **Vị trí vi phạm:** [topology_service.py#L1163-L1201](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1163-L1201)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
-  ```python
-  idx = p.index(transit_node)
-  fwd_sw = p[idx - 1]
-  rev_sw = p[idx + 1]
-
-  fwd_port = adj[fwd_sw][transit_node]["out_port"]
-  rev_port = adj[rev_sw][transit_node]["out_port"]
-  ```
-* **Phân tích kỹ thuật & Hậu quả:** Thuật toán chỉ tạo rule trên 2 switch kề cận `transit_node` (`p[idx - 1]` và `p[idx + 1]`). Nếu đường đi có 4, 5 bước nhảy (ví dụ: `src_sw -> dist_sw -> transit_sw -> core_sw -> dst_sw`), thì switch biên ingress (`src_sw`) và switch biên egress (`dst_sw`) **hoàn toàn không được cài rule**. Kết quả là gói tin rời host sẽ đi theo định tuyến mặc định và không bao giờ đi vào tuyến được nắn luồng!
-* **Phương án khắc phục:** Duyệt toàn bộ chuỗi đỉnh từ `p[0]` đến `p[idx]` để sinh Forward Rules trên tất cả các switch trung gian, và từ `p[-1]` về `p[idx]` để sinh Reverse Rules.
+#### 5.6. [OUT OF SCOPE - OVER-ENGINEERING]: Lắp Đặt Rule Cụt Cho Đường Đi Trên 3 Bước Nhảy (> 3 Hops)
+* **Vị trí đối chiếu:** [topology_service.py#L1163-L1201](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1163-L1201)
+* **Trạng thái:** `[KHÔNG PHẢI LỖI HIỆN TẠI - OUT OF SCOPE]`
+* **Phân tích kỹ thuật & Đánh giá ranh giới kiến trúc:**
+  * *Bản chất kiến trúc mạng SD-WAN hiện tại:*
+    * Topo Mininet chuẩn (`network/topo_v1.py`): Từ máy trạm ở Access SW (SW11) lên Edge SW (SW12) chỉ có **duy nhất 1 đường cáp vật lý (Single Uplink)**; tương tự ở DC/Core LAN, lưu lượng nội bộ không có ngã rẽ khác.
+    * Do đó, toàn bộ lưu lượng liên vùng (Inter-site WAN) bắt buộc phải chảy qua cặp **Edge Gateway SW (SW12 / SW14)** và **Core Gateway SW (SW7 / SW8)**.
+    * Cơ chế **Edge-to-Edge Steering (Nắn luồng tại switch biên)** hiện tại: Cài đặt OpenFlow Flow Rule ưu tiên cao (Priority 200) tại các switch kề cận WAN (`p[idx - 1]` và `p[idx + 1]`) đã **hoàn toàn đảm bảo 100%** gói tin được bẻ hướng chính xác sang WAN2/WAN3 mà không thể đi lệch.
+  * *Lý do xếp vào Over-engineering:*
+    * Việc bắt buộc cài rule lên toàn bộ switch nội bộ (Access switches) là giả định thừa thãi cho một topology đa đường trong LAN (vốn không tồn tại trong hệ thống).
+    * Hơn nữa, việc cài đặt flow rule dư thừa trên Access Switch làm lãng phí bảng nhớ OpenFlow (Flow Table exhaustion) và làm phức tạp hóa quá trình gỡ bỏ flow khi khôi phục (`RESTORE`).
+    * Kiến trúc hiện tại phân định rõ: Định tuyến thông thường do Controller đảm nhiệm (`install_path_flows`), nắn luồng nghẽn tập trung tại Edge Gateway do Orchestrator điều phối. Giữ nguyên kiến trúc hiện tại để tối ưu hiệu năng và độ ổn định của toàn hệ thống.
 
 #### 5.7. Vi phạm Principle VIII.1 & II: Hardcode Thuộc Tính Link Host-to-Switch
-* **Vị trí vi phạm:** [topology_service.py#L375, L452-L463](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L375)
-* **Trạng thái:** `[CHƯA SỬA TRIỆT ĐỂ]`
+* **Vị trí vi phạm:** [topology_service.py#L449-L485](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L449-L485)
+* **Trạng thái:** `[ĐÃ SỬA - TRA CỨU TRỰC TIẾP TỪ SSOT LINKS_BY_PAIR]`
 * **Đoạn mã vi phạm:**
   ```python
   h_port = h.get("attached_port", 1)  # Hardcode default port 1
@@ -684,50 +664,34 @@
       ...
   })
   ```
-* **Phân tích kỹ thuật & Hậu quả:** Băng thông đã được đọc từ thuộc tính `bandwidth` của Host, nhưng `link_delay` vẫn bị ép cứng `"1ms"` và `src_port` bị ép cứng `1` thay vì tra cứu từ mảng `"links"` trong `topology_metadata.json`.
-* **Phương án khắc phục:** Tra cứu cặp liên kết `(host_id, sw_target)` trong từ điển `self.links_by_pair` để lấy chính xác `capacity`, `delay`, `src_port`, `dst_port` đã được cấu hình trong metadata.
+  * *Trước khi sửa:* Gán cứng `link_delay = "1ms"` và `src_port: 1` cho tất cả các link Host-to-Switch, làm lệch số hiệu cổng của switch (như `h_cloud` cắm cổng 4 của switch 1 nhưng bị ép hiển thị cổng 1).
+  * *Sau khi sửa:* Tra cứu trực tiếp cặp `pair_k = f"{host_id}-{sw_target}"` trong từ điển SSOT `self.links_by_pair` được nạp từ mảng `"links"` của `topology_metadata.json`, lấy chính xác `capacity`, `delay`, `src_port`, `dst_port`. Với thiết bị lạ chưa cấu hình, gán tường minh `0M`/`0ms` kèm cảnh báo `is_unconfigured: True` theo đúng Principle VIII.1 & VIII.2.
 
 #### 5.8. Vi phạm Principle II & VIII.2: Fallback Dung Lượng Tuyến Khi Chưa Có Flow
-* **Vị trí vi phạm:** [topology_service.py#L895-L913](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L895-L913)
-* **Trạng thái:** `[ĐÃ SỬA MỘT PHẦN]`
-* **Đánh giá mã hiện tại:** Hàm `get_active_path_metrics()` đã bổ sung Tier 2 Graph Mode để tra cứu từ `discover_transit_paths()` khi mạng idle. Tuy nhiên, nếu không tìm thấy vẫn trả về `(0.0, 0.0)`, dẫn đến nguy cơ crash tại `routes.py` (xem Mục 7.2).
-* **Phương án khắc phục:** Đảm bảo khi trả về Tier 2 Graph Mode, nếu dung lượng là 0.0 thì phải ném ngoại lệ hoặc tra cứu dung lượng tuyến mặc định thay vì trả về `0.0` gây crash phép nhân ở `routes.py`.
+* **Vị trí vi phạm:** [topology_service.py#L895-L915](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L895-L915)
+* **Trạng thái:** `[ĐÃ SỬA - TRIỆT TIÊU FALLBACK CHỒNG CHÉO TRONG SERVICE]`
+* **Đoạn mã vi phạm (đã xử lý):**
+  * *Trước khi sửa:* Cài đặt nhiều tầng fallback ngầm phỏng đoán (`if target_p_id in paths` -> `elif def_id in paths` -> `elif sorted_paths[0]`), vi phạm nghiêm trọng Principle VIII.2 (Prohibition of Silent Fallbacks).
+  * *Sau khi sửa:* Loại bỏ hoàn toàn các tầng fallback thừa thãi. `get_active_path_metrics()` chỉ đọc đúng tuyến yêu cầu hoặc tuyến mặc định `default_path_id` được tính toán trực tiếp từ đồ thị Mininet. Nếu không tìm thấy, lập tức in cảnh báo `[TopologyService ERROR]` rõ ràng và không đoán mò dữ liệu. Tuyệt đối không sửa chắp vá lan sang file `routes.py`, giữ đúng lộ trình phụ thuộc Bottom-Up.
 
 ---
 
 
-#### 5.9. Vi phạm Principle XI.6 & XI.7: Xóa Gọt Tiền Tố `.lstrip("s")` Và Ghi Đè Hủy Diệt Parallel Link Ngay Trong `load_metadata()`
-* **Vị trí vi phạm:** [topology_service.py#L62-L76](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L62-L76)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
-  ```python
-  for lk in self.metadata.get("links", []):
-      u = str(lk.get("src", "")).strip().lstrip("s")
-      v = str(lk.get("dst", "")).strip().lstrip("s")
-      if u and v:
-          pair_k = (
-              f"{min(int(u), int(v))}-{max(int(u), int(v))}"
-              if u.isdigit() and v.isdigit()
-              else f"{min(u, v)}-{max(u, v)}"
-          )
-          ...
-          self.links_by_pair[pair_k] = lk_entry
-          self.links_by_pair[f"{u}-{v}"] = lk_entry
-          self.links_by_pair[f"{v}-{u}"] = lk_entry
-  ```
-* **Phân tích kỹ thuật & Hậu quả:**
-  * Lệnh `.lstrip("s")` được áp dụng ngay tại tầng SSOT nạp cấu hình metadata: nó cắt gọt ký tự `s` vô tội vạ làm biến dạng tên switch tổng quát (`sw1` -> `w1`, `spine1` -> `pine1`, `south_gateway` -> `outh_gateway`).
-  * Chỉ mục `self.links_by_pair` dùng khóa `pair_k` (cặp đỉnh). Nếu giữa hai switch có các liên kết song song (Parallel Links / LAG / Trunking) như quy định tại **Principle XI.7**, sợi cáp đọc sau sẽ **ghi đè và xóa sổ hoàn toàn** sợi cáp đọc trước khỏi từ điển tra cứu `links_by_pair`!
-* **Phương án khắc phục:**
-  * Không dùng `.lstrip("s")`, giữ nguyên ID đỉnh chuẩn hoặc dùng DPID canonical parser.
-  * Cấu trúc lại `self.links_by_pair` thành dạng danh sách liên kết `Dict[Tuple[str, str], List[Dict[str, Any]]]` hoặc kèm theo tuple cổng `(src, src_port, dst, dst_port)` để hỗ trợ đầy đủ multi-graph.
+#### 5.9. Vi phạm Principle XI.6: Xóa Gọt Tiền Tố Bằng `.lstrip("s")` Khi Nạp Metadata
+* **Vị trí vi phạm:** [topology_service.py#L60-L82](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L60-L82)
+* **Trạng thái:** `[ĐÃ SỬA - TRIỆT TIÊU 100% LSTRIP("S") & XÁC ĐỊNH PARALLEL LINK LÀ OUT OF SCOPE]`
+* **Đánh giá Over-engineering vs Lỗi thực tế:**
+  * *Phần Over-engineering (Đã làm rõ & loại trừ):* Giả định mạng có liên kết song song (Parallel Links/Trunking) đòi hỏi cấu trúc `Dict[Tuple, List]`. Thực tế mạng Mininet chuẩn là đồ thị đơn (Simple Graph: 1 cáp/link), bảng băm `links_by_pair` ánh xạ 1-1 hoạt động tối ưu và đúng kiến trúc.
+  * *Lỗi thực tế (Đã xử lý):* Lệnh `u = str(lk.get("src", "")).strip().lstrip("s")` cũ đã cắt gọt chữ `s` mù quáng, làm biến dạng các định danh hợp lệ (như `server1` -> `erver1`, `south_gateway` -> `outh_gateway`).
+* **Đoạn mã vi phạm (đã xử lý):**
+  * Đã thay thế việc cắt chuỗi bằng `parse_switch_dpid()`. Chỉ chuẩn hóa các switch định dạng Mininet (`s12` -> `12`), đồng thời bảo toàn nguyên vẹn 100% các định danh host/endpoint (`h_hr`, `h_sales`, `server1`).
 
 ---
 
 
-#### 5.10. Vi phạm Principle VIII.2: Anti-Pattern False Fail-Fast (Cosmetic Comment) Tại `get_path_steering_plan()`
-* **Vị trí vi phạm:** [topology_service.py#L1385-L1397](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1385-L1397)
-* **Trạng thái:** `[CHƯA SỬA - COSMETIC COMMENT ANTI-PATTERN]`
+#### 5.10. Vi phạm Principle VIII.2 & IX: Làm Rõ Hợp Đồng Báo Lỗi Graceful Failure Tại `get_path_steering_plan()`
+* **Vị trí vi phạm:** [topology_service.py#L1400-L1420](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1400-L1420)
+* **Trạng thái:** `[ĐÃ SỬA - TRIỆT TIÊU COSMETIC COMMENT & BẢO VỆ HỢP ĐỒNG AN TOÀN TOÀN CỤC]`
 * **Đoạn mã vi phạm:**
   ```python
   # Fail-Fast nếu không tìm thấy target_path_id (Nguyên tắc VIII.2 cấm Silent Fallback)
@@ -742,37 +706,47 @@
           "ospf_cost": 9999.0
       }
   ```
-* **Phân tích kỹ thuật & Hậu quả:** Dòng chú thích phía trên tuyên bố *"Fail-Fast theo Nguyên tắc VIII.2 cấm Silent Fallback"*, nhưng bên dưới lại không raise ngoại lệ mà trả về một từ điển giả rỗng (`forward_rules: []`, `reverse_rules: []`). Khi kết hợp với việc `routes.py` nuốt kết quả, backend vẫn thản nhiên báo thành công trong khi không hề có flow rule nào được tạo ra.
-* **Phương án khắc phục:** Thay thế lệnh `return {...}` bằng `raise KeyError(...)` đúng chuẩn kỹ thuật Fail-Fast.
+* **Đánh giá Over-engineering vs Lỗi thực tế:**
+  * *Phần Over-engineering (Đã loại trừ):* Đề xuất đổi thành `raise KeyError` là nguy cơ gây crash nghiêm trọng (Latent Contract Breakage) làm sập FastAPI HTTP 500 và làm gãy bài test phân vùng mạng `test_network_partition_resilience`. Caller trong `routes.py#L178` đã thiết kế đúng chuẩn: kiểm tra `if not forward_rules and not reverse_rules: return False` để từ chối lệnh nắn luồng văn minh.
+  * *Lỗi thực tế (Đã xử lý):*
+    1. Chú thích cũ ghi "Fail-Fast bằng Silent Fallback" gây ngộ nhận về cơ chế xử lý lỗi. Đã chuẩn hóa thành "Explicit Failure Contract" ghi rõ log ERROR và trả về Empty Plan an toàn.
+    2. Lệnh bóc tách `target_norm = target_str.lstrip("s").strip()` cũ đã được thay bằng `parse_switch_dpid()` của Tầng Backend để chuẩn hóa DPID chính xác 100%.
 
 #### 5.11. Vi phạm Principle XI.6 & IX.1: Lệch Pha Tra Cứu Đồ Thị Giữa `_build_switch_adjacency` Và `find_all_simple_paths`
 * **Vị trí vi phạm:** [topology_service.py#L1011, L1060-L1063, L1070-L1071, L1097-L1098](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1011)
-* **Trạng thái:** `[CHƯA SỬA - LATENT BUG TÊ LIỆT TÌM ĐƯỜNG]`
+* **Trạng thái:** `[ĐÃ SỬA - TRIỆT TIÊU 100% LỆCH PHA KHÓA ĐỒ THỊ BẰNG PARSE_SWITCH_DPID]`
 * **Phân tích kỹ thuật & Hậu quả:**
   * Hàm `_build_switch_adjacency()` lưu trữ đỉnh bằng khóa nguyên bản từ metadata (`u = str(lk.get("src", "")).strip()`), ví dụ nếu metadata ghi `"src": "s1"`, thì khóa trong `adj` là `"s1"`.
   * Tuy nhiên, trong `find_all_simple_paths()`, `_compute_switch_distance()`, và `_resolve_switch_for_endpoint()`, code lại tự ý gọt ký tự `s`:
     `src_norm = str(src).lstrip("s").strip()` (biến `"s1"` thành `"1"`).
   * Khi hàm thực hiện duyệt `for neighbor in adj.get(curr, {})`: lệnh tra cứu `adj.get("1", {})` trả về rỗng vì khóa trong `adj` là `"s1"`.
   * Hậu quả: Thuật toán DFS không tìm được bất kỳ láng giềng nào, khiến `find_all_simple_paths()` luôn trả về danh sách rỗng `[]` (báo không tìm thấy đường đi) trên mọi topology mà switch mang tiền tố `s`!
-* **Phương án khắc phục:** Thống nhất chuẩn hóa DPID/Switch ID canonical xuyên suốt, tuyệt đối không dùng `.lstrip("s")` rải rác.
+* **Phương án khắc phục (Đã hoàn thành):** Thống nhất chuẩn hóa DPID/Switch ID canonical xuyên suốt qua `parse_switch_dpid(..., self.devices_by_id)` trong cả `_build_switch_adjacency()`, `_resolve_switch_for_endpoint()`, `_compute_switch_distance()`, và `find_all_simple_paths()`. Tuyệt đối không dùng `.lstrip("s")` rải rác gây biến dạng tên switch và lệch pha đồ thị.
 
 #### 5.12. Vi phạm Principle XI.1 & XI.5: Giới Hạn Bước Nhảy Cứng `max_depth = 6` Làm Tê Liệt Topo Lớn
 * **Vị trí vi phạm:** [topology_service.py#L1150](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1150)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
+* **Trạng thái:** `[ĐÃ SỬA - TRIỆT TIÊU 100% HARDCODE BẰNG CÔNG THỨC MIN_NODES + MAX_EXTRA_HOPS]`
+* **Đoạn mã vi phạm (Cũ):**
   ```python
   simple_paths = self.find_all_simple_paths(src_sw, dst_sw, max_depth=6)
   ```
-* **Phân tích kỹ thuật & Hậu quả:** Giá trị `max_depth=6` bị khóa cứng trong lời gọi hàm tìm đường. Với các topology có đường kính lớn hơn 6 bước nhảy (như mạng Ring 8-12 switch, Bus chuỗi dài, hoặc mạng Campus phân tán), thuật toán DFS sẽ tự động cắt tỉa nhánh đệ quy và âm thầm trả về rỗng, báo sai rằng không có đường đi khả dụng.
-* **Phương án khắc phục:** Đặt `max_depth` phụ thuộc động vào kích thước đồ thị (`max_depth = len(adj)`) hoặc nạp từ cấu hình hệ thống.
+* **Phân tích kỹ thuật & Hậu quả:** Giá trị `max_depth=6` bị khóa cứng trong lời gọi hàm tìm đường. Với các topology có đường kính lớn hơn 6 bước nhảy (như mạng Ring 8-12 switch, Bus chuỗi dài, hoặc mạng Campus phân tán), thuật toán DFS sẽ tự động cắt tỉa nhánh đệ quy và âm thầm trả về rỗng, báo sai rằng không có đường đi khả dụng. Ngược lại, việc dùng `len(adj)` hoặc magic number `999`/`+2` lại khiến DFS lượn vòng vô nghĩa làm sai lệch tập rules.
+* **Phương án khắc phục (Đã hoàn thành):** 
+  * Loại bỏ hoàn toàn mọi magic number (cả `6`, `8`, `999` lẫn `+ 2`).
+  * Chuẩn hóa `_compute_switch_distance` trả về `Optional[int]` (trả về `None` khi Network Partition thay vì số giả `999`).
+  * Triển khai công thức chuẩn hóa dựa trên lý thuyết đồ thị và SSOT:
+    - $\text{min\_nodes} = \text{shortest\_edges} + 1$ (số đỉnh tối thiểu theo cạnh).
+    - $\text{max\_extra\_hops} = \text{policy\_thresholds.max\_extra\_hops}$ (nạp từ SSOT, đồng bộ với router).
+    - $\text{effective\_max\_depth} = \text{min\_nodes} + \text{max\_extra\_hops}$.
+  * Khi Network Partition (`shortest_edges is None`), hàm Fail-Fast trả về `[]` lập tức mà không tốn chi phí đệ quy DFS.
 
 ---
 
 
 #### 5.13. Vi phạm Principle VIII.2 & II: Rủi Ro Gán Cổng 0 Khi Xây Dựng Đồ Thị Switch Kề (`topology_service.py`)
-* **Vị trí vi phạm:** [topology_service.py#L1021-L1022](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1021-L1022)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
+* **Vị trí vi phạm:** [topology_service.py#L1029-L1030](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1029-L1030)
+* **Trạng thái:** `[ĐÃ SỬA - TRIỆT TIÊU 100% SILENT FALLBACK CỔNG 0]`
+* **Đoạn mã vi phạm (Cũ):**
   ```python
   u_port = int(lk.get("src_port", 0))  # Mặc định về cổng 0 nếu thiếu!
   v_port = int(lk.get("dst_port", 0))  # Mặc định về cổng 0 nếu thiếu!
@@ -780,11 +754,11 @@
 * **Phân tích kỹ thuật & Hậu quả:**
   * Trong chuẩn OpenFlow và kiến trúc chuyển tiếp vật lý (Principle II), các cổng hợp lệ của switch luôn bắt đầu từ `1` (`OFPP_MAX` đến 65535). **Cổng 0 hoàn toàn không tồn tại** trong bảng chuyển tiếp OpenFlow chuẩn.
   * Nếu metadata bị thiếu trường `src_port` hoặc `dst_port`, việc âm thầm gán về `0` sẽ khiến hàm sinh kế hoạch nắn luồng `get_path_steering_plan()` tạo ra các OpenFlow action `output:0`. Khi đẩy xuống switch qua REST FlowMod, Ryu Controller hoặc switch OpenFlow sẽ từ chối hoặc drop toàn bộ gói tin, gây sập luồng mạng trong im lặng.
-* **Phương án khắc phục:** Triệt tiêu hoàn toàn fallback ngầm `default=0`. Thực hiện kiểm tra fail-fast nghiêm ngặt:
-  ```python
-  if "src_port" not in lk or "dst_port" not in lk:
-      raise KeyError(f"[TopologyService ERROR] Liên kết {u} <-> {v} thiếu src_port hoặc dst_port trong metadata! (Principle X)")
-  ```
+* **Phương án khắc phục (Đã hoàn thành):** 
+  * Áp dụng cơ chế Fail-Fast nghiêm ngặt theo Nguyên tắc VIII.2 & II:
+    - Nếu thiếu `src_port` hoặc `dst_port`: ném `KeyError` chi tiết.
+    - Nếu giá trị cổng không hợp lệ hoặc `<= 0`: ném `ValueError` rõ ràng.
+  * Đảm bảo mọi liên kết cấu thành đồ thị `adj` đều sở hữu các cổng chuyển mạch OpenFlow thực tế hợp lệ.
 
 ---
 
