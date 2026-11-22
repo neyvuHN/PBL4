@@ -395,3 +395,199 @@ Có **3 lý do khoa học và kỹ thuật** giải thích vì sao Baseline 1 kh
 #### 3. Rà soát toàn bộ các file dùng `PRIMARY` / `BACKUP` và Kế hoạch tái cấu trúc 6 Phases:
 * Toàn bộ danh sách 27 files đang kiểm tra điều kiện `PRIMARY` / `BACKUP`, nguyên nhân lịch sử của từng file, và kế hoạch tái cấu trúc 6 Phases đã được lập hồ sơ chi tiết tại:
   👉 **[`docs/TH_PRIMARY_BACKUP_TOPOLOGY_AGNOSTIC.md`](./TH_PRIMARY_BACKUP_TOPOLOGY_AGNOSTIC.md)**
+
+---
+
+## CÂU HỎI 10:
+> **1. Sau khi siết chặt định luật Invariant 6 trong Gatekeeper (`topology_validator.py`), mọi Host bắt buộc phải có liên kết nối tới Switch trong `links`. Vậy nếu muốn kiểm thử kịch bản Host bị Offline / Rút dây cáp thì hệ thống xử lý thế nào để không bị Gatekeeper chặn? Có nên xóa Host khỏi `devices` không?**  
+> **2. Việc Gatekeeper bắt buộc đủ 5 khối gốc (`version`, `devices`, `links`, `zones`, `policy_thresholds`) có làm gãy các bài unit test đồ thị thuật toán thuần túy cũ không, và giải pháp kiến trúc đã triển khai là gì?**
+
+### TRẢ LỜI:
+
+---
+
+### PHẦN 1: MÔ PHỎNG HOST OFFLINE / RÚT DÂY CÁP TRONG KIẾN TRÚC SDN
+
+#### 1. Bản chất vấn đề & Vì sao KHÔNG ĐƯỢC xóa Host khỏi `devices`:
+* **Quy tắc Gatekeeper (Invariant 6):** Bắt buộc mọi host trong `hosts` phải có mặt trong `host_connected_to_switch` (phải có liên kết cáp vật lý trong mảng `links`). Nếu host không có cáp cắm vào switch, Gatekeeper sẽ chặn đứng hệ thống ngay từ đầu (`validate_topology_metadata` trả về `is_valid: False`).
+* **Sai lầm nếu xóa host khỏi `devices`:**
+  * Nếu xóa host khỏi `devices`, hệ thống sẽ coi như host đó chưa từng tồn tại trong cơ sở dữ liệu mạng.
+  * Hậu quả: Hệ thống giám sát NOC, giao diện Frontend UI, và SDN Ryu Controller hoàn toàn mất dấu vết thiết bị (mất IP, MAC, Zone, nhãn định danh). Sơ đồ mạng không thể hiển thị trạng thái xám *"Disconnected / Offline"*, làm sai lệch bài toán quản lý tài nguyên CNTT (IT Asset Management).
+
+#### 2. Phương án giải quyết chuẩn SDN: Giữ nguyên sơ đồ cáp vật lý & Bơm sự cố động ở Runtime (Runtime Link Fault Injection)
+* **Nguyên lý kiến trúc:** 
+  * Tệp `topology_metadata.json` đóng vai trò là **Bản đồ đấu nối vật lý (Physical Patch Panel)**. Ngoài đời thực, dây cáp mạng vẫn được cắm từ máy tính vào ổ cắm âm tường/switch.
+  * Trạng thái *"Offline"* hay *"Rút dây"* là **trạng thái Logic ở tầng Runtime**, không phải là sự biến mất của sợi cáp trong sơ đồ thiết kế mạng.
+* **Cách thực hiện chuẩn:**
+  1. **Trong `topology_metadata.json`:** Vẫn giữ nguyên khai báo sợi cáp vật lý giữa host và switch trong mảng `links` để đảm bảo Gatekeeper kiểm định tính liên thông toàn vẹn (Principle II & Invariant 6).
+  2. **Khi chạy kịch bản kiểm thử Host Offline (Runtime Fault Injection):** Sử dụng các lệnh can thiệp động trong lúc mạng đang vận hành:
+     * **Tại Mininet (Mô phỏng rút cáp vật lý):**
+       ```python
+       # Ngắt liên kết giữa host h1 và switch s1:
+       net.configLinkStatus('h1', 's1', 'down')
+       # Hoặc hạ interface vật lý:
+       h1.cmd('ip link set h1-eth0 down')
+       ```
+     * **Tại Ryu SDN Controller (Mô phỏng ngắt cổng logic OpenFlow):**
+       Gửi thông điệp `OFPPortMod` với cờ `OFPPC_PORT_DOWN` để tắt cổng trên switch nối với host đó. Controller lập tức nhận diện sự kiện `EventOFPPortStatus` và xử lý chuyển dịch luồng theo thời gian thực mà không cần sửa file metadata.
+
+---
+
+### PHẦN 2: BẢO VỆ CÁC BÀI TEST ĐỒ THỊ THUẦN TÚY TRƯỚC GATEKEEPER 5 KHỐI
+
+#### 1. Vấn đề phát sinh:
+* Để ngăn ngừa lỗi sập backend (`KeyError` trong `topology_service.py` và `policy.py`), Gatekeeper đã đưa `zones` và `policy_thresholds` vào danh mục khối gốc bắt buộc (`required_root_keys = ["version", "devices", "links", "zones", "policy_thresholds"]`).
+* Tuy nhiên, các bài kiểm thử đơn vị cho thuật toán toán học (như Dijkstra, DFS tìm đường, k-Shortest Paths) chỉ tập trung vào cấu trúc topo đỉnh/cạnh, không cần tới dữ liệu giao diện UI (`zones`) hay thông số AI (`policy_thresholds`). Nếu bắt buộc 100% các fixture test nhỏ lẻ phải viết đủ 5 khối thì code test sẽ bị phình to và dễ gây lỗi dây chuyền (Cascading Failure) cho các bộ test suite cũ.
+
+#### 2. Phương án giải quyết đã triển khai: Phân tách chế độ thẩm định qua cờ `require_orchestration_profiles`
+Tại [backend_ai/utils/topology_validator.py](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L138-L168), hàm Gatekeeper được trang bị tham số tùy chọn:
+```python
+def validate_topology_metadata(
+    metadata_input: Union[str, Dict[str, Any]],
+    require_orchestration_profiles: bool = True
+) -> Tuple[bool, List[str]]:
+```
+
+* **Chế độ Production (`require_orchestration_profiles = True` - Mặc định):**
+  * Được tự động áp dụng tại `main.py` (FastAPI lifespan) và `network/topo_v1.py` (Mininet dynamic loader).
+  * Bắt buộc có đủ **5 khối gốc** và toàn bộ các trường UI/Metadata (`label`, `sublabel`, `type`, `zone`, `tier`, `is_critical`, `congestion_ratio`, `restore_ratio`).
+  * Đảm bảo an toàn tuyệt đối, fail-fast chặn đứng server ngay lúc khởi động nếu file cấu hình thiếu thông số vận hành (Principle X & VIII).
+
+* **Chế độ Pure Graph Test (`require_orchestration_profiles = False`):**
+  * Dành riêng cho các bài unit test thuật toán đồ thị.
+  * Chỉ kiểm tra tính toàn vẹn của **3 khối cốt lõi** (`version`, `devices`, `links`) gồm: tính hợp lệ của DPID/MAC/IP, kiểm tra vòng lặp tự thân, cổng bảo lưu OpenFlow, xung đột cổng cắm trùng, và kiểm tra tính liên thông switch/host.
+  * Không bắt lỗi nếu thiếu `zones` hay `policy_thresholds`, giúp viết test linh hoạt mà vẫn giữ nguyên kỷ luật an toàn của Production.
+
+---
+
+## CÂU HỎI 11:
+> **Giữ lại 2 nhãn `"type": "firewall"` và `"type": "lb"` trên các switch (`s3`, `s5`) trong `topology_metadata.json` có sao không? Nên giữ lại vì sao và không nên giữ lại vì sao? Lời khuyên kiến trúc khi bảo vệ đồ án là gì?**
+
+### TRẢ LỜI:
+
+Việc giữ lại hai nhãn `"type": "firewall"` và `"type": "lb"` cho các switch (`s3`, `s5`) **hoàn toàn KHÔNG gây lỗi hệ thống** (Gatekeeper đã hỗ trợ hợp lệ qua `ALLOWED_SWITCH_TYPES`). Tuy nhiên, việc giữ lại hay bỏ đi có những mặt được và mất rõ ràng:
+
+#### 1. NÊN GIỮ LẠI VÌ SAO? (Ưu điểm & Lý do giữ):
+* **Trực quan hóa trên Dashboard NOC (Frontend):** Giao diện Next.js/React dựa vào trường `type` để render icon chuyên biệt: `s3` có icon **Khiên lửa (Firewall)**, `s5` có icon **Cân bằng tải (Load Balancer)**. Nhờ đó, người xem dễ dàng hình dung cấu trúc phân vùng an ninh mạng doanh nghiệp (DMZ, Server Farm, Inspection Point).
+* **Tuân thủ Principle XIII (Miễn trừ tầng giao diện):** Theo Principle XIII, tầng UI được miễn trừ độc lập để không ảnh hưởng đến logic định tuyến lõi. Nếu đổi thành `"switch"`, toàn bộ icon trên UI sẽ biến thành switch thường, mất tính trực quan đã xây dựng từ trước.
+* **Đã được gắn nhãn miễn trừ chính thức:** Trong tài liệu phân tích lỗi (Mục 1.2), nhãn này đã được đánh dấu miễn trừ kỹ thuật: `[MIỄN TRỪ - GIỮ CHO UI PRESENTATION (Principle II & XIII Tagged)]`.
+
+#### 2. KHÔNG NÊN GIỮ LẠI VÌ SAO? (Rủi ro & Bẫy phản biện đồ án):
+* **Bẫy câu hỏi từ Hội đồng phản biện (Principle II - Topology Truthfulness):** Nếu thầy cô trong hội đồng hỏi sâu: *"Em khai báo s3 là Firewall, s5 là Load Balancer. Vậy trong Mininet/Ryu Controller em cài đặt module Stateful Inspection (iptables/conntrack/Snort) và Proxy L7 (Nginx/HAProxy) ở đoạn mã nào?"*  
+  $\rightarrow$ **Thực tế:** Trong Mininet, `s3` và `s5` chỉ là **Open vSwitch (OVS) L2/L3 thuần túy**, chỉ chuyển tiếp gói theo Flow Table chứ không có tính năng lọc gói stateful hay thuật toán proxy L7. Khai báo `type: "firewall"` dễ tạo cảm giác "khai báo khống" năng lực thiết bị.
+* **Nguy cơ tiềm ẩn vi phạm kiến trúc (Principle XI.5 & XI.6):** Nếu sau này có lập trình viên vô tình viết logic backend kiểu: `if node["type"] == "firewall": drop_packet()` thì sẽ vi phạm nguyên tắc định tuyến thuần túy theo đồ thị (Graph-theory routing).
+
+#### 3. Lời khuyên tối ưu khi bảo vệ đồ án:
+**BẠN NÊN TIẾP TỤC GIỮ LẠI 2 NHÃN NÀY** để giao diện hiển thị đẹp và demo trực quan nhất. Chuẩn bị sẵn câu trả lời khi bảo vệ:
+> *"Dạ thưa Thầy/Cô, về mặt mô phỏng hạ tầng SDN, `s3` và `s5` là các OpenFlow Switch tiêu chuẩn. Nhãn `firewall` và `lb` ở đây là **vai trò logic (Logical / Presentation Role)** để mô phỏng vị trí chốt chặn phân vùng mạng (DMZ) và trạm rẽ luồng trên Dashboard NOC. Toàn bộ logic định tuyến và điều phối tài nguyên AI của hệ thống hoạt động hoàn toàn tổng quát trên lý thuyết đồ thị mà không can thiệp heuristic."*
+
+---
+
+## CÂU HỎI 12:
+> **Giải thích bản chất lý thuyết chuyên sâu và nguy cơ kỹ thuật của 7 điểm trong Gatekeeper (`topology_validator.py`):**
+> 1. Vì sao so sánh `src_p == att_port` lại có nguy cơ gây lỗi oan sai (False Positive)?
+> 2. Trong SDN OpenFlow, vì sao 2 Host nối thẳng với nhau bằng cáp mạng lại bị cấm?
+> 3. Nguyên lý căn bản nào của TCP/IP bắt buộc Host IP và Default Gateway phải cùng Subnet?
+> 4. Vì sao kiểm tra trùng IP bằng chuỗi CIDR (`10.0.1.10/24`) lại làm lọt lưới lỗi trùng địa chỉ IP?
+> 5. Vì sao phải kiểm tra xung đột IP giữa `gateway_ip` của Switch và `ip` của Host?
+> 6. Vì sao Regex `\d{1,3}` cho phép số octet vượt quá 255 (ví dụ `999.999.999.999`)?
+> 7. Dải cổng bảo lưu OpenFlow (`OFPP_RESERVED`) là gì và vì sao `attached_port` trên Host phải tuân thủ?
+
+### TRẢ LỜI:
+
+---
+
+### PHẦN 1: Nguy cơ False Positive ở Invariant 7 do so sánh lệch kiểu (`src_p == att_port`)
+* **Quy chuẩn trong Đặc tả (`[note] QUY_UOC_RANG_BUOC_TOPOLOGY_METADATA.md`):**
+  * `src` và `dst` (Tên thiết bị): Bắt buộc là kiểu chuỗi (`string`), ví dụ `"1"`, `"h_sales"`.
+  * `src_port`, `dst_port`, `attached_port`: Bắt buộc là kiểu số nguyên (`integer`), ví dụ `1`, `2`, `3`.
+* **Cơ chế so sánh trong Python:**
+  * Thuộc tính `attached_port` trên Host đã được ép kiểm tra kiểu số nguyên `int` ở dòng 378.
+  * Tuy nhiên, trong mảng `links`, khi đọc `src_p = lk.get("src_port")`, nếu file JSON vô tình lưu dạng chuỗi `"src_port": "2"` (hoặc khi viết unit test mockup nhanh), biến `src_p` sẽ mang kiểu chuỗi `str` (`"2"`).
+  * Trong Python, phép so sánh bằng giữa chuỗi và số:
+    $$\texttt{"2" == 2} \longrightarrow \textbf{False}$$
+  * Hậu quả: Dù cả hai bên đều mang ý nghĩa là **cổng số 2**, phép so sánh vẫn trả về `False` và Gatekeeper báo lỗi oan sai: *"Bất đồng bộ cổng host: devices khai báo attached_port=2 nhưng links lại khai báo cổng khác!"*.
+  * **Giải pháp:** Luôn ép kiểu an toàn trước khi so sánh: `int(src_p) == int(att_port)`.
+
+---
+
+### PHẦN 2: Trong SDN OpenFlow, vì sao 2 Host nối thẳng nhau lại bị cấm?
+* **Khác biệt giữa Mạng truyền thống và SDN:**
+  * Trong mạng LAN gia đình truyền thống, hai máy tính có thể nối thẳng với nhau bằng cáp chéo (Crossover cable) để truyền dữ liệu ngang hàng (P2P).
+  * Nhưng trong **Mạng Điều Khiển Bằng Phần Mềm (SDN - OpenFlow)**, toàn bộ trí thông minh nằm ở **SDN Controller (Ryu)**. Controller chỉ quản lý, điều khiển và thu thập telemetry từ các **OpenFlow Switch**.
+* **Host không có OpenFlow Agent:**
+  * Host chỉ là máy trạm/server chạy Linux/Windows TCP/IP thông thường, không chạy giao thức OpenFlow.
+* **Hậu quả nếu nối Host A thẳng vào Host B:**
+  * Lưu lượng chạy giữa Host A và Host B sẽ đi tắt qua sợi cáp đó mà **hoàn toàn không đi qua bất kỳ Switch nào**.
+  * SDN Controller hoàn toàn **bị mù (Blind)** đối với luồng lưu lượng này: không đo được OpenFlow Port Stats, không cài được Flow Rules, AI không dự báo được nghẽn, và không thể điều phối bẻ tuyến (Traffic Steering).
+* **Kết luận:** Trong mạng SDN, cấu trúc đồ thị chuẩn bắt buộc:
+  * `Switch <---> Switch` (Liên kết truyền dẫn Core/WAN/Edge).
+  * `Switch <---> Host` (Liên kết biên Access đưa lưu lượng vào mạng).
+  * **Tuyệt đối cấm liên kết trực tiếp `Host <---> Host`.**
+
+---
+
+### PHẦN 3: Nguyên lý TCP/IP bắt buộc Host IP và Default Gateway phải cùng Subnet
+* **Quy trình gửi gói tin của một Host:**
+  * Khi Host A (`10.0.3.20/24`) gửi gói tin tới IP đích $X$:
+    * **Nếu $X$ cùng Subnet (`10.0.3.0/24`):** Host A gửi bản tin ARP nội bộ để lấy MAC của $X$ rồi truyền trực tiếp qua switch.
+    * **Nếu $X$ khác Subnet (ví dụ `8.8.8.8`):** Host A biết không thể gửi trực tiếp, bắt buộc phải gửi gói tin cho **Default Gateway** để Gateway định tuyến đi tiếp.
+* **Bản chất của việc gửi gói tin tới Default Gateway:**
+  * Để đẩy gói tin cho Gateway, Host A phải gửi gói tin **ARP Request** ở tầng Data Link (Layer 2) để hỏi: *"Địa chỉ MAC của Default Gateway là gì?"*.
+  * **Bản tin ARP Broadcast không bao giờ vượt qua được router hay dải mạng khác.** Nó chỉ có thể truyền trong phạm vi mạng con (Subnet cục bộ) của chính Host A.
+* **Kịch bản sai sót mà Validator hiện tại bỏ sót:**
+  * Host A khai báo IP: `10.0.3.20/24`, `default_route: "192.168.1.1"`.
+  * Switch nối với Host A khai báo: `gateway_ip: "192.168.1.1"`.
+  * Validator hiện tại chỉ so sánh chuỗi `"192.168.1.1" == "192.168.1.1"` $\rightarrow$ Báo Hợp lệ (Pass)!
+  * **Thực tế Mininet sẽ bị crash:** Dải IP của Host A (`10.0.3.0/24`) và dải IP của Gateway (`192.168.1.0/24`) nằm ở hai mạng hoàn toàn khác nhau. Khi Mininet chạy lệnh `ip route add default via 192.168.1.1`, Linux Kernel trên Host A sẽ báo lỗi ngay: `SIOCADDRT: Network is unreachable` và Host A bị cô lập hoàn toàn!
+* **Kết luận:** Địa chỉ `default_route` của Host **bắt buộc phải nằm trong không gian mạng con (Network Subnet)** của địa chỉ Host IP.
+
+---
+
+### PHẦN 4: Vì sao kiểm tra trùng IP bằng chuỗi CIDR lại làm lọt lưới lỗi trùng địa chỉ IP?
+* **Lý thuyết địa chỉ IPv4 (RFC 791):**
+  * Địa chỉ IPv4 gồm 32-bit. Ký hiệu CIDR `"10.0.1.10/24"` gồm:
+    * Phần địa chỉ thiết bị (Host Layer 3 Identifier): **`10.0.1.10`**.
+    * Phần mặt nạ mạng: **`/24`** (`255.255.255.0`).
+  * Trong cùng một hệ thống mạng, **không bao giờ được có 2 thiết bị mang cùng một địa chỉ IP**, bất kể mặt nạ mạng là gì.
+* **Lỗi trong code:**
+  * Hiện tại code lưu cả chuỗi CIDR vào tập hợp: `ip_set.add("10.0.1.10/24")`.
+  * Nếu ai đó cấu hình Host 1 là `"10.0.1.10/24"` và Host 2 là `"10.0.1.10/16"`:
+    * Về mặt vật lý mạng: Cả hai máy đều giữ chung IP `10.0.1.10` $\rightarrow$ Trùng IP 100%!
+    * Về mặt chuỗi: Chuỗi `"10.0.1.10/24"` khác chuỗi `"10.0.1.10/16"`, dẫn đến phép kiểm tra `raw_ip in ip_set` trả về `False` $\rightarrow$ **Bỏ lọt lỗi trùng IP!**
+* **Khắc phục:** Phải bóc tách lấy địa chỉ IP thuần túy (`raw_ip.split("/")[0]`) trước khi kiểm tra trong `ip_set`.
+
+---
+
+### PHẦN 5: Vì sao phải kiểm tra xung đột giữa `gateway_ip` của Switch và `ip` của Host?
+* Khi Switch đóng vai trò L3 Gateway, nó sở hữu địa chỉ `gateway_ip` (ví dụ `10.0.1.1`).
+* Không gian địa chỉ IP trong mạng phải là duy nhất.
+* Nếu Switch mang `gateway_ip: "10.0.1.1"` và một Host bất kỳ cũng được gán `"ip": "10.0.1.1/24"`, khi các máy trạm khác phát bản tin ARP tìm gateway, **cả Switch và Host đó sẽ cùng trả lời ARP Reply** (hiện tượng **ARP Conflict / ARP Race Condition**).
+* Kết quả: Bảng ARP trên các máy trạm bị nhảy loạn xạ (flapping), luồng lưu lượng bị chuyển hướng sai lúc vào switch lúc vào host, gây tê liệt mạng. Do đó, `ip_set` phải kiểm tra chéo cả `gateway_ip` của Switch lẫn `ip` của Host.
+
+---
+
+### PHẦN 6: Vì sao Regex `\d{1,3}` cho phép số octet vượt quá 255 (ví dụ `999.999.999.999`)?
+* **Bản chất nhị phân của IPv4:** Địa chỉ IPv4 gồm 4 Octet, mỗi Octet đúng 8-bit. Dải giá trị nhị phân 8-bit chỉ có thể từ:
+  $$00000000_2 = 0 \quad \text{đến} \quad 11111111_2 = 255$$
+  Bất kỳ số nào $> 255$ đều là địa chỉ IP không hợp lệ theo chuẩn RFC 791.
+* **Hạn chế của Regex:**
+  * Regex chỉ so khớp hình thức mặt chữ (Pattern Matching), không có tri thức số học.
+  * `\d{1,3}` chỉ hiểu là: *"chuỗi có từ 1 đến 3 chữ số liên tiếp"* (tức từ 0 đến 999).
+  * Chuỗi `999.999.999.999` có 4 cụm 3 chữ số nên nó hoàn toàn khớp mẫu `\d{1,3}`!
+* **Khắc phục:** Dùng module chuẩn `ipaddress.ip_address()` của Python để ném `ValueError` ngay khi có octet $> 255$.
+
+---
+
+### PHẦN 7: Dải cổng bảo lưu OpenFlow (`OFPP_RESERVED`) và ràng buộc trên `attached_port` của Host
+* **Chuẩn đặc tả OpenFlow 1.3:**
+  OpenFlow chia không gian cổng của Switch thành 2 phân vùng rõ rệt:
+  1. **Cổng vật lý thông thường (Physical Ports):** Từ $1$ đến $65279$ (`0x0001` - `0xfeff`). Đây là nơi cắm các sợi cáp vật lý thật giữa các Switch hoặc nối tới Host.
+  2. **Dải cổng bảo lưu đặc biệt (`OFPP_RESERVED`):** Từ $65280$ đến $65535$ (`0xff00` - `0xffff`). Dành riêng cho hệ thống OpenFlow nội bộ:
+     * `65534` (`OFPP_LOCAL`): Cổng ảo nội bộ đại diện cho interface IP quản trị của switch trên Linux.
+     * `65533` (`OFPP_CONTROLLER`): Cổng ảo chuyển gói tin lên Ryu Controller (`Packet-In`).
+     * `65535` (`OFPP_ALL`): Cổng ảo chuyển tiếp broadcast ra tất cả các cổng vật lý.
+* **Ý nghĩa của `attached_port` trên Host:**
+  * `attached_port: 2` đại diện cho sợi cáp từ card mạng của Host cắm vào cổng số 2 trên Switch.
+  * Vì là sợi cáp cắm vào switch, cổng này **bắt buộc phải nằm trong dải cổng vật lý: $1 \le \text{port} \le 65279$**.
+  * Nếu validator chỉ kiểm tra `attached_port < 1` mà bỏ quên cận trên ($> 65279$), người dùng có thể cấu hình nhầm `attached_port: 65534` (cổng LOCAL của switch). Khi Mininet gọi lệnh cắm dây `net.addLink(host, switch, port2=65534)`, Open vSwitch sẽ crash hoặc báo lỗi xung đột với interface hệ thống của Switch.

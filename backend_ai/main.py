@@ -13,15 +13,37 @@ if hasattr(sys.stdout, 'reconfigure'):
         sys.stderr.write(f"[Terminal Init Warning] Không thể cấu hình stdout UTF-8: {e}\n")
 
 import asyncio
+import os
+import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from backend_ai.api.routes import router as telemetry_router, ryu_polling_loop
 from backend_ai.api.websocket import router as ws_router
+from backend_ai.utils.topology_validator import validate_topology_metadata
+
+logger = logging.getLogger("backend_ai.main")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Thẩm định tính toàn vẹn của đồ thị mạng theo 13 định luật (Principle VIII, X - Fail-Fast Gatekeeper)
+    metadata_path = os.getenv(
+        "TOPOLOGY_METADATA_PATH",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "topology_metadata.json")
+    )
+    is_valid, validation_errors = validate_topology_metadata(metadata_path)
+    if not is_valid:
+        error_msg = (
+            f"[FATAL] Thẩm định topology_metadata.json THẤT BẠI ({len(validation_errors)} lỗi vi phạm):\n"
+            + "\n".join(f"  - {err}" for err in validation_errors)
+        )
+        sys.stderr.write(f"\n{error_msg}\n\n")
+        logger.error(error_msg)
+        raise RuntimeError(error_msg)
+
+    logger.info(f"Topology metadata đã được thẩm định thành công từ {metadata_path}")
+
     # Khởi chạy vòng lặp tự động đọc chỉ số Ryu REST API ở background
     polling_task = asyncio.create_task(ryu_polling_loop())
     yield

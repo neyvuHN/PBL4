@@ -241,7 +241,11 @@ class TestIsolatedTopologyRouting(unittest.TestCase):
                 {"src": "swB", "src_port": 2, "dst": "swC", "dst_port": 2, "capacity": "1G", "delay": "2ms", "max_queue_size": 1000},
                 {"src": "swC", "src_port": 1, "dst": "host_gamma", "dst_port": 1, "capacity": "100M", "delay": "1ms", "max_queue_size": 500}
             ],
-            "zones": {"CORE": {"display_name": "Core Fabric", "order": 1, "color_theme": "purple", "color_hex": "#8b5cf6"}}
+            "zones": {"CORE": {"display_name": "Core Fabric", "order": 1, "color_theme": "purple", "color_hex": "#8b5cf6"}},
+            "policy_thresholds": {
+                "congestion_ratio": 0.85,
+                "restore_ratio": 0.60
+            }
         }
         print(f"RAW_INPUT_DEVICES_COUNT = {len(arbitrary_topo['devices'])}")
         print(f"RAW_INPUT_LINKS_COUNT = {len(arbitrary_topo['links'])}")

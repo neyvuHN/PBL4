@@ -7,78 +7,205 @@ Ngăn chặn toàn bộ mã giả lập, giá trị mặc định ngầm định
 import json
 import os
 import re
-from typing import Dict, List, Tuple, Any, Union
+import ipaddress
+from typing import Dict, List, Tuple, Any, Union, Optional
 
 
 # Biểu thức chính quy cho các định dạng chuẩn
 DPID_REGEX = re.compile(r"^[0-9a-f]{16}$")
 MAC_REGEX = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
-CIDR_IP_REGEX = re.compile(r"^(\d{1,3}\.){3}\d{1,3}/(8|16|24|28|30|32)$")
+CIDR_IP_REGEX = re.compile(r"^(\d{1,3}\.){3}\d{1,3}/(?:[1-9]|[12]\d|3[0-2])$")
 IPV4_REGEX = re.compile(r"^(\d{1,3}\.){3}\d{1,3}$")
 HEX_COLOR_REGEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 BW_REGEX = re.compile(r"^[0-9]+(\.[0-9]+)?\s*(M|G|Mbps|Gbps)?$", re.IGNORECASE)
 DELAY_REGEX = re.compile(r"^[0-9]+(\.[0-9]+)?\s*(ms|s)?$", re.IGNORECASE)
+SWITCH_PREFIX_DIGIT_REGEX = re.compile(r"^s(\d+)$", re.IGNORECASE)
+
+# Tập hợp kiểu thiết bị hợp lệ (Principle II & XIII)
+ALLOWED_SWITCH_TYPES = {
+    "switch", "core", "wan", "edge", "access", "aggregation",
+    "leaf", "spine", "gateway", "router",
+    # Miễn trừ phục vụ hiển thị NOC UI (Principle II & XIII Tagged):
+    "firewall", "lb"
+}
+
+ALLOWED_HOST_TYPES = {
+    "host", "server", "cloud", "client", "endpoint", "workstation"
+}
+
+
+def validate_ipv4_format(ip_str: str) -> Tuple[bool, Optional[str]]:
+    """
+    Xác thực định dạng IPv4 chuẩn (Principle II, RFC 791).
+    Yêu cầu khớp biểu thức IPv4 và mỗi octet nằm trong khoảng 0-255.
+    Trả về (is_valid, error_detail).
+    """
+    s = ip_str.strip()
+    if not IPV4_REGEX.match(s):
+        return False, f"Chuỗi '{s}' không khớp định dạng 4 octet IPv4 (A.B.C.D)"
+    try:
+        ipaddress.IPv4Address(s)
+        return True, None
+    except (ipaddress.AddressValueError, ValueError) as e:
+        return False, str(e)
+
+
+def validate_ipv4_cidr_format(cidr_str: str) -> Tuple[bool, Optional[str], Optional[str]]:
+    """
+    Xác thực định dạng IPv4 CIDR chuẩn (Principle II, RFC 4632).
+    BẮT BUỘC có subnet mask /1 đến /32 và mỗi octet nằm trong khoảng 0-255.
+    Trả về (is_valid, pure_ip_str, error_detail).
+    """
+    s = cidr_str.strip()
+    if "/" not in s:
+        return False, None, "Thiếu tiền tố mặt nạ mạng Subnet CIDR (ví dụ: '/24')"
+    if not CIDR_IP_REGEX.match(s):
+        return False, None, f"Mặt nạ mạng hoặc định dạng CIDR '{s}' không hợp lệ (bắt buộc /1 đến /32)"
+    try:
+        iface = ipaddress.IPv4Interface(s)
+        return True, str(iface.ip), None
+    except (ipaddress.AddressValueError, ValueError) as e:
+        return False, None, str(e)
+
+
+def normalize_switch_id(val: Any) -> str:
+    """
+    Chuẩn hóa định danh switch an toàn (Principle XI.6):
+    Chỉ bóc tách tiền tố 's' khi chuỗi có dạng 's<digits>' (ví dụ: 's1' -> '1', 's12' -> '12').
+    Giữ nguyên toàn bộ các tên switch khác (ví dụ: 'spine1', 'sw1', 'south_gw', 'switch1', '1').
+    """
+    s = str(val).strip()
+    match = SWITCH_PREFIX_DIGIT_REGEX.match(s)
+    if match:
+        return match.group(1)
+    return s
+
+
+def resolve_switch_device(sw_val: Any, devices: Dict[str, Any]) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+    """
+    Tra cứu thiết bị switch trong 'devices' an toàn, không cắt tỉa chuỗi tùy tiện (Principle XI.6, X).
+    1. Tra cứu trực tiếp theo khóa dictionary chính xác.
+    2. Nếu chuỗi có dạng 's<digits>', thử tra cứu theo số 'digits'.
+    3. Nếu chuỗi là số '<digits>', thử tra cứu theo 's<digits>'.
+    Trả về: (found_key, device_dict) hoặc (None, None).
+    """
+    s = str(sw_val).strip()
+    if s in devices:
+        return s, devices[s]
+
+    norm = normalize_switch_id(s)
+    if norm in devices:
+        return norm, devices[norm]
+
+    if norm.isdigit():
+        s_candidate = f"s{norm}"
+        if s_candidate in devices:
+            return s_candidate, devices[s_candidate]
+
+    return None, None
+
+
+def resolve_node_device(node_val: Any, devices: Dict[str, Any]) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+    """
+    Tra cứu thiết bị (switch hoặc host) trong 'devices' an toàn và đồng bộ đa hình (Principle IX.3 & XI).
+    Tái sử dụng logic resolve_switch_device để khớp chính xác key hoặc phân giải an toàn 's<digits>' <-> '<digits>'.
+    """
+    return resolve_switch_device(node_val, devices)
+
+
+def match_switch_id(id1: Any, id2: Any) -> bool:
+    """
+    So sánh an toàn 2 định danh switch (Principle XI.6):
+    Khớp chính xác chuỗi hoặc khớp qua normalize_switch_id (chỉ bóc tách khi là 's<digits>').
+    """
+    s1 = str(id1).strip()
+    s2 = str(id2).strip()
+    if s1 == s2:
+        return True
+    return normalize_switch_id(s1) == normalize_switch_id(s2)
 
 
 def parse_bandwidth_mbps(val: Union[str, int, float]) -> float:
     """
     Quy đổi các biểu diễn băng thông ('100M', '1G', '10Mbps', 100) về đơn vị chuẩn Mbps (float).
-    Fail-fast nếu chuỗi không hợp lệ.
+    Fail-fast nếu chuỗi không hợp lệ hoặc giá trị <= 0 (Principle VIII.1 & VIII.8, XII).
     """
+    if isinstance(val, bool):
+        raise ValueError(f"Băng thông không thể là kiểu boolean, nhận được: {val}")
     if isinstance(val, (int, float)):
         if val <= 0:
             raise ValueError(f"Băng thông phải lớn hơn 0, nhận được: {val}")
         return float(val)
     
-    val_str = str(val).strip().upper()
+    val_str = str(val).strip()
     if not val_str:
         raise ValueError("Giá trị băng thông rỗng")
+
+    if not BW_REGEX.match(val_str):
+        raise ValueError(f"Định dạng chuỗi băng thông không hợp lệ: '{val}'")
     
-    if val_str.endswith("GBPS") or val_str.endswith("G"):
-        num_part = val_str.replace("GBPS", "").replace("G", "").strip()
-        return float(num_part) * 1000.0
-    elif val_str.endswith("MBPS") or val_str.endswith("M"):
-        num_part = val_str.replace("MBPS", "").replace("M", "").strip()
-        return float(num_part)
+    upper_str = val_str.upper()
+    if upper_str.endswith("GBPS") or upper_str.endswith("G"):
+        num_part = upper_str.replace("GBPS", "").replace("G", "").strip()
+        result = float(num_part) * 1000.0
+    elif upper_str.endswith("MBPS") or upper_str.endswith("M"):
+        num_part = upper_str.replace("MBPS", "").replace("M", "").strip()
+        result = float(num_part)
     else:
         # Số thuần túy ở dạng chuỗi
-        return float(val_str)
+        result = float(upper_str)
+
+    if result <= 0:
+        raise ValueError(f"Băng thông phải lớn hơn 0, nhận được: {val} (quy đổi: {result} Mbps)")
+
+    return result
 
 
 def parse_delay_ms(val: Union[str, int, float]) -> str:
     """
     Quy đổi các biểu diễn độ trễ ('1ms', '20ms', '0.5s', 1) về định dạng chuỗi chuẩn cho Mininet (ví dụ '1ms').
-    Fail-fast nếu chuỗi không hợp lệ.
+    Fail-fast nếu chuỗi không hợp lệ hoặc số âm (Principle VIII.1, XII).
     """
+    if isinstance(val, bool):
+        raise ValueError(f"Độ trễ không thể là kiểu boolean, nhận được: {val}")
     if isinstance(val, (int, float)):
         if val < 0:
             raise ValueError(f"Độ trễ không thể là số âm, nhận được: {val}")
-        return f"{val}ms"
+        return f"{int(val) if isinstance(val, float) and val.is_integer() else val}ms"
     
-    val_str = str(val).strip().lower()
+    val_str = str(val).strip()
     if not val_str:
         raise ValueError("Giá trị độ trễ rỗng")
+
+    if not DELAY_REGEX.match(val_str):
+        raise ValueError(f"Định dạng chuỗi độ trễ không hợp lệ: '{val}'")
     
-    if val_str.endswith("ms"):
-        num = float(val_str.replace("ms", "").strip())
-        if num < 0:
-            raise ValueError(f"Độ trễ không thể âm: {val_str}")
-        return f"{int(num) if num.is_integer() else num}ms"
-    elif val_str.endswith("s"):
-        num = float(val_str[:-1].strip()) * 1000.0
-        if num < 0:
-            raise ValueError(f"Độ trễ không thể âm: {val_str}")
-        return f"{int(num) if num.is_integer() else num}ms"
+    lower_str = val_str.lower()
+    if lower_str.endswith("ms"):
+        num = float(lower_str.replace("ms", "").strip())
+    elif lower_str.endswith("s"):
+        num = float(lower_str[:-1].strip()) * 1000.0
     else:
-        num = float(val_str)
-        if num < 0:
-            raise ValueError(f"Độ trễ không thể âm: {val_str}")
-        return f"{int(num) if num.is_integer() else num}ms"
+        num = float(lower_str)
+
+    if num < 0:
+        raise ValueError(f"Độ trễ không thể âm: {val_str}")
+
+    return f"{int(num) if num.is_integer() else num}ms"
 
 
-def validate_topology_metadata(metadata_input: Union[str, Dict[str, Any]]) -> Tuple[bool, List[str]]:
+def validate_topology_metadata(
+    metadata_input: Union[str, Dict[str, Any]],
+    require_orchestration_profiles: bool = True
+) -> Tuple[bool, List[str]]:
     """
     Thẩm định toàn diện tệp hoặc từ điển topology_metadata.json theo 13 định luật đồ thị.
+    :param metadata_input: Đường dẫn tệp JSON hoặc dictionary chứa dữ liệu topology metadata.
+    :param require_orchestration_profiles:
+           - True (mặc định cho Production / Mininet / Backend AI): Bắt buộc đủ 5 khối gốc
+             ('version', 'devices', 'links', 'zones', 'policy_thresholds') và các trường UI NOC.
+           - False (cho kiểm thử thuật toán đồ thị thuần túy): Chỉ yêu cầu 3 khối cốt lõi
+             ('version', 'devices', 'links').
     Trả về: (is_valid, list_of_errors)
     """
     errors: List[str] = []
@@ -97,8 +224,12 @@ def validate_topology_metadata(metadata_input: Union[str, Dict[str, Any]]) -> Tu
     else:
         return False, [f"Đầu vào không hợp lệ: mong đợi str hoặc dict, nhận được {type(metadata_input)}"]
 
-    # 2. Kiểm tra các khối gốc bắt buộc
-    required_root_keys = ["version", "devices", "links"]
+    # 2. Kiểm tra các khối gốc bắt buộc (Principle X & VIII.2)
+    if require_orchestration_profiles:
+        required_root_keys = ["version", "devices", "links", "zones", "policy_thresholds"]
+    else:
+        required_root_keys = ["version", "devices", "links"]
+
     for k in required_root_keys:
         if k not in data:
             errors.append(f"Thiếu khối bắt buộc ở cấp cao nhất: '{k}'")
@@ -115,24 +246,35 @@ def validate_topology_metadata(metadata_input: Union[str, Dict[str, Any]]) -> Tu
     if not isinstance(links, list):
         errors.append("Khối 'links' phải là một danh sách (list).")
 
-    # 3. Thẩm định Policy Thresholds (nếu có)
-    if policy_thresholds:
-        cong = policy_thresholds.get("congestion_ratio")
-        rest = policy_thresholds.get("restore_ratio")
-        if cong is not None and rest is not None:
-            try:
-                cong_f, rest_f = float(cong), float(rest)
-                if not (0.0 < rest_f < cong_f <= 1.0):
-                    errors.append(
-                        f"Ràng buộc ngưỡng AI vi phạm: 0.0 < restore_ratio ({rest_f}) < congestion_ratio ({cong_f}) <= 1.0"
-                    )
-            except (ValueError, TypeError) as e:
-                errors.append(f"Giá trị policy_thresholds không phải số hợp lệ: {e}")
+    # 3. Thẩm định Policy Thresholds (bắt buộc theo Principle X & VIII.2)
+    if "policy_thresholds" in data:
+        if not isinstance(policy_thresholds, dict) or not policy_thresholds:
+            errors.append("Khối 'policy_thresholds' phải là một dictionary không rỗng.")
+        else:
+            cong = policy_thresholds.get("congestion_ratio")
+            rest = policy_thresholds.get("restore_ratio")
+            if cong is None:
+                errors.append("Khối 'policy_thresholds' thiếu trường bắt buộc 'congestion_ratio'.")
+            if rest is None:
+                errors.append("Khối 'policy_thresholds' thiếu trường bắt buộc 'restore_ratio'.")
 
-    # 3.1 Thẩm định Khối Zones bắt buộc (Mục 2.5)
-    if zones:
-        if not isinstance(zones, dict):
-            errors.append("Khối 'zones' phải là một dictionary.")
+            if cong is not None and rest is not None:
+                if isinstance(cong, bool) or isinstance(rest, bool):
+                    errors.append("Giá trị policy_thresholds không thể là kiểu boolean.")
+                else:
+                    try:
+                        cong_f, rest_f = float(cong), float(rest)
+                        if not (0.0 < rest_f < cong_f <= 1.0):
+                            errors.append(
+                                f"Ràng buộc ngưỡng AI vi phạm: 0.0 < restore_ratio ({rest_f}) < congestion_ratio ({cong_f}) <= 1.0"
+                            )
+                    except (ValueError, TypeError) as e:
+                        errors.append(f"Giá trị policy_thresholds không phải số hợp lệ: {e}")
+
+    # 3.1 Thẩm định Khối Zones bắt buộc (Principle X & VIII.2)
+    if "zones" in data:
+        if not isinstance(zones, dict) or not zones:
+            errors.append("Khối 'zones' phải là một dictionary không rỗng.")
         else:
             for z_key, z_val in zones.items():
                 if not isinstance(z_val, dict):
@@ -141,14 +283,15 @@ def validate_topology_metadata(metadata_input: Union[str, Dict[str, Any]]) -> Tu
                 for req_f in ["display_name", "order", "color_theme", "color_hex"]:
                     if req_f not in z_val:
                         errors.append(f"Zone '{z_key}' thiếu trường bắt buộc '{req_f}'.")
-                if "order" in z_val and not isinstance(z_val["order"], int):
+                if "order" in z_val and (isinstance(z_val["order"], bool) or not isinstance(z_val["order"], int)):
                     errors.append(f"Zone '{z_key}' có 'order' không phải số nguyên.")
                 if "color_hex" in z_val and not HEX_COLOR_REGEX.match(str(z_val["color_hex"])):
                     errors.append(f"Zone '{z_key}' có 'color_hex' không đúng định dạng hex 6 ký tự (#RRGGBB): '{z_val.get('color_hex')}'.")
 
     # 4. Thẩm định Từng Thiết Bị (Devices)
     dpid_set = set()
-    ip_set = set()
+    switch_gw_ips: Dict[str, List[str]] = {}  # gw_ip -> [switch_id, ...] (hỗ trợ distributed anycast gateway)
+    host_ip_set: Dict[str, str] = {}          # pure_ip -> host_id (kiểm tra trùng lặp giữa các host và xung đột với switch)
     mac_set = set()
     switches = set()
     hosts = set()
@@ -182,27 +325,46 @@ def validate_topology_metadata(metadata_input: Union[str, Dict[str, Any]]) -> Tu
                 dpid_set.add(raw_dpid)
 
             # Ràng buộc UI & Metadata BẮT BUỘC cho Switch (Mục 1.2 & 2.1 quy ước)
-            for req_ui in ["label", "sublabel", "type", "zone"]:
-                if req_ui not in dev_v or not isinstance(dev_v[req_ui], str) or not dev_v[req_ui].strip():
-                    errors.append(f"Switch '{dev_id}' thiếu hoặc có thuộc tính UI bắt buộc '{req_ui}' không hợp lệ (cấm để trống).")
+            if require_orchestration_profiles:
+                for req_ui in ["label", "sublabel", "type", "zone"]:
+                    if req_ui not in dev_v or not isinstance(dev_v[req_ui], str) or not dev_v[req_ui].strip():
+                        errors.append(f"Switch '{dev_id}' thiếu hoặc có thuộc tính UI bắt buộc '{req_ui}' không hợp lệ (cấm để trống).")
 
-            if "zone" in dev_v and isinstance(dev_v["zone"], str) and zones and dev_v["zone"] not in zones:
-                errors.append(f"Switch '{dev_id}' khai báo zone '{dev_v['zone']}' không tồn tại trong khối 'zones'.")
+                if "tier" not in dev_v:
+                    errors.append(f"Switch '{dev_id}' thiếu trường bắt buộc 'tier'.")
+                elif isinstance(dev_v["tier"], bool) or not isinstance(dev_v["tier"], int) or dev_v["tier"] < 1:
+                    errors.append(f"Switch '{dev_id}' có 'tier' không phải số nguyên >= 1: {dev_v['tier']}.")
 
-            if "tier" not in dev_v:
-                errors.append(f"Switch '{dev_id}' thiếu trường bắt buộc 'tier'.")
-            elif not isinstance(dev_v["tier"], int) or dev_v["tier"] < 1:
-                errors.append(f"Switch '{dev_id}' có 'tier' không phải số nguyên >= 1: {dev_v['tier']}.")
+                if "is_critical" not in dev_v:
+                    errors.append(f"Switch '{dev_id}' thiếu trường bắt buộc 'is_critical'.")
+                elif not isinstance(dev_v["is_critical"], bool):
+                    errors.append(f"Switch '{dev_id}' có 'is_critical' không phải kiểu boolean (True/False).")
 
-            if "is_critical" not in dev_v:
-                errors.append(f"Switch '{dev_id}' thiếu trường bắt buộc 'is_critical'.")
-            elif not isinstance(dev_v["is_critical"], bool):
-                errors.append(f"Switch '{dev_id}' có 'is_critical' không phải kiểu boolean (True/False).")
+            if "type" in dev_v:
+                sw_type = str(dev_v["type"]).strip().lower()
+                if sw_type not in ALLOWED_SWITCH_TYPES:
+                    errors.append(
+                        f"Switch '{dev_id}' có 'type': '{dev_v['type']}' không hợp lệ. "
+                        f"Chỉ chấp nhận các kiểu switch: {sorted(list(ALLOWED_SWITCH_TYPES))}."
+                    )
+
+            if "zone" in dev_v and isinstance(dev_v["zone"], str):
+                if ("zones" in data or require_orchestration_profiles) and dev_v["zone"] not in zones:
+                    errors.append(f"Switch '{dev_id}' khai báo zone '{dev_v['zone']}' không tồn tại trong khối 'zones'.")
 
             if "gateway_ip" in dev_v:
-                gw_str = str(dev_v["gateway_ip"]).strip().split("/")[0]
-                if not IPV4_REGEX.match(gw_str):
-                    errors.append(f"Switch '{dev_id}' có 'gateway_ip' không hợp lệ: '{dev_v['gateway_ip']}'.")
+                raw_gw = str(dev_v["gateway_ip"]).strip()
+                gw_str = raw_gw.split("/")[0].strip()
+                is_gw_valid, gw_err = validate_ipv4_format(gw_str)
+                if not is_gw_valid:
+                    errors.append(f"Switch '{dev_id}' có 'gateway_ip' không hợp lệ: '{dev_v['gateway_ip']}' ({gw_err}).")
+                else:
+                    if gw_str in host_ip_set:
+                        errors.append(
+                            f"Xung đột địa chỉ IP: gateway_ip '{gw_str}' của switch '{dev_id}' "
+                            f"trùng với IP của host '{host_ip_set[gw_str]}'!"
+                        )
+                    switch_gw_ips.setdefault(gw_str, []).append(dev_id)
 
             # Cấm Switch dùng trường tên 'ip' (Mục 4 quy ước)
             if has_ip:
@@ -217,16 +379,27 @@ def validate_topology_metadata(metadata_input: Union[str, Dict[str, Any]]) -> Tu
             raw_ip = str(dev_v["ip"]).strip()
             raw_mac = str(dev_v["mac"]).strip().lower()
 
-            # Ràng buộc CIDR: BẮT BUỘC có subnet mask /
-            if "/" not in raw_ip or not CIDR_IP_REGEX.match(raw_ip):
+            # Ràng buộc CIDR: BẮT BUỘC có subnet mask / và octet hợp lệ (0-255)
+            is_cidr_valid, pure_host_ip, cidr_err = validate_ipv4_cidr_format(raw_ip)
+            if not is_cidr_valid:
                 errors.append(
                     f"Host '{dev_id}' có IP '{raw_ip}' không hợp lệ. "
-                    f"BẮT BUỘC phải khai báo rõ tiền tố Subnet CIDR (ví dụ: '10.0.1.10/24'). Cấm IP trần không có mặt nạ mạng."
+                    f"BẮT BUỘC phải khai báo rõ tiền tố Subnet CIDR (ví dụ: '10.0.1.10/24') và octet 0-255: {cidr_err}."
                 )
-            elif raw_ip in ip_set:
-                errors.append(f"Trùng lặp địa chỉ IP giữa các host: '{raw_ip}' trên host '{dev_id}' đã tồn tại!")
             else:
-                ip_set.add(raw_ip)
+                if pure_host_ip in host_ip_set:
+                    errors.append(
+                        f"Trùng lặp địa chỉ IP giữa các host: '{pure_host_ip}' trên host '{dev_id}' "
+                        f"đã tồn tại trên host '{host_ip_set[pure_host_ip]}'!"
+                    )
+                elif pure_host_ip in switch_gw_ips:
+                    sw_list_str = ", ".join(f"switch '{s}'" for s in switch_gw_ips[pure_host_ip])
+                    errors.append(
+                        f"Xung đột địa chỉ IP: IP '{pure_host_ip}' trên host '{dev_id}' "
+                        f"trùng với gateway_ip của {sw_list_str}!"
+                    )
+                else:
+                    host_ip_set[pure_host_ip] = dev_id
 
             # Ràng buộc MAC: 6 cặp hex và là Unicast (octet đầu là số chẵn)
             if not MAC_REGEX.match(raw_mac):
@@ -260,38 +433,96 @@ def validate_topology_metadata(metadata_input: Union[str, Dict[str, Any]]) -> Tu
                 errors.append(f"Host '{dev_id}' thiếu thuộc tính bắt buộc 'attached_switch'.")
             else:
                 att_sw_str = str(dev_v["attached_switch"]).strip()
-                att_sw_id = att_sw_str.lstrip("s")
-                if att_sw_id not in devices and att_sw_str not in devices:
+                sw_key, _ = resolve_switch_device(att_sw_str, devices)
+                if not sw_key:
                     errors.append(f"Host '{dev_id}' có attached_switch '{att_sw_str}' không tồn tại trong devices.")
 
             if "attached_port" not in dev_v:
                 errors.append(f"Host '{dev_id}' thiếu thuộc tính bắt buộc 'attached_port'.")
-            elif not isinstance(dev_v["attached_port"], int) or dev_v["attached_port"] < 1:
-                errors.append(f"Host '{dev_id}' có 'attached_port' không hợp lệ: {dev_v['attached_port']} (phải là số nguyên >= 1).")
+            elif (
+                isinstance(dev_v["attached_port"], bool)
+                or not isinstance(dev_v["attached_port"], int)
+                or dev_v["attached_port"] < 1
+                or dev_v["attached_port"] > 65279
+            ):
+                errors.append(
+                    f"Host '{dev_id}' có 'attached_port' không hợp lệ: {dev_v['attached_port']} "
+                    f"(bắt buộc là số nguyên trong dải 1 <= port <= 65279, các cổng >= 65280 bị OpenFlow bảo lưu)."
+                )
 
             # Ràng buộc default_route trên Host
             if "default_route" in dev_v:
                 def_route_str = str(dev_v["default_route"]).strip()
-                if not IPV4_REGEX.match(def_route_str):
-                    errors.append(f"Host '{dev_id}' có 'default_route' không hợp lệ: '{def_route_str}'.")
+                is_def_valid, def_err = validate_ipv4_format(def_route_str)
+                if not is_def_valid:
+                    errors.append(f"Host '{dev_id}' có 'default_route' không hợp lệ: '{def_route_str}' ({def_err}).")
+                elif is_cidr_valid:
+                    # Kiểm tra tính hợp lệ về mặt định tuyến TCP/IP L3: default_route phải nằm trong subnet của host (Principle II)
+                    try:
+                        host_net = ipaddress.ip_interface(raw_ip).network
+                        def_gw_addr = ipaddress.ip_address(def_route_str)
+                        if def_gw_addr not in host_net:
+                            errors.append(
+                                f"Host '{dev_id}' có default_route '{def_route_str}' nằm ngoài subnet '{host_net}' của host (IP: '{raw_ip}')! "
+                                f"Host không thể giao tiếp với default gateway qua tầng 2 (ARP/Routing unreachable)."
+                            )
+                        elif def_gw_addr == host_net.network_address:
+                            errors.append(
+                                f"Host '{dev_id}' có default_route '{def_route_str}' trùng với địa chỉ mạng (Network Address) của subnet {host_net}."
+                            )
+                        elif def_gw_addr == host_net.broadcast_address:
+                            errors.append(
+                                f"Host '{dev_id}' có default_route '{def_route_str}' trùng với địa chỉ quảng bá (Broadcast Address) của subnet {host_net}."
+                            )
+                    except Exception as e:
+                        errors.append(f"Lỗi kiểm tra subnet định tuyến giữa host '{dev_id}' và default_route '{def_route_str}': {e}")
 
                 # Kiểm tra khớp với gateway_ip của attached_switch
-                att_sw_id = str(dev_v.get("attached_switch", "")).strip().lstrip("s")
-                if att_sw_id in devices:
-                    sw_gw = devices[att_sw_id].get("gateway_ip")
-                    if sw_gw and str(sw_gw).strip().split("/")[0] != def_route_str:
+                sw_key, sw_device = resolve_switch_device(dev_v.get("attached_switch", ""), devices)
+                if sw_device:
+                    sw_gw = sw_device.get("gateway_ip")
+                    if not sw_gw:
+                        errors.append(
+                            f"Host '{dev_id}' khai báo default_route nhưng switch '{sw_key}' chưa cấu hình gateway_ip!"
+                        )
+                    elif str(sw_gw).strip().split("/")[0] != def_route_str:
                         errors.append(
                             f"Host '{dev_id}' khai báo default_route '{def_route_str}' không khớp với "
-                            f"gateway_ip '{sw_gw}' của switch '{att_sw_id}'!"
+                            f"gateway_ip '{sw_gw}' của switch '{sw_key}'!"
                         )
+            else:
+                # Nếu host không khai báo default_route nhưng attached_switch có gateway_ip
+                sw_key, sw_device = resolve_switch_device(dev_v.get("attached_switch", ""), devices)
+                if sw_device and sw_device.get("gateway_ip") and is_cidr_valid:
+                    sw_gw_str = str(sw_device["gateway_ip"]).strip().split("/")[0]
+                    try:
+                        host_net = ipaddress.ip_interface(raw_ip).network
+                        sw_gw_addr = ipaddress.ip_address(sw_gw_str)
+                        if sw_gw_addr not in host_net:
+                            errors.append(
+                                f"Host '{dev_id}' (IP: '{raw_ip}') gắn vào switch '{sw_key}' có gateway_ip '{sw_gw_str}' "
+                                f"nhưng gateway_ip này không thuộc subnet '{host_net}' của host!"
+                            )
+                    except Exception as e:
+                        errors.append(f"Lỗi kiểm tra subnet định tuyến giữa host '{dev_id}' và switch gateway '{sw_gw_str}': {e}")
 
             # Ràng buộc UI Completeness bắt buộc cho Host (Mục 1.2 & 2.2 quy ước)
-            for req_ui in ["label", "sublabel", "type", "zone"]:
-                if req_ui not in dev_v or not isinstance(dev_v[req_ui], str) or not dev_v[req_ui].strip():
-                    errors.append(f"Host '{dev_id}' thiếu hoặc có thuộc tính UI bắt buộc '{req_ui}' không hợp lệ (cấm để trống).")
+            if require_orchestration_profiles:
+                for req_ui in ["label", "sublabel", "type", "zone"]:
+                    if req_ui not in dev_v or not isinstance(dev_v[req_ui], str) or not dev_v[req_ui].strip():
+                        errors.append(f"Host '{dev_id}' thiếu hoặc có thuộc tính UI bắt buộc '{req_ui}' không hợp lệ (cấm để trống).")
 
-            if "zone" in dev_v and isinstance(dev_v["zone"], str) and zones and dev_v["zone"] not in zones:
-                errors.append(f"Host '{dev_id}' khai báo zone '{dev_v['zone']}' không tồn tại trong khối 'zones'.")
+            if "type" in dev_v:
+                h_type = str(dev_v["type"]).strip().lower()
+                if h_type not in ALLOWED_HOST_TYPES:
+                    errors.append(
+                        f"Host '{dev_id}' có 'type': '{dev_v['type']}' không hợp lệ. "
+                        f"Chỉ chấp nhận các kiểu host: {sorted(list(ALLOWED_HOST_TYPES))}."
+                    )
+
+            if "zone" in dev_v and isinstance(dev_v["zone"], str):
+                if ("zones" in data or require_orchestration_profiles) and dev_v["zone"] not in zones:
+                    errors.append(f"Host '{dev_id}' khai báo zone '{dev_v['zone']}' không tồn tại trong khối 'zones'.")
 
         else:
             errors.append(
@@ -327,20 +558,41 @@ def validate_topology_metadata(metadata_input: Union[str, Dict[str, Any]]) -> Tu
                 f"nhận được src={type(raw_u).__name__}, dst={type(raw_v).__name__}."
             )
 
-        u_id = str(raw_u).strip()
-        v_id = str(raw_v).strip()
+        raw_u_str = str(raw_u).strip()
+        raw_v_str = str(raw_v).strip()
 
-        # Invariant 1: Referential Integrity (Node phải tồn tại)
-        if u_id not in devices:
-            errors.append(f"Liên kết thứ {idx}: Thiết bị nguồn 'src': '{u_id}' không tồn tại trong 'devices'.")
-        if v_id not in devices:
-            errors.append(f"Liên kết thứ {idx}: Thiết bị đích 'dst': '{v_id}' không tồn tại trong 'devices'.")
+        u_resolved, _ = resolve_node_device(raw_u_str, devices)
+        v_resolved, _ = resolve_node_device(raw_v_str, devices)
 
-        # Invariant 5: No Self-Loop
+        # Invariant 1: Referential Integrity (Node phải tồn tại - Principle IX.3 & XI)
+        if not u_resolved:
+            errors.append(f"Liên kết thứ {idx}: Thiết bị nguồn 'src': '{raw_u_str}' không tồn tại trong 'devices'.")
+            u_id = raw_u_str
+        else:
+            u_id = u_resolved
+
+        if not v_resolved:
+            errors.append(f"Liên kết thứ {idx}: Thiết bị đích 'dst': '{raw_v_str}' không tồn tại trong 'devices'.")
+            v_id = raw_v_str
+        else:
+            v_id = v_resolved
+
+        # Invariant 5: No Self-Loop (kể cả tự thân đa hình '1' <-> 's1')
         if u_id == v_id:
-            errors.append(f"Liên kết thứ {idx}: Cấm vòng lặp tự thân ('src' và 'dst' đều là '{u_id}').")
+            errors.append(f"Liên kết thứ {idx}: Cấm vòng lặp tự thân ('src' và 'dst' đều trỏ về '{u_id}').")
+
+        # Invariant Đồ thị SDN: TUYỆT ĐỐI CẤM liên kết trực tiếp giữa Host với Host (Host bắt buộc phải nối Switch)
+        if u_id in hosts and v_id in hosts:
+            errors.append(
+                f"Liên kết thứ {idx} ({u_id} <-> {v_id}) không hợp lệ: TUYỆT ĐỐI CẤM liên kết trực tiếp giữa Host và Host "
+                f"trong mạng SDN OpenFlow. Mọi Host bắt buộc phải kết nối thông qua Switch."
+            )
 
         # Phân tích cổng
+        if isinstance(raw_u_port, bool) or isinstance(raw_v_port, bool):
+            errors.append(f"Liên kết thứ {idx} ({u_id}:{raw_u_port} <-> {v_id}:{raw_v_port}) có port là boolean (True/False), không hợp lệ.")
+            continue
+
         try:
             u_p = int(raw_u_port)
             v_p = int(raw_v_port)
@@ -379,15 +631,21 @@ def validate_topology_metadata(metadata_input: Union[str, Dict[str, Any]]) -> Tu
                 else:
                     host_used_ports.add(host_port_tuple)
 
-        # Invariant 10: Thông số vật lý liên kết bắt buộc trên từng sợi cáp (SSOT)
-        raw_bw = lk.get("capacity") or lk.get("bandwidth")
+        # Invariant 10: Thông số vật lý liên kết bắt buộc trên từng sợi cáp (SSOT - Principle X.2)
+        raw_bw = lk.get("capacity")
         if raw_bw is None:
-            errors.append(f"Liên kết thứ {idx} ({u_id} <-> {v_id}) thiếu thông số băng thông ('capacity' hoặc 'bandwidth').")
+            errors.append(f"Liên kết thứ {idx} ({u_id} <-> {v_id}) thiếu thông số băng thông 'capacity'.")
         else:
             try:
                 parse_bandwidth_mbps(raw_bw)
             except Exception as e:
                 errors.append(f"Liên kết thứ {idx} ({u_id} <-> {v_id}) có băng thông không hợp lệ: {raw_bw} ({e})")
+
+        if "bandwidth" in lk:
+            errors.append(
+                f"Liên kết thứ {idx} ({u_id} <-> {v_id}) sử dụng trường 'bandwidth'. "
+                f"TUYỆT ĐỐI CẤM trường 'bandwidth' trên 'links' (chỉ dùng cho Host NIC); phải dùng 'capacity' theo Principle X.2."
+            )
 
         raw_delay = lk.get("delay")
         if raw_delay is None:
@@ -401,6 +659,8 @@ def validate_topology_metadata(metadata_input: Union[str, Dict[str, Any]]) -> Tu
         raw_queue = lk.get("max_queue_size")
         if raw_queue is None:
             errors.append(f"Liên kết thứ {idx} ({u_id} <-> {v_id}) thiếu thông số 'max_queue_size'. CẤM DÙNG MẶC ĐỊNH theo Principle VIII.")
+        elif isinstance(raw_queue, bool):
+            errors.append(f"Liên kết thứ {idx} ({u_id} <-> {v_id}) có 'max_queue_size' là kiểu boolean (True/False), không phải số nguyên hợp lệ.")
         else:
             try:
                 if int(raw_queue) <= 0:
@@ -448,12 +708,13 @@ def validate_topology_metadata(metadata_input: Union[str, Dict[str, Any]]) -> Tu
                 except Exception as e:
                     errors.append(f"Lỗi kiểm tra Invariant 12 cho host '{h_id}': {e}")
 
-    # Invariant 6: Graph Connectivity (Mọi host phải nối tới ít nhất 1 switch)
+    # Invariant 6: Graph Connectivity (Mọi switch và host phải tham gia vào đồ thị mạng, không bị cô lập)
+    for sw in switches:
+        if sw not in connected_nodes:
+            errors.append(f"Switch '{sw}' bị cô lập hoàn toàn: không có liên kết nào trong 'links'!")
+
     for h in hosts:
-        # Nếu host có khai báo attached_switch trong devices thì cũng được tính
-        dev_h = devices.get(h, {})
-        att_sw = dev_h.get("attached_switch")
-        if h not in host_connected_to_switch and not att_sw:
+        if h not in host_connected_to_switch:
             errors.append(f"Host '{h}' bị cô lập hoàn toàn: không có liên kết nào nối tới switch!")
 
     # Invariant 7: Host Attached Port Consistency (nếu cả 2 cùng khai báo thì phải khớp)
@@ -462,18 +723,30 @@ def validate_topology_metadata(metadata_input: Union[str, Dict[str, Any]]) -> Tu
         att_sw = dev_h.get("attached_switch")
         att_port = dev_h.get("attached_port")
         if att_sw and att_port is not None:
-            # Chuẩn hóa tên switch để so sánh
-            att_sw_str = str(att_sw).strip().lstrip("s")
             # Tìm link tương ứng trong links
             matching_link = False
             for lk in links:
-                src_str = str(lk.get("src", "")).strip().lstrip("s")
-                dst_str = str(lk.get("dst", "")).strip().lstrip("s")
+                src_val = lk.get("src", "")
+                dst_val = lk.get("dst", "")
                 src_p = lk.get("src_port")
                 dst_p = lk.get("dst_port")
 
-                if (src_str == att_sw_str and str(lk.get("dst")) == h and src_p == att_port) or \
-                   (dst_str == att_sw_str and str(lk.get("src")) == h and dst_p == att_port):
+                # Chuẩn hóa ép kiểu số nguyên an toàn trước khi so sánh (Principle IX.3 & VIII)
+                try:
+                    src_p_int = int(src_p) if (src_p is not None and not isinstance(src_p, bool)) else None
+                except (ValueError, TypeError):
+                    src_p_int = None
+                try:
+                    dst_p_int = int(dst_p) if (dst_p is not None and not isinstance(dst_p, bool)) else None
+                except (ValueError, TypeError):
+                    dst_p_int = None
+                try:
+                    att_port_int = int(att_port) if (att_port is not None and not isinstance(att_port, bool)) else None
+                except (ValueError, TypeError):
+                    att_port_int = None
+
+                if (match_switch_id(src_val, att_sw) and str(dst_val) == h and src_p_int is not None and src_p_int == att_port_int) or \
+                   (match_switch_id(dst_val, att_sw) and str(src_val) == h and dst_p_int is not None and dst_p_int == att_port_int):
                     matching_link = True
                     break
             

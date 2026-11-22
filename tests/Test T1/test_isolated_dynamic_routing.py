@@ -257,6 +257,10 @@ class TestIsolatedTopologyRouting(unittest.TestCase):
                     "color_theme": "purple",
                     "color_hex": "#8b5cf6"
                 }
+            },
+            "policy_thresholds": {
+                "congestion_ratio": 0.85,
+                "restore_ratio": 0.60
             }
         }
         is_valid, errors = validate_topology_metadata(arbitrary_topo)

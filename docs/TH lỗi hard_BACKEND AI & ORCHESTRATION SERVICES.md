@@ -176,8 +176,8 @@
 
 
 #### 2.3. Vi phạm Principle X & VIII.2: Bỏ Sót Thẩm Định Bắt Buộc `policy_thresholds` và `zones`, Tạo An Toàn Giả Tạo
-* **Vị trí vi phạm:** [topology_validator.py#L112-L135](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L112-L135)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Vị trí vi phạm:** [topology_validator.py#L150-L195](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L150-L195)
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   # 3. Thẩm định Policy Thresholds (nếu có)
@@ -192,11 +192,11 @@
   * Trong `topology_validator.py`, khối `policy_thresholds` và `zones` bị bọc trong câu lệnh điều kiện `if policy_thresholds:` và `if zones:` (xem như tùy chọn / optional).
   * Nếu một tệp `topology_metadata.json` bị mất hoặc thiếu hai khối này, hàm `validate_topology_metadata()` vẫn trả về `is_valid: True (0 lỗi)`, tạo ra cảm giác an toàn giả tạo (False Sense of Security).
   * Tuy nhiên, ngay khi hệ thống khởi động, `topology_service.py` (L120) và `policy.py` (L48) sẽ lập tức quăng lỗi `KeyError` làm sập toàn bộ backend.
-* **Phương án khắc phục:** Đưa `policy_thresholds` và `zones` vào danh sách `required_root_keys`, fail-fast ngay lập tức nếu thiếu một trong hai khối này.
+* **Phương án khắc phục:** Đã bổ sung `policy_thresholds` và `zones` vào danh sách `required_root_keys`. Gatekeeper fail-fast ngay lập tức nếu thiếu một trong hai khối này, đồng thời xác thực cấu trúc con (định dạng dictionary không rỗng, kiểm tra `congestion_ratio`, `restore_ratio` và ràng buộc ngưỡng AI $0 < \text{restore} < \text{congestion} \le 1.0$).
 
 #### 2.4. Vi phạm Principle XII.2 & II: Cấu Trúc Dữ Liệu Mồ Côi `connected_nodes` & Bỏ Sót Kiểm Tra Switch Cô Lập
-* **Vị trí vi phạm:** [topology_validator.py#L356, L477-L478](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L356)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Vị trí vi phạm:** [topology_validator.py#L356, L477-L478, L510-L514](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L510-L514)
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   connected_nodes = set()
@@ -207,22 +207,22 @@
 * **Phân tích kỹ thuật & Hậu quả:**
   * Tập hợp `connected_nodes` được khởi tạo và ghi nhận các node có trong `links` nhưng hoàn toàn không bao giờ được đọc ở bất kỳ đâu trong file (vi phạm **Principle XII.2**: Cấm duy trì cấu trúc dữ liệu mồ côi).
   * Hậu quả nghiêm trọng hơn là hệ thống bỏ sót hoàn toàn khâu kiểm tra Switch cô lập: Nếu một switch `s99` được khai báo trong `devices` nhưng không nối với bất kỳ sợi cáp nào trong `links`, Validator hoàn toàn không phát hiện ra, vi phạm **Principle II (Topology Truthfulness)**.
-* **Phương án khắc phục:** Tận dụng `connected_nodes` để kiểm tra toàn bộ tập `switches`, ném lỗi nếu phát hiện switch nào không có mặt trong `connected_nodes` (`errors.append(f"Switch '{sw}' bị cô lập hoàn toàn...")`).
+* **Phương án khắc phục:** Đã tận dụng `connected_nodes` trong Invariant 6 để duyệt kiểm tra toàn bộ tập `switches`. Báo lỗi ngay lập tức nếu phát hiện switch nào không có mặt trong `connected_nodes` (`errors.append(f"Switch '{sw}' bị cô lập hoàn toàn: không có liên kết nào trong 'links'!")`), vừa loại bỏ cấu trúc mồ côi (Principle XII.2) vừa đảm bảo tính toàn vẹn liên thông đồ thị (Principle II).
 
 #### 2.5. Vi phạm Principle XII.1 & XII.2: Biến Regex Toàn Cục Không Sử Dụng (`BW_REGEX`, `DELAY_REGEX`)
-* **Vị trí vi phạm:** [topology_validator.py#L19-L20](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L19-L20)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Vị trí vi phạm:** [topology_validator.py#L19-L20, L80-L135](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L19-L20)
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   BW_REGEX = re.compile(r"^[0-9]+(\.[0-9]+)?\s*(M|G|Mbps|Gbps)?$", re.IGNORECASE)
   DELAY_REGEX = re.compile(r"^[0-9]+(\.[0-9]+)?\s*(ms|s)?$", re.IGNORECASE)
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Hai regex này được khai báo ở đầu file nhưng các hàm `parse_bandwidth_mbps` và `parse_delay_ms` bên dưới lại parse bằng logic chuỗi riêng biệt, khiến hai biến này trở thành dead code mồ côi (vi phạm **Principle XII**).
-* **Phương án khắc phục:** Xóa bỏ hai biến regex không dùng hoặc áp dụng chúng trực tiếp vào khâu thẩm định chuỗi đầu vào.
+* **Phương án khắc phục:** Đã tích hợp `BW_REGEX` và `DELAY_REGEX` trực tiếp vào hàm `parse_bandwidth_mbps` và `parse_delay_ms` để xác thực định dạng chuỗi trước khi bóc tách, fail-fast ngay lập tức nếu chuỗi sai định dạng hoặc chứa ký tự bất hợp lệ.
 
 #### 2.6. Vi phạm Principle II & VIII.2: Bỏ Sót Kiểm Tra Host Cô Lập Cáp Vật Lý (Silent Bypass Invariant 6 & 7)
-* **Vị trí vi phạm:** [topology_validator.py#L501-L508, L529-L535](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L501-L508)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Vị trí vi phạm:** [topology_validator.py#L523-L529](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L523-L529)
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   # Invariant 6:
@@ -231,22 +231,17 @@
       att_sw = dev_h.get("attached_switch")
       if h not in host_connected_to_switch and not att_sw:
           errors.append(f"Host '{h}' bị cô lập hoàn toàn: không có liên kết nào nối tới switch!")
-
-  # Invariant 7:
-  host_in_links = [lk for lk in links if str(lk.get("src")) == h or str(lk.get("dst")) == h]
-  if host_in_links and not matching_link:
-      errors.append(...)
   ```
 * **Phân tích kỹ thuật & Hậu quả:**
   * Giả sử một host khai báo `"attached_switch": "1"`, nhưng trong mảng `links` lại hoàn toàn không có sợi cáp nào cắm vào host này.
   * Vì host có khai báo `attached_switch` nên điều kiện `and not att_sw` trả về `False` $\rightarrow$ Invariant 6 không bắt lỗi.
   * Trong khi đó Invariant 7 chỉ kiểm tra khi `host_in_links` có phần tử $\rightarrow$ Không có link thì Invariant 7 cũng bỏ qua!
   * **Hậu quả:** Host không hề có sợi cáp vật lý nào trong mạng Mininet nhưng Validator vẫn cho là hợp lệ 100%, vi phạm **Principle II (Topology Truthfulness)** và che giấu lỗi cấu hình sai theo **Principle VIII.2**.
-* **Phương án khắc phục:** Bắt buộc mọi host trong `hosts` phải có mặt trong `host_connected_to_switch` (phải có link thực tế trong `links` nối tới switch). Loại bỏ điều kiện `and not att_sw` che giấu lỗi.
+* **Phương án khắc phục:** Đã loại bỏ hoàn toàn điều kiện che giấu lỗi `and not att_sw`. Bắt buộc mọi host trong `hosts` phải có mặt trong `host_connected_to_switch` (phải có liên kết thực tế trong `links` nối tới switch), nếu không sẽ bị ném lỗi fail-fast ngay lập tức.
 
 #### 2.7. Vi phạm Principle VIII.2: Bỏ Qua Kiểm Tra `default_route` Khi Switch Không Khai Báo `gateway_ip`
-* **Vị trí vi phạm:** [topology_validator.py#L328-L336](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L328-L336)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Vị trí vi phạm:** [topology_validator.py#L346-L355](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L346-L355)
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   sw_key, sw_device = resolve_switch_device(dev_v.get("attached_switch", ""), devices)
@@ -256,11 +251,11 @@
           errors.append(...)
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Nếu một host khai báo `"default_route": "10.0.1.1"` trỏ về switch đính kèm, nhưng switch đó lại không hề được cấu hình `"gateway_ip"` (`sw_gw is None`), khối `if sw_gw:` sẽ âm thầm bỏ qua mà không cảnh báo, dẫn đến việc cấu hình default gateway ảo không thể định tuyến được trong mạng thực tế.
-* **Phương án khắc phục:** Nếu host có `default_route` mà switch đính kèm không có `gateway_ip`, bắt buộc phải ghi nhận lỗi: `errors.append(f"Host '{dev_id}' khai báo default_route nhưng switch '{sw_key}' chưa cấu hình gateway_ip!")`.
+* **Phương án khắc phục:** Đã bổ sung nhánh kiểm tra `if not sw_gw:`: Báo lỗi ngay lập tức nếu host có `default_route` nhưng switch đính kèm chưa cấu hình `gateway_ip` (`Host '{dev_id}' khai báo default_route nhưng switch '{sw_key}' chưa cấu hình gateway_ip!`).
 
 #### 2.8. Vi phạm Principle VIII.1 & VIII.8: `parse_bandwidth_mbps` Bỏ Sót Kiểm Tra Giá Trị Chuỗi `<= 0` (`-100M`, `0M`)
-* **Vị trí vi phạm:** [topology_validator.py#L78-L95](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L78-L95)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Vị trí vi phạm:** [topology_validator.py#L73-L105](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L73-L105)
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   if isinstance(val, (int, float)):
@@ -273,37 +268,37 @@
       return float(num_part) # Không kiểm tra <= 0
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Điều kiện `val <= 0` chỉ kiểm tra cho trường hợp `int/float`. Khi truyền vào chuỗi như `"-100M"` hoặc `"0M"`, hàm trả về `-100.0` hoặc `0.0` mà không hề ném `ValueError`, cho phép băng thông âm hoặc bằng 0 lọt lưới vào hệ thống.
-* **Phương án khắc phục:** Đặt kiểm tra `if result <= 0: raise ValueError(...)` ở cuối hàm trước khi `return` cho mọi kiểu dữ liệu.
+* **Phương án khắc phục:** Áp dụng `BW_REGEX` chặn tiền tố âm, đồng thời đặt chốt chặn cuối `if result <= 0: raise ValueError(...)` áp dụng cho mọi kiểu dữ liệu trước khi trả về.
 
 #### 2.9. Vi phạm Principle X.2 & Anti-Pattern Mục 3: Bẫy Chắp Vá "Or-Fallback" Tên Trường Băng Thông (`capacity` or `bandwidth`)
-* **Vị trí vi phạm:** [topology_validator.py#L433](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L433)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Vị trí vi phạm:** [topology_validator.py#L525-L538](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L525-L538)
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   raw_bw = lk.get("capacity") or lk.get("bandwidth")
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Vi phạm quy tắc SSOT (Principle X.2): Thông số dung lượng trên đường truyền Switch Link phải nhất quán duy nhất là `"capacity"`, trong khi card mạng Host là `"bandwidth"`. Việc viết `lk.get("capacity") or lk.get("bandwidth")` là bẫy chắp vá "Defensive Or-Fallback Trap", dung túng cho việc cấu hình sai tên trường giữa link và host.
-* **Phương án khắc phục:** Thống nhất bắt buộc trường `"capacity"` trên mảng `links`. Nếu thiếu `"capacity"`, báo lỗi trực tiếp.
+* **Phương án khắc phục:** Đã thống nhất bắt buộc trường `"capacity"` trên mảng `links`. Nếu thiếu `"capacity"`, ném lỗi trực tiếp (`thiếu thông số băng thông 'capacity'`). Đồng thời cấm tuyệt đối việc sử dụng trường `"bandwidth"` trên `links` (`TUYỆT ĐỐI CẤM trường 'bandwidth' trên 'links' (chỉ dùng cho Host NIC); phải dùng 'capacity' theo Principle X.2`).
 
 #### 2.10. Vi phạm Principle XI.6: Biểu Thức Chính Quy `CIDR_IP_REGEX` Cứng Nhắc Giới Hạn Subnet Mask
 * **Vị trí vi phạm:** [topology_validator.py#L16](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L16)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   CIDR_IP_REGEX = re.compile(r"^(\d{1,3}\.){3}\d{1,3}/(8|16|24|28|30|32)$")
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Regex chỉ cho phép 6 subnet mask cố định `(8|16|24|28|30|32)`. Nếu topology sử dụng các subnet phổ biến khác trong thực tế như `/29` (cụm DMZ 8 IP), `/27`, `/26`, `/25`, `/22`, Validator sẽ báo lỗi sai.
-* **Phương án khắc phục:** Mở rộng regex để chấp nhận mọi tiền tố CIDR hợp lệ từ 1 đến 32: `^(\d{1,3}\.){3}\d{1,3}/(?:[1-9]|[12]\d|3[0-2])$`.
+* **Phương án khắc phục:** Đã mở rộng regex để chấp nhận mọi tiền tố CIDR hợp lệ từ 1 đến 32: `^(\d{1,3}\.){3}\d{1,3}/(?:[1-9]|[12]\d|3[0-2])$`.
 
-#### 2.11. Vi phạm Principle II: Thiếu Kiểm Tra Tính Hợp Lệ Của Thuộc Tính `type` Trên Thiết Bị
-* **Vị trí vi phạm:** [topology_validator.py#L235-L237, L339-L341](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L235-L237)
-* **Trạng thái:** `[CHƯA SỬA]`
+#### 2.11. Vi phạm Principle II: Thiếu Kiểm Tra Tính Hợp Lệ Của Thuộc Tính `type` Trên Thiết Bị 
+* **Vị trí vi phạm:** [topology_validator.py#L22-L34, L295-L305, L400-L412](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L22-L34)
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Phân tích kỹ thuật & Hậu quả:** Validator chỉ kiểm tra trường `"type"` là chuỗi không rỗng, nhưng không kiểm tra tập giá trị hợp lệ. Do đó, các nhãn thiết bị ảo tưởng như `"type": "firewall"`, `"type": "lb"` (đã bị cấm trong Principle II) vẫn được Validator chấp nhận mà không cảnh báo.
-* **Phương án khắc phục:** Định nghĩa tập `ALLOWED_DEVICE_TYPES` hợp lệ cho Switch (`"switch"`) và Endpoint (`"host"`, `"server"`, `"cloud"`...), ném cảnh báo/lỗi nếu xuất hiện các nhãn chức năng phần cứng giả định.
+* **Phương án khắc phục:** Đã định nghĩa tập `ALLOWED_SWITCH_TYPES` hợp lệ cho Switch (`switch`, `core`, `wan`, `edge`, `access`, `aggregation`, `leaf`, `spine`, `gateway`, `router`, kèm nhãn miễn trừ hiển thị NOC `firewall`, `lb` theo Principle II & XIII) và `ALLOWED_HOST_TYPES` cho Endpoint (`host`, `server`, `cloud`, `client`, `endpoint`, `workstation`). Gatekeeper fail-fast ném lỗi nếu xuất hiện nhãn không thuộc danh mục hợp lệ.
 
 #### 2.12. Vi phạm Principle IX.3 & XI: Tra Cứu Node Trong `links` Chưa Đồng Bộ Tính Đa Hình
-* **Vị trí vi phạm:** [topology_validator.py#L384-L387](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L384-L387)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Vị trí vi phạm:** [topology_validator.py#L70-L75, L460-L485](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L460-L485)
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   if u_id not in devices:
@@ -312,7 +307,99 @@
       errors.append(f"Liên kết thứ {idx}: Thiết bị đích 'dst': '{v_id}' không tồn tại trong 'devices'.")
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Trong khi trường `attached_switch` của Host đã được hỗ trợ hàm `resolve_switch_device()` để nhận diện cả `"1"` lẫn `"s1"`, thì ở mảng `links`, `u_id` và `v_id` vẫn đang kiểm tra cứng `u_id not in devices`. Nếu trong `devices` đặt key là `"1"` mà trong `links` cấu hình `"src": "s1"`, Validator sẽ báo lỗi không tìm thấy thiết bị nguồn.
-* **Phương án khắc phục:** Đồng bộ cơ chế phân giải định danh node trong `links` thông qua `resolve_switch_device()` hoặc tra cứu song song cả key số và tiền tố `s` an toàn.
+* **Phương án khắc phục:** Đã đồng bộ cơ chế phân giải định danh node trong `links` thông qua `resolve_node_device()`, chuẩn hóa đa hình `u_id` và `v_id` về canonical key trong `devices`. Đồng thời phát hiện chính xác các vòng lặp tự thân đa hình chéo như `src: "1"` và `dst: "s1"`.
+
+#### 2.13. Vi phạm Principle IX.3: Nguy Cơ False Positive Ở Invariant 7 Do So Sánh Lệch Kiểu (`src_p == att_port`)
+* **Vị trí vi phạm:** [topology_validator.py](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  if (match_switch_id(src_val, att_sw) and str(dst_val) == h and src_p == att_port) or \
+     (match_switch_id(dst_val, att_sw) and str(src_val) == h and dst_p == att_port):
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** `att_port` đã được kiểm tra là số nguyên `int` ở dòng 378, nhưng `src_p = lk.get("src_port")` lấy trực tiếp từ dictionary. Nếu trong JSON hoặc khi viết test nhanh cấu hình `"src_port": "2"` (chuỗi), thì trong Python `"2" == 2` sẽ trả về `False`. Hệ thống sẽ báo lỗi oan (False Positive): *"Bất đồng bộ cổng host..."*.
+* **Phương án khắc phục:** Đã chuẩn hóa ép kiểu số nguyên an toàn trước khi so khớp: ép kiểu `src_p_int` và `dst_p_int` sang `int` khi hợp lệ để so khớp với `att_port_int`.
+
+#### 2.14. Vi phạm Principle VIII.2 & X.3: Lỗ Hổng Silent Bypass Kiểm Tra Zone Khi Tập `zones` Rỗng
+* **Vị trí vi phạm:** [topology_validator.py](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  if "zone" in dev_v and isinstance(dev_v["zone"], str) and zones and dev_v["zone"] not in zones:
+      errors.append(...)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Điều kiện `and zones` (nếu `zones` rỗng `{}` thì `bool(zones)` là `False`). Khi đó, biểu thức `dev_v["zone"] not in zones` bị bỏ qua hoàn toàn. Nếu metadata có `zones: {}` hoặc ở chế độ test, thiết bị khai báo `zone: "KHONG_TON_TAI"` sẽ lọt lưới mà không bị báo lỗi.
+* **Phương án khắc phục:** Đã loại bỏ điều kiện ngầm `and zones`. Khi `"zones"` xuất hiện trong topology metadata hoặc khi kích hoạt `require_orchestration_profiles`, bất kỳ switch/host nào khai báo `zone` không nằm trong `zones` đều lập tức bị bắt lỗi.
+
+#### 2.15. Vi phạm Principle VIII.1 & II: Trùng Lặp Địa Chỉ IP Bị Lọt Lưới Do So Sánh Cả Chuỗi Subnet Mask
+* **Vị trí vi phạm:** [topology_validator.py](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  raw_ip = str(dev_v["ip"]).strip()
+  ...
+  elif raw_ip in ip_set:
+      errors.append(f"Trùng lặp địa chỉ IP giữa các host: '{raw_ip}'...")
+  else:
+      ip_set.add(raw_ip)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** `ip_set` lưu cả chuỗi CIDR. Giả sử có 2 host vô tình bị cấu hình trùng IP nhưng khác mask: Host A là `"10.0.1.10/24"`, Host B là `"10.0.1.10/16"`. Vì hai chuỗi khác nhau, `raw_ip in ip_set` trả về `False`! Hai host trùng địa chỉ IP vật lý trên cùng mạng sẽ không bị bắt lỗi, gây xung đột IP/ARP khi vận hành.
+* **Phương án khắc phục:** Đã bóc tách địa chỉ IP thuần túy (`raw_ip.split("/")[0].strip()`) và chuẩn hóa qua `ipaddress.ip_interface(raw_ip).ip` trước khi kiểm tra trùng lặp trong `host_ip_set`.
+
+#### 2.16. Vi phạm Principle II & VIII.1: Chưa Kiểm Tra Xung Đột IP Giữa `gateway_ip` Của Switch Và `ip` Của Host
+* **Vị trí vi phạm:** [topology_validator.py](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:** `ip_set` trước đây chỉ thu thập IP của các Host. Nếu Switch 1 có `gateway_ip = "10.0.1.1"`, và có một Host bất kỳ cũng đặt IP là `"10.0.1.1/24"`, validator trước đây không phát hiện ra vụ tranh chấp IP (IP conflict/ARP race condition) nghiêm trọng này.
+* **Phương án khắc phục:** Đã xây dựng `switch_gw_ips` và `host_ip_set`, xác thực đối chiếu chéo giữa Host IP và Switch Gateway IP để ngăn chặn xung đột IP, đồng thời hỗ trợ đầy đủ kiến trúc anycast / distributed gateway trên nhiều switch mà không gây false positive.
+
+#### 2.17. Vi phạm Principle II: Regex IPv4 Và CIDR Cho Phép Octet Vượt Quá 255 (Ví Dụ: `999.999.999.999`)
+* **Vị trí vi phạm:** [topology_validator.py](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  CIDR_IP_REGEX = re.compile(r"^(\d{1,3}\.){3}\d{1,3}/(?:[1-9]|[12]\d|3[0-2])$")
+  IPV4_REGEX = re.compile(r"^(\d{1,3}\.){3}\d{1,3}$")
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** `\d{1,3}` khớp với bất kỳ số nào từ 0 đến 999. Do đó các địa chỉ sai chuẩn RFC 791 như `300.1.1.1` hay `999.888.777.666/24` vẫn vượt qua được kiểm tra regex này.
+* **Phương án khắc phục:** Đã bổ sung 2 hàm kiểm tra chuẩn `validate_ipv4_format()` và `validate_ipv4_cidr_format()` tích hợp `ipaddress.IPv4Address()` và `ipaddress.IPv4Interface()`, ném lỗi chuẩn xác khi phát hiện octet vượt quá 255 hoặc định dạng không hợp lệ.
+
+#### 2.18. Vi phạm Principle XI.1 & Invariant 9: Bỏ Quên Kiểm Tra Cổng OpenFlow Bảo Lưu (`OFPP_RESERVED`) Trên `attached_port` Của Host
+* **Vị trí vi phạm:** [topology_validator.py](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  if "attached_port" not in dev_v:
+      errors.append(...)
+  elif not isinstance(dev_v["attached_port"], int) or dev_v["attached_port"] < 1:
+      errors.append(...)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Với Switch trong `links`, validator chặn dải cổng $1 \le \text{port} \le 65279$. Tuy nhiên, trên Host, thuộc tính `attached_port` chính là cổng vật lý trên switch mà host đó cắm vào, nhưng ở đây lại chỉ kiểm tra `< 1`. Nếu ai đó đặt `attached_port: 65534` (cổng `OFPP_LOCAL` của OpenFlow) hoặc `70000`, validator trên khối `devices` sẽ không bắt được, gây lỗi xung đột interface khi Mininet tạo link.
+* **Phương án khắc phục:** Đã chuẩn hóa bắt buộc `1 <= dev_v["attached_port"] <= 65279` và chặn đứng mọi cổng bảo lưu OpenFlow (`OFPP_RESERVED` $\ge 65280$).
+
+#### 2.19. Vi phạm Principle VIII: Bẫy Ép Kiểu Ngầm Định Của Python (`isinstance(True, int) == True`)
+* **Vị trí vi phạm:** [topology_validator.py](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  # Ví dụ dòng 292:
+  elif not isinstance(dev_v["tier"], int) or dev_v["tier"] < 1: ...
+  # Dòng 544:
+  if int(raw_queue) <= 0: ...
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Trong Python, `bool` là lớp con của `int` (`isinstance(True, int)` trả về `True` và `int(True) == 1`). Nếu trong JSON ai đó vô tình viết `"max_queue_size": true` hoặc `"tier": true`, phép kiểm tra `isinstance(..., int)` và `<= 0` sẽ bị lọt lưới.
+* **Phương án khắc phục:** Đã bổ sung kiểm tra loại trừ boolean tường minh (`isinstance(..., bool)`) trên toàn bộ các thuộc tính số nguyên và số thực: `tier`, `attached_port`, `max_queue_size`, `order`, `link_ports`, `policy_thresholds`, `parse_bandwidth_mbps` và `parse_delay_ms`.
+
+#### 2.20. Vi phạm Principle II: Chưa Kiểm Tra Tính Hợp Lệ Về Mặt Định Tuyến Giữa Host IP Và Default Gateway
+* **Vị trí vi phạm:** [topology_validator.py](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:** Validator trước đây chỉ so sánh xem chuỗi `default_route` có bằng với chuỗi `gateway_ip` của switch hay không. Nếu Host có IP là `10.0.3.20/24` nhưng switch lại cấu hình gateway là `192.168.1.1`, thì dù hai bên có khai báo khớp chuỗi `192.168.1.1`, Host này về nguyên lý mạng TCP/IP không thể nào giao tiếp được với gateway vì khác subnet (ARP không tới được, Linux kernel báo `Network is unreachable`).
+* **Phương án khắc phục:** Đã dùng `ipaddress.ip_interface(raw_ip).network` để kiểm tra tính toàn vẹn subnet; bắt buộc `default_route` phải nằm trong subnet của host, đồng thời cấm trùng với Network Address hoặc Broadcast Address.
+
+#### 2.21. Vi phạm Principle II & Invariant Đồ Thị SDN: Chưa Cấm Tường Minh Liên Kết Trực Tiếp Giữa Host Với Host
+* **Vị trí vi phạm:** [topology_validator.py](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:** Trong SDN OpenFlow, toàn bộ Host bắt buộc phải nối vào Switch để Controller kiểm soát luồng. Nếu topology khai báo liên kết trực tiếp giữa hai host (`h1` nối thẳng `h2`), validator trước đây chỉ phát hiện nếu host đó không nối tới switch nào. Nhưng nếu `h1` vừa nối switch vừa nối `h2`, liên kết `h1 <-> h2` sẽ không hề bị ngăn chặn, tạo ra luồng lưu lượng ngầm nằm ngoài tầm kiểm soát của SDN Controller.
+* **Phương án khắc phục:** Đã bổ sung kiểm tra Invariant đồ thị SDN: cấm tuyệt đối liên kết có cả hai đầu mút đều là Host (`if u_id in hosts and v_id in hosts: errors.append(...)`).
 
 ---
 
