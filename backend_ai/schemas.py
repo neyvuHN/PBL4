@@ -76,8 +76,8 @@ class NetworkStatusResponse(BaseModel):
     has_ai_checkpoint: bool = Field(..., description="Cờ trạng thái đã nạp mô hình AI PyTorch thật hay chạy Heuristic")
     current_bandwidth: float = Field(..., description="Băng thông tức thời hiện tại (Mbps)")
     predicted_bandwidth: float = Field(..., description="Băng thông AI dự báo T+5s (Mbps)")
-    latency_ms: float = Field(..., description="Độ trễ RTT đường truyền (ms)")
-    packet_loss: float = Field(..., description="Tỷ lệ rơi gói (0.0 - 100.0%)")
+    latency_ms: Optional[float] = Field(default=None, description="Độ trễ RTT đường truyền (ms), None khi ngắt kết nối")
+    packet_loss: Optional[float] = Field(default=None, description="Tỷ lệ rơi gói (0.0 - 100.0%), None khi ngắt kết nối")
     active_path_id: Optional[str] = Field(default=None, description="ID tuyến đường hoạt động động (vd: '16', '15', '17')")
     routing_state: str = Field(default="DEFAULT", description="Trạng thái định tuyến: 'DEFAULT' (tuyến chuẩn Dijkstra) | 'STEERED' (đang bẻ tuyến) | 'IDLE'")
     available_paths: List[PathInfo] = Field(default=[], description="Danh sách toàn bộ các tuyến trung chuyển khả dụng khám phá từ đồ thị")
@@ -87,6 +87,8 @@ class NetworkStatusResponse(BaseModel):
     surge_threshold_ratio: float = Field(..., description="Tỷ lệ ngưỡng kích hoạt hiện tại")
     surge_threshold_mbps: float = Field(..., description="Ngưỡng băng thông kích hoạt hiện tại (Mbps)")
     top_flows: List[TopFlowInfo] = Field(default=[], description="Danh sách các luồng chiếm nhiều băng thông nhất")
+    port_events: List[Dict[str, Any]] = Field(default=[], description="Danh sách các sự kiện cổng OpenFlow gần nhất")
+    active_probe_links: Dict[str, Any] = Field(default={}, description="Báo cáo trạng thái Active Probing trên các link")
 
 
 # ==============================================================================

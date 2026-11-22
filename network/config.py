@@ -20,3 +20,16 @@ RYU_REST_URL = f"http://{CONTROLLER_IP}:{RYU_REST_PORT}"
 
 # Cấu hình kết nối Backend AI Service
 BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000")
+
+# Chu kỳ lấy mẫu và phát Telemetry (Principle V & VIII.1 - Aligned Observation Windows)
+TELEMETRY_POLL_INTERVAL_SEC = float(os.getenv("TELEMETRY_POLL_INTERVAL_SEC", "0.5"))
+
+# Cấu hình WebSocket Realtime Feed & Heartbeat Rate Limiting (Principle VII, VIII.1 & X - SSOT)
+WS_HEARTBEAT_PING = "ping"
+WS_HEARTBEAT_PONG = "pong"
+MIN_HEARTBEAT_INTERVAL_SEC = float(os.getenv("MIN_HEARTBEAT_INTERVAL_SEC", "0.1"))
+MAX_HEARTBEAT_VIOLATIONS = int(os.getenv("MAX_HEARTBEAT_VIOLATIONS", "5"))
+MAX_WS_MESSAGE_SIZE = int(os.getenv("MAX_WS_MESSAGE_SIZE", "64"))
+WS_LISTENER_BACKOFF_SEC = float(os.getenv("WS_LISTENER_BACKOFF_SEC", "0.1"))
+
+

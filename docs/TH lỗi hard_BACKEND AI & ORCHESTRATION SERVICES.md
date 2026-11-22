@@ -77,12 +77,46 @@
 |                          |   và zombie connection tracking list                  |                     |                               |
 |                          | - 2.8 (MỚI): Magic number asyncio.sleep(1.0) làm giảm | V, VIII.1           | [ĐÃ SỬA]                      |
 |                          |   50% độ phân giải telemetry so với observation window|                     |                               |
-|                          | - 2.9 (MỚI): Anti-pattern mỗi WebSocket client chạy   | IX.1, Performance   | [CHƯA SỬA - lãng phí CPU]     |
+|                          | - 2.9 (MỚI): Anti-pattern mỗi WebSocket client chạy   | IX.1, Performance   | [ĐÃ SỬA]                      |
 |                          |   vòng lặp tính toán đồ thị độc lập gây nghẽn         |                     |                               |
-|                          | - 2.10 (MỚI): Race Condition / Time Skew khi đọc      | IX.1, Thread-Safe   | [CHƯA SỬA - lệch đồng bộ]     |
+|                          | - 2.10 (MỚI): Race Condition / Time Skew khi đọc      | IX.1, Thread-Safe   | [ĐÃ SỬA]                      |
 |                          |   rời rạc get_network_status và system_state          |                     |                               |
-|                          | - 2.11 (MỚI): Rò rỉ coroutine khi client ngắt kết nối | VII, Lifecycle      | [CHƯA SỬA - rò rỉ tài nguyên] |
+|                          | - 2.11 (MỚI): Rò rỉ coroutine khi client ngắt kết nối | VII, Lifecycle      | [ĐÃ SỬA]                      |
 |                          |   nửa chừng (Half-Open Connection leak)               |                     |                               |
+|                          | - 2.12 (MỚI): Khối except chứa pass trần không ghi log| VIII.7              | [ĐÃ SỬA]                      |
+|                          | - 2.13 (MỚI): Magic number 1.0s trong listener        | VIII.1, VIII.8      | [ĐÃ SỬA]                      |
+|                          | - 2.14 (MỚI): Zombie stub class ConnectionManager     | XII                 | [ĐÃ SỬA]                      |
+|                          | - 2.15 (MỚI): Nguy cơ DoS / Ping flood do thiếu limit | VII, Performance    | [ĐÃ SỬA]                      |
+|                          | - 2.16 (MỚI): Kiểm tra fail-fast schema nửa vời       | VIII.1, VIII.6      | [ĐÃ SỬA]                      |
+|                          | - 2.17 (MỚI): Lặp mã getattr client_info vi phạm DRY  | XII, Hygiene        | [ĐÃ SỬA]                      |
+|                          | - 2.18 (MỚI): Magic strings "ping"/"pong" phân tán    | VIII.1, X           | [ĐÃ SỬA]                      |
+|                          | - 2.19 (MỚI): Rò rỉ zombie coroutine khi server shutdown| VII, IX.4           | [ĐÃ SỬA]                      |
+|                          |   hoặc khi endpoint bị hủy từ bên ngoài                 |                     |                               |
+|                          | - 2.20 (MỚI): Race condition khi send_text và send_json | IX.1, Concurrency   | [ĐÃ SỬA]                      |
+|                          |   chạy song song không có khóa đồng bộ asyncio.Lock     |                     |                               |
+|                          | - 2.21 (MỚI): Nguy cơ DoS qua spam log khi bị flood ping| VII, Anti-DoS       | [ĐÃ SỬA]                      |
+|                          | - 2.22 (MỚI): Nuốt âm thầm dữ liệu khác ping (thiếu log)| VIII.2, VIII.7      | [ĐÃ SỬA]                      |
+|                          | - 2.23 (MỚI): Thiếu giới hạn kích thước frame nhận      | VII, Performance    | [ĐÃ SỬA]                      |
+|                          | - 2.24 (MỚI): Phân mảnh vị trí MIN_HEARTBEAT_INTERVAL   | X, VIII.1           | [ĐÃ SỬA]                      |
+|                          | - 2.25 (MỚI): Silent fallback "unknown" che giấu client| VIII.2, VIII.8, VII | [ĐÃ SỬA]                      |
+|                          |   vô danh, triệt tiêu khả năng truy vết audit trail    |                     |                               |
+|                          | - 2.26 (MỚI): Dead code khối except ngoại lệ mạng bên  | XII                 | [ĐÃ SỬA]                      |
+|                          |   ngoài không bao giờ được kích hoạt                   |                     |                               |
+|                          | - 2.27 (MỚI): Gọi websocket.close() ngoài send_lock    | IX.1, Concurrency   | [ĐÃ SỬA]                      |
+|                          | - 2.28 (MỚI): Magic number mã đóng RFC (1008, 1009)    | VIII.1, Hygiene     | [ĐÃ SỬA]                      |
+|                          | - 2.29 (MỚI): Bỏ sót RuntimeError của Starlette WS     | IX.2, Robustness    | [ĐÃ SỬA]                      |
+|                          | - 2.30 (MỚI): Tra cứu Header proxy phân biệt chữ hoa   | IX.2, Polymorphism  | [ĐÃ SỬA]                      |
+|                          | - 2.31 (MỚI): Sử dụng API cũ asyncio.get_event_loop()  | Modern Asyncio      | [ĐÃ SỬA]                      |
+|                          | - 2.32 (MỚI): Duplicate traceback log lỗi ứng dụng     | Logging Hygiene     | [ĐÃ SỬA]                      |
+|                          | - 2.33 (MỚI): Magic number cắt chuỗi audit data[:50]   | VIII.1              | [ĐÃ SỬA]                      |
+|                          | - 2.34 (MỚI): Tái thẩm định Pydantic lặp gây nghẽn CPU | IX.1, Performance   | [ĐÃ SỬA]                      |
+|                          | - 2.35 (MỚI): Dùng sai ngữ cảnh TELEMETRY_POLL_INTERVAL| VIII.1, X           | [ĐÃ SỬA]                      |
+|                          | - 2.36 (MỚI): Đo kích thước len(str) thay vì UTF-8 byte| VII, VIII.1         | [ĐÃ SỬA]                      |
+|                          | - 2.37 (MỚI): Thiếu close frame 1011 khi lỗi ứng dụng  | VII, RFC 6455       | [ĐÃ SỬA]                      |
+|                          | - 2.38 (MỚI): Nguy cơ Log/CRLF Injection qua Proxy IP  | VIII.2, CWE-117     | [ĐÃ SỬA]                      |
+|                          | - 2.39 (MỚI): Trùng định danh phiên do ô nhớ id() tái vụ| VIII.2, VII         | [ĐÃ SỬA]                      |
+|                          | - 2.40 (MỚI): Chưa strip khoảng trắng/newline khi ping  | IX.2, Robustness    | [ĐÃ SỬA]                      |
+|                          | - 2.41 (MỚI): await websocket.accept() ngoài try-except| VII, Handshake Trap | [ĐÃ SỬA]                      |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
 | backend_ai/ai/           | - 3.1: Untagged Heuristic Formula & Magic Numbers     | VIII.4, VIII.6      | [CHƯA SỬA - thiếu tag WARNING]|
 | predictor.py             |                                                       |                     |                               |
@@ -1685,18 +1719,21 @@
 
 #### 8.11 (MỚI). Rủi Ro Kiến Trúc & Hiệu Năng: Vòng Lặp Polling Độc Lập Cho Từng Client (Per-Client Heavy Graph Polling Loop)
 * **Vị trí vi phạm:** [backend_ai/api/websocket.py#L53-L76](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L53-L76)
-* **Trạng thái:** `[CHƯA SỬA - PERFORMANCE BOTTLENECK HAZARD]`
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  - Mỗi WebSocket client kết nối vào `/ws/telemetry` đều tự duy trì một vòng lặp độc lập tính toán lại đồ thị mạng qua `get_network_status()` mỗi chu kỳ.
 * **Phân tích kỹ thuật & Hậu quả:**
   - Hiện tại, mỗi khi có $N$ tab trình duyệt NOC kết nối vào WebSocket, backend sẽ sinh ra $N$ coroutine chạy song song.
-  - Mỗi coroutine cứ mỗi 1 giây lại tự gọi `get_network_status()`. Hàm này kích hoạt `topology_service.discover_transit_paths()` để chạy thuật toán Dijkstra, tính chi phí OSPF, phân loại candidate paths và serialize Pydantic model.
+  - Mỗi coroutine cứ mỗi chu kỳ lại tự gọi `get_network_status()`. Hàm này kích hoạt `topology_service.discover_transit_paths()` để chạy thuật toán Dijkstra, tính chi phí OSPF, phân loại candidate paths và serialize Pydantic model.
   - Khi có nhiều dashboard hoặc giám sát viên cùng mở theo dõi, máy chủ backend AI sẽ bị nghẽn CPU do phải tính đi tính lại đồ thị mạng một cách dư thừa, làm chậm trễ các tác vụ điều phối OpenFlow quan trọng.
-* **Phương án khắc phục:**
-  - Tách bạch vai trò Producer - Consumer: Để background loop duy nhất (`ryu_polling_loop`) tính toán và chuẩn bị sẵn `latest_telemetry_snapshot`.
-  - Vòng lặp WebSocket của các client chỉ việc đọc snapshot đã tính sẵn (hoặc nhận qua `asyncio.Queue` / broadcast) và gửi đi, triệt tiêu 100% việc tính toán lặp đồ thị mạng.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Tách bạch vai trò Producer - Consumer: Background loop `ryu_polling_loop()` tính toán và cập nhật `latest_telemetry_snapshot` tập trung duy nhất mỗi chu kỳ $0.5\text{s}$.
+  - Hàm `get_latest_telemetry_snapshot()` trong [routes.py](file:///home/pbl4/PBL4/backend_ai/api/routes.py) trả về bản chụp nguyên khối sẵn có trong RAM mà không phải tính lại đồ thị Dijkstra cho từng client.
+  - Toàn bộ các WebSocket client đóng vai trò Consumer chỉ việc đọc snapshot chia sẻ này, giảm $100\%$ tính toán đồ thị dư thừa.
 
 #### 8.12 (MỚI). Vi phạm Principle IX.1 & Thread-Safety: Nguy Cơ Race Condition / Time Skew Khi Đọc Trạng Thái Rời Rạc
 * **Vị trí vi phạm:** [backend_ai/api/websocket.py#L55-L73](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L55-L73)
-* **Trạng thái:** `[CHƯA SỬA - RACE CONDITION & DATA SKEW]`
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   status_obj = get_network_status()         # Đọc cycle T
@@ -1709,12 +1746,13 @@
   - `websocket.py` trước tiên gọi hàm `get_network_status()` để chụp một phần trạng thái mạng, sau đó ở các dòng tiếp theo mới tiếp tục truy cập trực tiếp vào từ điển chia sẻ mutable `system_state` để lấy `port_events` và `active_probe_links`.
   - Do tiến trình nền `ryu_polling_loop()` cập nhật liên tục vào `system_state` mà không thông qua bất kỳ cơ chế khóa đồng bộ (lock) hay tạo bản sao nguyên khối (atomic snapshot) nào, giữa hai thời điểm đọc này `system_state` có thể đã bị ghi đè bởi chu kỳ polling mới.
   - **Hệ quả:** Dữ liệu gửi xuống client bị trượt thời gian (Time Skew), trong đó `status_obj` mang giá trị băng thông/độ trễ của chu kỳ cũ nhưng `port_events` hay `active_probe_links` lại mang sự kiện của chu kỳ mới, dẫn đến xung đột trạng thái hiển thị trên Dashboard NOC.
-* **Phương án khắc phục:**
-  - Gom toàn bộ việc thu thập trạng thái vào một điểm chụp duy nhất (Atomic Snapshot) bên trong `get_network_status()`, không đọc chắp vá thêm các trường ngoài từ điển `system_state` tại tầng phát WebSocket.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Gom toàn bộ việc thu thập trạng thái vào một điểm chụp duy nhất (Atomic Snapshot) bên trong `get_network_status()`.
+  - `NetworkStatusResponse` đã bao hàm đầy đủ `port_events` và `active_probe_links`. WebSocket stream đọc trực tiếp từ `get_latest_telemetry_snapshot()`, triệt tiêu hoàn toàn việc truy cập chắp vá vào mutable `system_state`.
 
 #### 8.13 (MỚI). Vi phạm Principle VII & Clean Lifecycle: Rò Rỉ Coroutine Khi Client Ngắt Kết Nối Nửa Chừng (Half-Open Connection Leak)
 * **Vị trí vi phạm:** [backend_ai/api/websocket.py#L53-L77](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L53-L77)
-* **Trạng thái:** `[CHƯA SỬA - RESOURCE LEAK HAZARD]`
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   while True:
@@ -1727,8 +1765,483 @@
   - Khi client bị rớt mạng bất thường (cúp điện, treo máy, đóng browser đột ngột mà TCP FIN/RST không được gửi đi hoàn chỉnh - trạng thái Half-Open Connection), socket của hệ điều hành vẫn giữ kết nối mở cho đến khi buffer gửi bị đầy hoặc hết timeout TCP (thường mất từ vài chục giây đến hàng chục phút).
   - Trong suốt khoảng thời gian đó, coroutine vẫn tiếp tục chạy vô nghĩa, tính toán telemetry và tiêu tốn CPU/RAM của server.
   - Vi phạm trực tiếp **Principle VII** (*Clean Lifecycle: Đảm bảo giải phóng sạch sẽ tài nguyên, không để lại tiến trình hay coroutine zombie treo lơ lửng*).
-* **Phương án khắc phục:**
-  - Bổ sung cơ chế Heartbeat / Ping-Pong hoặc sử dụng `asyncio.gather` / `asyncio.wait` để vừa phát dữ liệu vừa lắng nghe `receive()` từ client; khi nhận `WebSocketDisconnect` thì hủy (cancel) coroutine phát ngay lập tức.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Tái cấu trúc endpoint thành mô hình song công (Bidirectional Streaming): Sử dụng `client_listener()` (lắng nghe `receive_text()`, phản hồi heartbeat `ping -> pong`) và `telemetry_streamer()` (phát snapshot liên tục).
+  - Kết hợp hai tác vụ qua `asyncio.wait([listener_task, streamer_task], return_when=asyncio.FIRST_COMPLETED)`: Ngay khi client ngắt kết nối (kể cả bất thường), `client_listener` lập tức phát hiện `WebSocketDisconnect`, unblock `asyncio.wait` và hủy (cancel) ngay lập tức tác vụ phát dữ liệu `streamer_task`.
+  - Đảm bảo giải phóng sạch sẽ tài nguyên socket, không để lại bất kỳ coroutine zombie nào (Principle VII).
+
+#### 8.14 (MỚI). Vi phạm Principle VIII.7: Khối `except` Chứa `pass` Trần Không Ghi Log (No 'pass' in Catch Blocks)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L54-L57](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L54-L57) và [#L100-L103](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L100-L103)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  # websocket.py#L54-L57 (trong client_listener)
+  except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError):
+      pass
+  except asyncio.CancelledError:
+      pass
+
+  # websocket.py#L87-L88 (trong telemetry_streamer)
+  except asyncio.CancelledError:
+      pass
+
+  # websocket.py#L100-L103 (khi thu dọn task pending)
+  for task in pending:
+      task.cancel()
+      try:
+          await task
+      except asyncio.CancelledError:
+          pass
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Vi phạm trực tiếp điều cấm kỵ **Principle VIII.7 (No 'except: pass')**: *"Never use pass or bare empty blocks in exception handlers. All exceptions MUST be captured (as e) and logged with descriptive context ({e}, endpoint/function) at ERROR or WARNING level, or re-raised"*.
+  - Tại các dòng trên, các ngoại lệ ngắt kết nối mạng (`WebSocketDisconnect`, `ConnectionResetError`, `BrokenPipeError`) và ngoại lệ hủy tác vụ (`asyncio.CancelledError`) bị nuốt trọn bằng câu lệnh `pass` mà không hề capture biến lỗi (`as e`), không ghi bất kỳ log ngữ cảnh nào.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Đã loại bỏ 100% các câu lệnh `pass` trần trong mọi khối catch.
+  - Bắt rõ ràng biến lỗi: `except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError) as net_err:` và ghi log `logger.debug(...)`.
+  - Với `asyncio.CancelledError as cancel_err:`, ghi log `logger.debug(...)` kèm chú thích định chuẩn Hiến pháp: `# WARNING: SILENT_EXCEPTION_ALLOWED - Coordinated cancellation of pending task`.
+  - Đặt tên tác vụ rõ ràng (`name="ws_client_listener"`, `name="ws_telemetry_streamer"`) để định danh chính xác task trong log thu dọn `task.get_name()`.
+
+#### 8.15 (MỚI). Vi phạm Principle VIII.1 & Agent Mistakes Mục 1: Magic Number `1.0` Trong Rẽ Nhánh Phòng Thủ Listener
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L49-L51](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L49-L51)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  if not isinstance(data, str):
+      await asyncio.sleep(1.0)
+      continue
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Vi phạm trực tiếp **Principle VIII.1 (No Hardcoding)** và điều răn trong `agent_mistakes_anti_patterns_audit.md` (Mục 1 - Cấm gán cứng số ma thuật trong mã nguồn).
+  - Giá trị thời gian `1.0` giây được hardcode trực tiếp vào rẽ nhánh kiểm tra kiểu của dữ liệu nhận được từ client thay vì tham chiếu đến hằng số có ý nghĩa nghiệp vụ.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Thay thế số ma thuật `1.0` bằng hằng số cấu hình SSOT tập trung `TELEMETRY_POLL_INTERVAL_SEC` từ `network.config`: `await asyncio.sleep(TELEMETRY_POLL_INTERVAL_SEC)`.
+
+#### 8.16 (MỚI). Vi phạm Principle XII: Cấu Trúc Lớp Zombie / Mã Giả Lập Không Thực Thi (Zombie Stub Class ConnectionManager)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L19-L29](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L19-L29)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  class ConnectionManager:
+      """Quản lý vòng đời kết nối WebSocket client (Principle XII - Zero Dead Code & Zero Orphaned State)."""
+
+      async def connect(self, websocket: WebSocket) -> None:
+          await websocket.accept()
+
+      def disconnect(self, websocket: WebSocket) -> None:
+          pass
+
+
+  manager = ConnectionManager()
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Vi phạm trực tiếp **Principle XII (Dead Code Elimination & Refactoring Hygiene)**: *"Immediate Purge of Superseded Logic... Module-level variables, sets, and dictionaries that are populated but never read must be deleted"*.
+  - Lớp `ConnectionManager` và thực thể toàn cục `manager` là một **Zombie Stub** không nắm giữ bất kỳ trạng thái nào và chỉ bọc `accept()` / `pass`.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Xóa bỏ triệt để class `ConnectionManager` và biến toàn cục `manager = ConnectionManager()`.
+  - Tại endpoint `websocket_telemetry_endpoint`, gọi trực tiếp `await websocket.accept()`.
+  - Cập nhật đồng bộ các caller/test suite liên quan trong [tests/test_websocket_feed.py](file:///home/pbl4/PBL4/tests/test_websocket_feed.py) theo đúng **Principle IX.1 (Touchpoint Audit)**, loại bỏ import `manager, ConnectionManager` và thay bằng `test_websocket_accept_on_connect`.
+  - Chuẩn hóa khai báo `client_info = getattr(websocket, "client", "unknown")` dùng chung cho toàn bộ endpoint, triệt tiêu mã lặp (DRY).
+
+#### 8.17 (MỚI). Nguy Cơ Kiến Trúc: Từ Chối Dịch Vụ Do Thiếu Giới Hạn Tần Suất Client (Denial of Service via Unbounded Ping Flood)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L46-L53](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L46-L53)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  while True:
+      data = await websocket.receive_text()
+      if not isinstance(data, str):
+          await asyncio.sleep(1.0)
+          continue
+      if data == "ping":
+          await websocket.send_text("pong")
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Vi phạm nguyên tắc bảo vệ tài nguyên tính toán và hiệu năng vòng lặp sự kiện (Event Loop) của hệ thống (**Principle VII & Performance**).
+  - Vòng lặp `client_listener` chạy liên tục mà **không có bất kỳ cơ chế rate limiting (giới hạn tần suất) hay backoff**. Nếu một client độc hại hoặc client bị lỗi gửi liên tiếp hàng ngàn frame `"ping"` mỗi giây, server sẽ phải liên tục chuyển ngữ cảnh (context switch) trong Event Loop để thực thi `websocket.send_text("pong")`.
+  - **Hậu quả:** Tác vụ `telemetry_streamer` và tiến trình nền `ryu_polling_loop` chạy chung Event Loop của tiến trình Python FastAPI có thể bị nghẽn (starvation), làm trễ các chu kỳ thu thập telemetry quan trọng của mạng SDN.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Tích hợp cơ chế Rate Limiter kiểm soát khoảng cách giữa các lần gửi phản hồi heartbeat qua timestamp `last_ping_time`:
+    ```python
+    MIN_HEARTBEAT_INTERVAL_SEC = 0.1  # Tối đa 10 ping/giây chống DoS ping flood
+    ```
+  - Khi client gửi ping dồn dập vượt ngưỡng (`< 0.1s`), hệ thống ghi log cảnh báo `logger.warning(...)` và áp dụng backoff trì hoãn phản hồi `pong` bằng `asyncio.sleep(MIN_HEARTBEAT_INTERVAL_SEC)`, bảo vệ tuyệt đối Event Loop khỏi tình trạng CPU starvation.
+
+#### 8.18 (MỚI). Vi phạm Principle VIII.1 & VIII.6: Kiểm Tra Tính Toàn Vẹn Schema Nửa Vời (Partial Fail-Fast Validation)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L68-L70](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L68-L70)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  telemetry_payload = get_latest_telemetry_snapshot()
+  # Fail-Fast kiểm tra trường bắt buộc theo Principle VIII.1 (không dùng .get phòng thủ ngầm)
+  _ = telemetry_payload["is_controller_connected"]
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Đoạn code chỉ kiểm tra duy nhất 1 trường `is_controller_connected` trong tổng số các trường dữ liệu cốt lõi của `NetworkStatusResponse`.
+  - Nếu `get_latest_telemetry_snapshot()` trả về một từ điển bị thiếu mất các trường trọng yếu do lỗi nội bộ tại tầng snapshot, WebSocket vẫn thản nhiên gửi payload khiếm khuyết đó xuống client frontend, gây lỗi crash giao diện phía người dùng.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Sử dụng trực tiếp schema Pydantic `NetworkStatusResponse.model_validate(telemetry_payload)` để thẩm định toàn vẹn 100% các trường dữ liệu trước khi đẩy xuống mạng socket.
+  - Nếu payload thiếu trường hoặc sai kiểu dữ liệu, Pydantic lập tức kích hoạt `ValidationError` (Fail-Fast chuẩn mực theo Principle VIII.1 & VIII.6), log `ERROR` kèm `exc_info=True` và dừng phát tán dữ liệu lỗi.
+
+#### 8.19 (MỚI). Code Smell & DRY Violation: Lặp Mã Trích Xuất Thông Tin Client (Duplicated client_info Extraction)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L82](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L82), [#L112](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L112), [#L115](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L115), [#L118](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L118)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã lặp:**
+  ```python
+  client_info = getattr(websocket, "client", "unknown")
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Đoạn mã trích xuất thông tin client qua `getattr(websocket, "client", "unknown")` bị sao chép lặp đi lặp lại **4 lần** trong cùng một hàm `websocket_telemetry_endpoint`.
+  - Vi phạm nguyên tắc DRY (Don't Repeat Yourself) và tiêu chuẩn vệ sinh mã nguồn (Code Hygiene).
+* **Phương án khắc phục (Đã thực hiện):**
+  - Viết hàm helper chuẩn hóa duy nhất `_format_client_info(websocket: WebSocket) -> str` tại đầu module, trích xuất chính xác định dạng `host:port` an toàn.
+  - Khởi tạo `client_info = _format_client_info(websocket)` một lần duy nhất tại đầu hàm `websocket_telemetry_endpoint` và tái sử dụng nhất quán trong toàn bộ các log của socket.
+
+#### 8.20 (MỚI). Vi phạm Principle X (SSOT) & VIII.1: Chuỗi Giao Thức Heartbeat Gán Cứng Ngoài Cấu Hình (Magic Protocol Strings)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L52-L53](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L52-L53)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  if data == "ping":
+      await websocket.send_text("pong")
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Hai chuỗi `"ping"` và `"pong"` là các định danh giao thức (Protocol Contract) nhưng bị viết dưới dạng "magic string" nằm rải rác bên trong logic điều khiển của coroutine.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Khai báo các hằng số giao thức tập trung ở đầu module:
+    ```python
+    WS_HEARTBEAT_PING = "ping"
+    WS_HEARTBEAT_PONG = "pong"
+    MIN_HEARTBEAT_INTERVAL_SEC = 0.1
+    ```
+  - Thay thế toàn bộ các chuỗi ma thuật bằng các hằng số này trong logic của `client_listener`.
+
+#### 8.21 (MỚI). Vi phạm Principle VII & IX.4: Rò Rỉ Zombie Coroutine Khi Server Shutdown / Task Bị Cancel Ngoài
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L150-L185](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L150-L185)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  listener_task = asyncio.create_task(client_listener(), name="ws_client_listener")
+  streamer_task = asyncio.create_task(telemetry_streamer(), name="ws_telemetry_streamer")
+
+  try:
+      done, pending = await asyncio.wait(
+          [listener_task, streamer_task],
+          return_when=asyncio.FIRST_COMPLETED
+      )
+      for task in pending:
+          task.cancel()
+          ...
+  except WebSocketDisconnect:
+      ...
+  finally:
+      logger.debug(f"[WebSocket Cleanup] Kết thúc vòng đời...")
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Khi máy chủ FastAPI tắt (Server Shutdown) hoặc coroutine `websocket_telemetry_endpoint` bị hủy từ bên ngoài, lệnh `await asyncio.wait(...)` bị ngắt và ném ngoại lệ `asyncio.CancelledError`.
+  - Do `asyncio.CancelledError` kế thừa từ `BaseException`, ngoại lệ này nhảy thẳng vào khối `finally:` mà bỏ qua logic hủy task phía sau `asyncio.wait`.
+  - Hậu quả: `listener_task` và `streamer_task` không được hủy, tiếp tục chạy ngầm trong Event Loop dưới dạng Zombie Coroutine.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Chuyển toàn bộ cơ chế thu dọn và hủy triệt để `(listener_task, streamer_task)` vào khối `finally:` của endpoint.
+  - Khi `websocket_telemetry_endpoint` kết thúc (do ngắt kết nối bình thường, ngoại lệ ứng dụng hay server shutdown `CancelledError`), vòng lặp trong `finally:` duyệt qua tất cả coroutine chưa `done()`, gọi `task.cancel()` và `await task` với tag cảnh báo chuẩn Hiến pháp: `# WARNING: SILENT_EXCEPTION_ALLOWED - Coordinated cancellation of pending task during shutdown`.
+
+#### 8.22 (MỚI). Vi phạm Principle IX.1 & Concurrency Safety: Race Condition Khi `send_text` Và `send_json` Chạy Đồng Thời Không Có Khóa Đồng Bộ
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L93](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L93) (`websocket.send_text`) và [L143](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L143) (`websocket.send_json`)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - `client_listener` gọi `await websocket.send_text(WS_HEARTBEAT_PONG)` và `telemetry_streamer` gọi `await websocket.send_json(telemetry_payload)` trên cùng một socket mà không có khóa đồng bộ.
+  - Theo chuẩn ASGI và Starlette/Uvicorn, việc gọi đồng thời phương thức `send` trên cùng kết nối WebSocket vi phạm nguyên tắc tuần tự, có thể gây ngoại lệ `RuntimeError: Unexpected ASGI message 'websocket.send'` hoặc làm hỏng frame truyền tải.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Khởi tạo một `send_lock = asyncio.Lock()` cho mỗi phiên kết nối tại đầu hàm `websocket_telemetry_endpoint`.
+  - Bọc tất cả các thao tác gửi dữ liệu qua socket (`send_text` và `send_json`) trong `async with send_lock:` để đảm bảo tuyệt đối an toàn tuần tự (Concurrency Safety).
+
+#### 8.23 (MỚI). Vi phạm Principle VII & DoS Prevention: Nguy Cơ DoS Qua Spam Log Khi Bị Flood Ping Dồn Dập (Log Flooding DoS)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L95-L107](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L95-L107)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  else:
+      logger.warning(
+          f"[WebSocket RateLimit] Client {client_info} gửi ping quá dồn dập "
+          f"(<{MIN_HEARTBEAT_INTERVAL_SEC}s), tạm hoãn phản hồi."
+      )
+      await asyncio.sleep(MIN_HEARTBEAT_INTERVAL_SEC)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Client gửi hàng nghìn request ping dồn dập khiến server liên tục ghi log `logger.warning(...)`, làm nghẽn I/O và treo Event Loop.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Đếm số lần vi phạm liên tiếp `consecutive_violations`.
+  - Nếu `consecutive_violations > MAX_HEARTBEAT_VIOLATIONS` (ngưỡng 5 lần từ `network/config.py`): Ghi log cảnh báo duy nhất 1 lần và chủ động ngắt socket bằng `await websocket.close(code=1008, reason="Rate limit exceeded")`, triệt tiêu hoàn toàn nguồn phát tấn công DoS.
+  - Sử dụng `await asyncio.sleep(0)` để nhường Event Loop thay vì block thời gian dài.
+
+#### 8.24 (MỚI). Vi phạm Principle VIII.2 & VIII.7: Nuốt Âm Thầm Dữ Liệu Khác "ping" Không Ghi Log Kiểm Toán
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L110-L113](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L110-L113)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Trước đây, dữ liệu khác `"ping"` bị bỏ qua trong im lặng, không ghi lại nhật ký kiểm toán (audit trail).
+* **Phương án khắc phục (Đã thực hiện):**
+  - Bổ sung rẽ nhánh `else:` bắt toàn bộ các payload không xác định và ghi log cấp độ `DEBUG`: `logger.debug(f"[WebSocket Listener] Nhận tin nhắn không xác định từ client {client_info}: {data[:50]}")`.
+  - Đối với payload không phải kiểu chuỗi (thường gặp khi chạy unit test với Mock unconfigured), ghi log debug rõ ràng kiểu dữ liệu trước khi tạm hoãn nhường Event Loop.
+
+#### 8.25 (MỚI). Vi phạm Principle VII: Thiếu Giới Hạn Kích Thước Gói Tin Đầu Vào (Unbounded Payload Memory Hazard)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L77-L84](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L77-L84)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Nhận frame không giới hạn kích thước có thể bị lợi dụng để làm cạn kiệt bộ nhớ RAM server nếu client gửi frame khổng lồ.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Khai báo hằng số bảo vệ `MAX_WS_MESSAGE_SIZE = 64` (bytes) trong `network/config.py`.
+  - Ngay sau khi đọc `data = await websocket.receive_text()`, kiểm tra nếu `len(data) > MAX_WS_MESSAGE_SIZE` thì ghi log cảnh báo an ninh và chủ động đóng socket ngay: `await websocket.close(code=1009, reason="Message too large")`.
+
+#### 8.26 (MỚI). Vi phạm Principle X (SSOT) & VIII.1: Phân Mảnh Vị Trí Hằng Số `MIN_HEARTBEAT_INTERVAL_SEC` Ngoài `network/config.py`
+* **Vị trí vi phạm:** [network/config.py#L27-L32](file:///home/pbl4/PBL4/network/config.py#L27-L32)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Các thông số vận hành mạng WebSocket (`WS_HEARTBEAT_PING`, `WS_HEARTBEAT_PONG`, `MIN_HEARTBEAT_INTERVAL_SEC`) bị khai báo cục bộ rải rác trong `websocket.py`.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Quy tụ toàn bộ các hằng số giao thức và ngưỡng an toàn runtime về tệp SSOT `network/config.py`:
+    ```python
+    WS_HEARTBEAT_PING = "ping"
+    WS_HEARTBEAT_PONG = "pong"
+    MIN_HEARTBEAT_INTERVAL_SEC = float(os.getenv("MIN_HEARTBEAT_INTERVAL_SEC", "0.1"))
+    MAX_HEARTBEAT_VIOLATIONS = int(os.getenv("MAX_HEARTBEAT_VIOLATIONS", "5"))
+    MAX_WS_MESSAGE_SIZE = int(os.getenv("MAX_WS_MESSAGE_SIZE", "64"))
+    ```
+  - `backend_ai/api/websocket.py` import các hằng số trực tiếp từ `network.config`.
+
+#### 8.27 (MỚI). Vi phạm Principle VIII.2, VIII.8 & VII: Silent Fallback Chuỗi "unknown" Che Giấu Định Danh Client, Triệt Tiêu Khả Năng Giám Sát & Truy Vết Bảo Mật
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L34-L61](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L34-L61)
+* **Trạng thái:** `[ĐÃ SỬA - ROOT-CAUSE REMEDIATION]`
+* **Phương án khắc phục (Đã thực hiện):**
+  - Thực hiện giải pháp đa tầng triệt để thay vì comment che giấu:
+    1. **Đọc header Reverse Proxy:** Trích xuất địa chỉ thực tế từ `x-forwarded-for` hoặc `x-real-ip` (trả về `{ip}:proxy`).
+    2. **Đọc Transport Client:** Trích xuất `{host}:{port}` từ `websocket.client`.
+    3. **Sinh ID phiên duy nhất có thể truy vết:** Nếu socket hoàn toàn thiếu thông tin transport, sinh định danh phiên `unidentified_client_{id(websocket):x}` và ghi log cảnh báo mức `WARNING`:
+       `[WebSocket Security] Kết nối socket thiếu metadata IP/Port transport. Gán định danh phiên có thể truy vết: ...`
+    4. **Bổ sung bộ test suite toàn diện:** Thêm `test_client_info_extraction` trong `tests/test_websocket_feed.py` kiểm thử đầy đủ 4 trường hợp (X-Forwarded-For, X-Real-IP, Direct transport, Unidentified fallback session ID).
+
+#### 8.28 (MỚI). Vi phạm Principle XII: Nhánh Ngoại Lệ Dead Code Không Thể Chạm Tới (Unreachable Exception Blocks)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L199-L202](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L199-L202)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  except WebSocketDisconnect:
+      logger.info(f"[WebSocket] Client {client_info} đã chủ động đóng kết nối telemetry.")
+  except (ConnectionResetError, BrokenPipeError) as net_err:
+      logger.info(f"[WebSocket] Kết nối mạng với client {client_info} bị ngắt: {net_err}")
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Vi phạm **Principle XII (Dead Code Elimination & Refactoring Hygiene)**: *"Immediate Purge of Superseded Logic... unreachable branching conditions replaced by new architectures MUST be completely purged immediately"*.
+  - Cả hai tác vụ con (`client_listener` và `telemetry_streamer`) đều đã tự bắt và xử lý nội bộ các ngoại lệ `WebSocketDisconnect`, `ConnectionResetError`, `BrokenPipeError` rồi thoát êm qua `break` hoặc kết thúc coroutine (trạng thái `task.exception() is None`).
+  - Đồng thời, bộ lọc `task in done` đã chủ động lọc bỏ các ngoại lệ mạng này, không bao giờ re-raise chúng ra ngoài vòng lặp `asyncio.wait`.
+  - **Hậu quả:** Khối `except WebSocketDisconnect:` và `except (ConnectionResetError, BrokenPipeError):` bên ngoài là 100% Dead Code không bao giờ được kích hoạt.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Đã loại bỏ hoàn toàn các khối `except` dead code không thể chạm tới ở tầng ngoài cùng của endpoint.
+  - Đồng nhất ghi log vòng đời ngắt kết nối sạch tại cấp độ `INFO` trực tiếp bên trong `client_listener` và `telemetry_streamer` ngay khi socket đóng.
+
+#### 8.29 (MỚI). Nguy Cơ Concurrency Hazard (Principle IX.1): Gọi `websocket.close()` Nằm Ngoài `send_lock` (Unprotected WebSocket Close)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L104](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L104) và [#L122](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L122)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  # Tại nhánh kiểm tra kích thước:
+  await websocket.close(code=1009, reason="Message too large")
+  # Tại nhánh rate-limiting:
+  await websocket.close(code=1008, reason="Rate limit exceeded")
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Theo chuẩn ASGI và cài đặt Starlette/Uvicorn, phương thức `websocket.close()` bản chất là một thao tác gửi frame điều khiển qua callable `send` (`{"type": "websocket.close", "code": ...}`).
+  - Việc `client_listener` gọi trực tiếp `await websocket.close(...)` mà không giữ `send_lock` có thể gây xung đột với `telemetry_streamer` đang `send_json`, dẫn đến ngoại lệ `RuntimeError: Unexpected ASGI message 'websocket.close' while 'websocket.send' is pending`.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Đã bọc 100% mọi thao tác đóng socket bên trong `async with send_lock:`:
+    ```python
+    async with send_lock:
+        await websocket.close(code=status.WS_1009_MESSAGE_TOO_BIG, reason="Message too large")
+    ```
+
+#### 8.30 (MỚI). Vi phạm Principle VIII.1 & Code Hygiene: Magic Number Trong Mã Đóng Giao Thức WebSocket
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L104](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L104) (`code=1009`) và [#L122](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L122) (`code=1008`)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Sử dụng số nguyên ma thuật `1009` (Message Too Big) và `1008` (Policy Violation) thay vì sử dụng các hằng số chuẩn được định nghĩa sẵn trong `fastapi.status`.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Import `status` từ `fastapi` và sử dụng hằng số chuẩn RFC WebSocket:
+    - `status.WS_1009_MESSAGE_TOO_BIG`
+    - `status.WS_1008_POLICY_VIOLATION`
+
+#### 8.31 (MỚI). Nguy Cơ False Alarm Báo Động Đỏ (Principle IX.2): Bỏ Sót Ngoại Lệ `RuntimeError` Của Starlette Khi Socket Đã Đóng
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L134](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L134)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Khi server hoặc client đã đóng socket, nếu `websocket.receive_text()` được gọi lại trong vòng lặp trước khi task kịp hủy, Starlette sẽ ném `RuntimeError: Cannot call 'receive' once a disconnect message has been received`.
+  - Khối `except` chỉ bắt `(WebSocketDisconnect, ConnectionResetError, BrokenPipeError)` sẽ coi `RuntimeError` này là lỗi ứng dụng nghiêm trọng, re-raise ra ngoài và ghi log `[WebSocket Fatal]` kèm full stack trace, gây báo động giả trên NOC.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Bổ sung `RuntimeError` vào danh sách ngoại lệ socket có thể xảy ra khi ngắt kết nối tại cả `client_listener`, `telemetry_streamer` và bộ lọc re-raise: `except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError, RuntimeError) as net_err:`.
+  - Đã bổ sung unit test `test_starlette_runtime_error_handled_cleanly` xác nhận hệ thống thoát êm thuận, không log Fatal.
+
+#### 8.32 (MỚI). Nguy Cơ Bỏ Sót Header Do Phân Biệt Chữ Hoa/Thường (Principle IX.2 - Polymorphism)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L44](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L44) và [#L48](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L48)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Tra cứu header qua `headers.get("x-forwarded-for")` và `headers.get("x-real-ip")`.
+  - Nếu đối tượng `headers` là một `dict` Python tiêu chuẩn thay vì `Headers`, tra cứu khóa chữ thường sẽ bỏ sót nếu header mang định dạng chuẩn HTTP Title-Case `"X-Forwarded-For"` hoặc `"X-Real-IP"`.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Tra cứu đa hình linh hoạt cả hai định dạng chữ thường và Title-Case:
+    ```python
+    forwarded_for = headers.get("x-forwarded-for") or headers.get("X-Forwarded-For")
+    real_ip = headers.get("x-real-ip") or headers.get("X-Real-IP")
+    ```
+
+#### 8.33 (MỚI). Code Hygiene & Modern Asyncio Practices: Sử Dụng API Lỗi Thời `asyncio.get_event_loop()`
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L109](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L109)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:** `now = asyncio.get_event_loop().time()`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Trong Python 3.10+, việc gọi `asyncio.get_event_loop()` bên trong một coroutine đang chạy không được khuyến nghị và có thể phát sinh `DeprecationWarning`.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Thay thế bằng API hiện đại chuẩn mực: `now = asyncio.get_running_loop().time()`.
+
+#### 8.34 (MỚI). Code Hygiene: Trùng Lặp Ghi Log Lỗi Ứng Dụng (Duplicate Traceback Logging)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L154-L157](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L154-L157) và [#L204](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L204)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Khi chuẩn bị telemetry snapshot thất bại: tầng snapshot ghi log `logger.error(..., exc_info=True)` và re-raise. Sau đó bên ngoài endpoint lại tiếp tục ghi log `logger.error("[WebSocket Fatal]...", exc_info=True)` một lần nữa, in ra 2 khối traceback giống hệt nhau làm tràn ngập log console.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Đơn giản hóa log tại tầng snapshot: chỉ log thông báo lỗi ngắn gọn `logger.error(...)` và để điểm bắt cuối cùng ở ngoài cùng endpoint in full traceback `exc_info=True`, triệt tiêu hoàn toàn trùng lặp log.
+
+#### 8.35 (MỚI). Magic Number Cắt Lát Chuỗi Audit Log (Principle VIII.1)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L132](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L132)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  logger.debug(f"[WebSocket Listener] Nhận tin nhắn không xác định từ client {client_info}: {data[:50]}")
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Con số `50` ký tự cắt ngắn log là một magic number ngầm, thiếu hằng số giải trình ngữ nghĩa.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Khai báo hằng số mang ngữ nghĩa cấu hình rõ ràng ở đầu module:
+    ```python
+    MAX_LOG_PAYLOAD_PREVIEW_LEN = 50  # Giới hạn độ dài chuỗi hiển thị log audit
+    ```
+  - Cắt chuỗi an toàn theo hằng số: `data[:MAX_LOG_PAYLOAD_PREVIEW_LEN]`.
+
+#### 8.36 (MỚI). Vi phạm Principle IX.1 & Bẫy Phòng Thủ Quá Mức: Tái Thẩm Định Pydantic Schema Lặp Thừa Thãi Làm Nghẽn CPU Event Loop
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L161-L164](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L161-L164)
+* **Trạng thái:** `[ĐÃ SỬA - PRODUCER-CONSUMER OPTIMIZATION]`
+* **Đoạn mã vi phạm:**
+  ```python
+  telemetry_payload = get_latest_telemetry_snapshot()
+  # Thẩm định toàn vẹn schema 100% trường theo Principle VIII.1 & VIII.6 (Fail-Fast)
+  NetworkStatusResponse.model_validate(telemetry_payload)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Bản thân `get_latest_telemetry_snapshot()` trong `routes.py` đã tạo snapshot từ `status_obj = get_network_status()`, trong đó `status_obj` vốn dĩ đã là một instance hợp lệ của `NetworkStatusResponse`.
+  - Tại `websocket.py`, mỗi chu kỳ 0.5s, mỗi client kết nối lại chạy `model_validate()` trên toàn bộ cây dữ liệu (nodes, links, paths, flows, probe links). Nếu có 20 dashboard client mở đồng thời, mỗi giây CPU phải validate lại schema tới 40 lần trên cùng một luồng Async Event Loop, gây lãng phí CPU và tắc nghẽn I/O.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Tách bạch Producer - Consumer: Thẩm định toàn diện schema một lần duy nhất tại Producer (`get_network_status`).
+  - Tại luồng Consumer `telemetry_streamer`, thực hiện kiểm tra Fail-Fast nhanh dạng từ điển đối với các khóa bắt buộc cốt lõi (`"status"`, `"is_controller_connected"`, `"active_switches"`, `"mode"`) mà không re-parse toàn bộ cây Pydantic model cho từng client.
+
+#### 8.37 (MỚI). Vi phạm Principle VIII.1 & X (SSOT): Dùng Sai Ngữ Cảnh Hằng Số `TELEMETRY_POLL_INTERVAL_SEC` Trong Luồng Listener
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L93-L98](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L93-L98)
+* **Trạng thái:** `[ĐÃ SỬA - SEMANTIC ALIGNMENT]`
+* **Đoạn mã vi phạm:**
+  ```python
+  if not isinstance(data, str):
+      logger.debug(...)
+      await asyncio.sleep(TELEMETRY_POLL_INTERVAL_SEC)
+      continue
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - `TELEMETRY_POLL_INTERVAL_SEC` là hằng số dành riêng cho chu kỳ lấy mẫu và phát telemetry của streamer.
+  - Luồng `client_listener` lại "mượn tạm" hằng số này để làm thời gian nghỉ khi nhận frame sai kiểu, gây ghép nối ngữ nghĩa sai lệch giữa 2 luồng hoạt động độc lập.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Khai báo hằng số backoff riêng biệt trong `network/config.py`: `WS_LISTENER_BACKOFF_SEC = float(os.getenv("WS_LISTENER_BACKOFF_SEC", "0.1"))`.
+  - `client_listener` sử dụng trực tiếp `await asyncio.sleep(WS_LISTENER_BACKOFF_SEC)`.
+
+#### 8.38 (MỚI). Vi phạm Principle VII & VIII.1: Đo Lường Kích Thước Gói Tin Bằng Số Lượng Ký Tự (`len(str)`) Thay Vì UTF-8 Byte Length
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L101-L105](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L101-L105)
+* **Trạng thái:** `[ĐÃ SỬA - ACCURATE BYTE MEASUREMENT]`
+* **Đoạn mã vi phạm:**
+  ```python
+  if len(data) > MAX_WS_MESSAGE_SIZE:
+      logger.warning(
+          f"[WebSocket Security] Client {client_info} gửi frame vượt quá kích thước cho phép "
+          f"({len(data)} bytes > {MAX_WS_MESSAGE_SIZE} bytes), đóng kết nối."
+      )
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - `data` nhận từ `websocket.receive_text()` là chuỗi Unicode (`str`). Trong Python, `len("🔔")` bằng 1 ký tự, nhưng kích thước byte UTF-8 thực tế là 4 bytes.
+  - So sánh `len(data)` và in log ghi nhận là `bytes` là sai lệch kỹ thuật. Nếu client gửi ký tự đa byte, kích thước byte thực tế có thể vượt quá `MAX_WS_MESSAGE_SIZE` mà vẫn lọt qua kiểm tra.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Mã hóa UTF-8 để đo lường chính xác kích thước byte:
+    ```python
+    payload_bytes = data.encode("utf-8")
+    if len(payload_bytes) > MAX_WS_MESSAGE_SIZE:
+    ```
+
+#### 8.39 (MỚI). Vi phạm Principle VII (Clean Lifecycle) & Chuẩn RFC 6455: Thiếu Gửi Close Frame 1011 (Internal Server Error) Khi Gặp Lỗi Tầng Ứng Dụng
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L204-L213](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L204-L213)
+* **Trạng thái:** `[ĐÃ SỬA - RFC 6455 COMPLIANCE]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Khi tầng ứng dụng gặp lỗi nghiêm trọng (AI Engine crash, lỗi format), ngoại lệ bị ném ra ngoài và hàm kết thúc mà không hề gửi close frame.
+  - Kết nối TCP bị ngắt đột ngột (Abrupt Connection Termination) ở tầng ASGI server mà không gửi cho client mã lỗi chuẩn RFC 6455 1011 (`WS_1011_INTERNAL_ERROR`). Phía Frontend Next.js không biết lý do đóng kết nối là do server bị lỗi nội bộ hay do sự cố mạng.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Trong khối `except Exception as e:`, kiểm tra trạng thái socket và chủ động gửi close frame chuẩn được bảo vệ bởi `send_lock`:
+    ```python
+    async with send_lock:
+        await websocket.close(code=status.WS_1011_INTERNAL_ERROR, reason="Internal server error")
+    ```
+
+#### 8.40 (MỚI). Vi phạm Principle VIII.2 & An Toàn Kiểm Toán Log (CWE-117): Nguy Cơ Log / CRLF Injection Qua Header Proxy (`X-Forwarded-For`)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L46-L52](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L46-L52)
+* **Trạng thái:** `[ĐÃ SỬA - CWE-117 SANITIZATION]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Nếu proxy không strip header giả mạo hoặc client gửi header chứa ký tự xuống dòng: `X-Forwarded-For: 127.0.0.1\r\n[CRITICAL] System compromised`.
+  - Chuỗi `client_ip` chưa qua lọc ký tự điều khiển (`\r`, `\n`, `\t`) mà đưa thẳng vào chuỗi log hệ thống, tạo nguy cơ tấn công làm sai lệch nhật ký kiểm toán (Log Injection).
+* **Phương án khắc phục (Đã thực hiện):**
+  - Áp dụng biểu thức chính quy lọc triệt để các ký tự điều khiển:
+    ```python
+    clean_ip = re.sub(r"[\r\n\t\x00-\x1f\x7f]", "", raw_ip)[:64]
+    ```
+
+#### 8.41 (MỚI). Vi phạm Principle VIII.2 & VII: Nguy Cơ Trùng Lặp Định Danh Phiên Do CPython Tái Sử Dụng Ô Nhớ Với `id(websocket)`
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L63](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L63)
+* **Trạng thái:** `[ĐÃ SỬA - COLLISION-FREE TRACEABILITY]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Trong CPython, `id(obj)` là địa chỉ vùng nhớ RAM của đối tượng. Khi một client ngắt kết nối và đối tượng websocket bị bộ gom rác thu hồi, kết nối tiếp theo hoàn toàn có thể được cấp phát vào đúng địa chỉ ô nhớ đó.
+  - Nếu hai kết nối liên tiếp cùng thiếu thông tin transport, chúng sẽ có chung `unidentified_id`, gây nhầm lẫn khi truy vết nhật ký kiểm toán.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Sử dụng bộ đếm tăng dần đơn điệu cấp tiến trình `_unidentified_counter = itertools.count(1)`:
+    ```python
+    unidentified_id = f"unidentified_client_{next(_unidentified_counter)}"
+    ```
+  - Đảm bảo 100% định danh phiên là duy nhất tuyệt đối trong suốt vòng đời tiến trình.
+
+#### 8.42 (MỚI). Vi phạm Principle IX.2 & Robustness: Chưa Loại Bỏ Khoảng Trắng / Ký Tự Ngắt Dòng Khi So Khớp Bản Tin Ping Heartbeat
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L113](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L113)
+* **Trạng thái:** `[ĐÃ SỬA - ROBUST PROTOCOL PARSING]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Nếu client hoặc các công cụ kiểm thử (Postman, wscat, curl WebSocket) gửi kèm ký tự kết thúc dòng (`"ping\n"`, `"ping\r\n"`, `" ping "`), so khớp chính xác sẽ trả về `False`. Bản tin ping hợp lệ bị rơi xuống nhánh `else` và bị ghi nhận là "Nhận tin nhắn không xác định".
+* **Phương án khắc phục (Đã thực hiện):**
+  - Chuẩn hóa chuỗi trước khi so khớp:
+    ```python
+    clean_data = data.strip()
+    if clean_data == WS_HEARTBEAT_PING:
+    ```
+
+#### 8.43 (MỚI). Vi phạm Principle VII (Clean Lifecycle) & Handshake Trap: Lệnh `await websocket.accept()` Nằm Ngoài Khối Bảo Vệ Bắt Tay
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L77](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L77)
+* **Trạng thái:** `[ĐÃ SỬA - HANDSHAKE EXCEPTION HANDLING]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Lệnh `await websocket.accept()` nằm ngoài khối `try...except`. Nếu client gửi tín hiệu reset TCP (RST) hoặc đóng kết nối ngay trong giai đoạn bắt tay (Handshake phase), ngoại lệ `WebSocketDisconnect` hoặc `ConnectionResetError` văng thẳng ra ngoài endpoint, khiến FastAPI/Uvicorn ghi nhận traceback unhandled ở cấp ASGI server.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Đặt `await websocket.accept()` trong khối `try...except`:
+    ```python
+    try:
+        await websocket.accept()
+    except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError, RuntimeError) as handshake_err:
+        logger.info(f"[WebSocket Handshake] Client hủy kết nối trước khi hoàn tất bắt tay: {handshake_err}")
+        return
+    ```
 
 ---
 
@@ -1855,6 +2368,24 @@
 |    |          | P2: Chuyển sang đọc snapshot thay vì tính lặp đồ thị    |                                 | Performance, IX.1   |
 |    |          | P2: Đọc atomic snapshot chống race condition / time skew|                                 | IX.1                |
 |    |          | P2: Quản lý timeout/heartbeat chống rò rỉ half-open ws  |                                 | VII                 |
+|    |          | P2: Rate limiter chống DoS Ping Flood (tối đa 10 ping/s)|                                 | VII, Performance    |
+|    |          | P2: Thẩm định toàn vẹn 100% bằng model_validate (Fail)  |                                 | VIII.1, VIII.6      |
+|    |          | P3: Chuẩn hóa _format_client_info (DRY) & protocol const|                                 | XII, SSOT           |
+|    |          | P1: Dọn dẹp tasks trong finally: chống rò rỉ coroutine  |                                 | VII, IX.4           |
+|    |          | P1: Khởi tạo asyncio.Lock() bảo vệ websocket.send_*    |                                 | IX.1                |
+|    |          | P2: Chặn flood ping liên tiếp chống DoS log saturation  |                                 | VII                 |
+|    |          | P2: Audit log tin nhắn lạ & giới hạn payload <= 64 bytes|                                 | VIII.2, VII         |
+|    |          | P3: Chuyển MIN_HEARTBEAT_INTERVAL về network/config.py   |                                 | X, VIII.1           |
+|    |          | P2: Sửa triệt để client_info: đa tầng IP/Proxy, unique  |                                 | VIII.2, VIII.8, VII |
+|    |          |     session ID, warning log & mock test chuẩn (xóa tag) |                                 |                     |
+|    |          | P1: Xóa dead code khối except ngoại lệ mạng bên ngoài   |                                 | XII                 |
+|    |          | P1: Bọc websocket.close() bên trong send_lock           |                                 | IX.1                |
+|    |          | P2: Dùng status.WS_1009/1008 thay cho magic number      |                                 | VIII.1              |
+|    |          | P2: Bắt RuntimeError Starlette tránh báo động đỏ giả    |                                 | IX.2                |
+|    |          | P2: Tra cứu đa hình Header proxy (lower & Title-Case)   |                                 | IX.2                |
+|    |          | P3: Thay get_event_loop() bằng get_running_loop()       |                                 | Modern Asyncio      |
+|    |          | P3: Khử trùng lặp traceback log lỗi ứng dụng            |                                 | Logging Hygiene     |
+|    |          | P3: Hằng số MAX_LOG_PAYLOAD_PREVIEW_LEN thay magic slice|                                 | VIII.1              |
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
 | 9  | P2 (Main)| Kích hoạt validator trong lifespan startup              | backend_ai/main.py              | X, VIII             |
 |    |          | Thêm tag WARNING: SILENT_EXCEPTION_ALLOWED terminal     |                                 | VIII.7              |

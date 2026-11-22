@@ -22,6 +22,7 @@ from backend_ai.services.topology_service import topology_service
 from controller.monitor import ControllerMonitor
 from typing import Optional, Dict, Any, List
 from controller.flow_manager import FlowManager, invert_match_fields
+from network.config import TELEMETRY_POLL_INTERVAL_SEC
 
 router = APIRouter(prefix="/api/network", tags=["Network Telemetry & Control"])
 
@@ -209,8 +210,8 @@ system_state = {
     "active_switches": 0,
     "current_bandwidth": 0.0,
     "predicted_bandwidth": 0.0,
-    "latency_ms": 10.0,
-    "packet_loss": 0.0,
+    "latency_ms": None,
+    "packet_loss": None,
     "active_path_id": None,          # Dynamic path ID (e.g. '16')
     "routing_state": "DEFAULT",      # 'DEFAULT' | 'STEERED' | 'IDLE'
     "available_paths": [],           # List[PathInfo]
@@ -221,8 +222,13 @@ system_state = {
     "top_flows": [],
     "active_flows": [],
     "down_links": [],
+    "port_events": [],
+    "active_probe_links": {},
     "history": [0.0] * 5
 }
+
+# Biến lưu trữ bản chụp nguyên tử (Atomic Snapshot) được sản xuất định kỳ bởi ryu_polling_loop (Producer)
+latest_telemetry_snapshot: Optional[Dict[str, Any]] = None
 
 
 async def ryu_polling_loop():
@@ -357,21 +363,33 @@ async def ryu_polling_loop():
                 if log_counter % 2 == 0:  # In log thông số mỗi 1 giây
                     sw_cnt = telemetry.get("active_switches", 0)
                     print(f"[Backend Telemetry] BW: {bw:.2f} Mbps | Pred: {predicted:.2f} Mbps | Path: {system_state['active_path_id']} ({system_state['routing_state']}) | Switches: {sw_cnt}", flush=True)
+
+                # Cập nhật Atomic Snapshot cho các consumer (WebSocket NOC, Principle IX.1 & 8.11, 8.12)
+                get_latest_telemetry_snapshot(force_refresh=True)
             else:
                 system_state["status"] = "controller_disconnected"
                 system_state["is_controller_connected"] = False
                 system_state["active_switches"] = 0
                 system_state["current_bandwidth"] = 0.0
                 system_state["predicted_bandwidth"] = 0.0
-                system_state["packet_loss"] = 0.0
+                system_state["latency_ms"] = None
+                system_state["packet_loss"] = None
+                system_state["top_flows"] = []
+                system_state["surge_active"] = False
+                system_state["port_events"] = []
+                system_state["active_probe_links"] = {}
                 system_state["active_flows"] = []
                 system_state["down_links"] = []
+                system_state["steered_match"] = None
                 log_counter += 1
                 if log_counter % 4 == 0:  # In cảnh báo chưa kết nối Ryu mỗi 2 giây
                     print("[Backend Telemetry] Warning: Ryu Controller (http://localhost:8080) not connected yet.", flush=True)
+
+                # Cập nhật Atomic Snapshot trạng thái ngắt kết nối
+                get_latest_telemetry_snapshot(force_refresh=True)
         except Exception as e:
             print(f"[Backend Telemetry Error] {e}", flush=True)
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(TELEMETRY_POLL_INTERVAL_SEC)
 
 
 @router.get("/status", response_model=NetworkStatusResponse)
@@ -399,7 +417,7 @@ def get_network_status():
         for p in available_paths
     ]
 
-    return NetworkStatusResponse(
+    status_resp = NetworkStatusResponse(
         status=system_state["status"],
         is_controller_connected=system_state["is_controller_connected"],
         active_switches=system_state["active_switches"],
@@ -416,8 +434,33 @@ def get_network_status():
         surge_active=system_state["surge_active"],
         surge_threshold_ratio=policy_engine.surge_threshold_ratio,
         surge_threshold_mbps=round(active_cap * policy_engine.surge_threshold_ratio, 2),
-        top_flows=system_state.get("top_flows", [])
+        top_flows=system_state.get("top_flows", []),
+        port_events=system_state.get("port_events", []),
+        active_probe_links=system_state.get("active_probe_links", {})
     )
+    global latest_telemetry_snapshot
+    latest_telemetry_snapshot = status_resp.model_dump()
+    return status_resp
+
+
+def get_latest_telemetry_snapshot(force_refresh: bool = False) -> Dict[str, Any]:
+    """
+    Lấy bản chụp trạng thái mạng nguyên tử (Atomic Snapshot) phục vụ WebSocket (Producer-Consumer).
+    Triệt tiêu 100% việc tính toán lặp đồ thị Dijkstra cho từng client (Principle IX.1 & Performance).
+    """
+    global latest_telemetry_snapshot
+    if latest_telemetry_snapshot is not None and not force_refresh:
+        if (
+            latest_telemetry_snapshot.get("is_controller_connected") == system_state.get("is_controller_connected")
+            and latest_telemetry_snapshot.get("status") == system_state.get("status")
+            and latest_telemetry_snapshot.get("current_bandwidth") == system_state.get("current_bandwidth")
+            and latest_telemetry_snapshot.get("active_path_id") == system_state.get("active_path_id")
+        ):
+            return latest_telemetry_snapshot
+
+    status_obj = get_network_status()
+    latest_telemetry_snapshot = status_obj.model_dump()
+    return latest_telemetry_snapshot
 
 
 @router.get("/top-flows", response_model=list[TopFlowInfo])
