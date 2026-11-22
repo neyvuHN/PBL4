@@ -63,9 +63,26 @@
 |                          | - 1.14 (MỚI): Zombie top_flows, match khi disconnect  | VIII.2, IX.4        | [CHƯA SỬA - không dọn rác]    |
 |                          | - 1.15 (MỚI): POST /telemetry cô lập, nhiễm default   | X, VIII.2, VIII.8   | [CHƯA SỬA - không set online] |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
-| backend_ai/api/          | - 2.1: Broadcast telemetry ngay cả khi offline        | VIII.2, VIII.3      | [CHƯA SỬA]                    |
-| websocket.py             | - 2.2: CRASH KeyError 'active_path' khi client        | IX.1, IX.2, XI.2    | [CỰC KỲ NGUY HIỂM - CHƯA SỬA] |
+| backend_ai/api/          | - 2.1: Broadcast telemetry ngay cả khi offline        | VIII.2, VIII.3      | [ĐÃ SỬA MỘT PHẦN]             |
+| websocket.py             | - 2.2: CRASH KeyError 'active_path' khi client        | IX.1, IX.2, XI.2    | [ĐÃ SỬA]                      |
 |                          |   kết nối do lệch schema sau refactor                 |                     |                               |
+|                          | - 2.3 (MỚI): Gán mock số đo 0.0 & Sửa đối phó lệch    | VIII.2, VIII.3, X   | [ĐÃ SỬA]                      |
+|                          |   SSOT với REST API                                   |                     |                               |
+|                          | - 2.4 (MỚI): Bỏ sót zombie cache port_events khi rớt  | IX.4                | [ĐÃ SỬA]                      |
+|                          | - 2.5 (MỚI): Tiêm trường ngoài schema (port_events,   | IX.1, X             | [ĐÃ SỬA]                      |
+|                          |   probe) phá vỡ contract NetworkStatusResponse        |                     |                               |
+|                          | - 2.6 (MỚI): Defensive .get() & nuốt traceback lỗi    | VIII.1, VIII.7      | [ĐÃ SỬA]                      |
+|                          |   nội bộ bằng except Exception chung chung            |                     |                               |
+|                          | - 2.7 (MỚI): Dead code ConnectionManager.broadcast    | XII                 | [ĐÃ SỬA]                      |
+|                          |   và zombie connection tracking list                  |                     |                               |
+|                          | - 2.8 (MỚI): Magic number asyncio.sleep(1.0) làm giảm | V, VIII.1           | [ĐÃ SỬA]                      |
+|                          |   50% độ phân giải telemetry so với observation window|                     |                               |
+|                          | - 2.9 (MỚI): Anti-pattern mỗi WebSocket client chạy   | IX.1, Performance   | [CHƯA SỬA - lãng phí CPU]     |
+|                          |   vòng lặp tính toán đồ thị độc lập gây nghẽn         |                     |                               |
+|                          | - 2.10 (MỚI): Race Condition / Time Skew khi đọc      | IX.1, Thread-Safe   | [CHƯA SỬA - lệch đồng bộ]     |
+|                          |   rời rạc get_network_status và system_state          |                     |                               |
+|                          | - 2.11 (MỚI): Rò rỉ coroutine khi client ngắt kết nối | VII, Lifecycle      | [CHƯA SỬA - rò rỉ tài nguyên] |
+|                          |   nửa chừng (Half-Open Connection leak)               |                     |                               |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
 | backend_ai/ai/           | - 3.1: Untagged Heuristic Formula & Magic Numbers     | VIII.4, VIII.6      | [CHƯA SỬA - thiếu tag WARNING]|
 | predictor.py             |                                                       |                     |                               |
@@ -1510,15 +1527,15 @@
 
 #### 8.1. Vi phạm Principle IX.1, IX.2 & XI.2: Lỗi Crash Nghiêm Trọng `KeyError: 'active_path'` (Blocker P0)
 * **Vị trí vi phạm:** [backend_ai/api/websocket.py#L65](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L65)
-* **Trạng thái:** `[CỰC KỲ NGUY HIỂM - BLOCKER P0]`
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   telemetry_payload = {
       "status": system_state["status"],
       "current_bandwidth": current_bw,
       "predicted_bandwidth": predicted_bw,
-      "latency_ms": system_state["latency_ms"],
-      "packet_loss": system_state["packet_loss"],
+      "latency_ms": system_state["laten
+      cket_loss"],
       "active_path": system_state["active_path"],  # LỖI: KeyError 'active_path'
       "mode": system_state["mode"],
       ...
@@ -1527,24 +1544,191 @@
 * **Phân tích kỹ thuật & Hậu quả:**
   * Khi tái cấu trúc `system_state` trong [routes.py#L206-L225](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L206-L225), trường `active_path` đã bị xóa để thay bằng `active_path_id` và `routing_state`.
   * Do không thực hiện **Touchpoint Audit (Principle IX.1)**, `websocket.py` bị bỏ quên. Ngay khi có bất kỳ WebSocket client nào kết nối tới `/ws/telemetry`, tiến trình văng ngoại lệ `KeyError: 'active_path'` và sập toàn bộ kết nối WebSocket!
-* **Phương án khắc phục:** Cập nhật payload: `"active_path_id": system_state.get("active_path_id")`, `"routing_state": system_state.get("routing_state", "DEFAULT")`.
+* **Phương án khắc phục (Đã thực hiện):** Đồng bộ cấu trúc dữ liệu với `get_network_status().model_dump()`, sử dụng `active_path_id` và `routing_state`, loại bỏ hoàn toàn khóa legacy `active_path`.
 
 #### 8.2. Vi phạm Principle VIII.2 & VIII.3: Broadcast Dữ Liệu Đọng Khi Offline
 * **Vị trí vi phạm:** [websocket.py#L55-L73](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L55-L73)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Phân tích kỹ thuật & Hậu quả:** Khi Ryu ngắt kết nối, WebSocket vẫn tiếp tục đẩy payload mỗi giây với các trường cũ. Nếu client không kiểm tra `status`, giao diện sẽ lầm tưởng hệ thống đang chạy bình thường.
+* **Trạng thái:** `[ĐÃ SỬA MỘT PHẦN - CÒN TỒN TẠI LỖI SỬA ĐỐI PHÓ (COSMETIC PATCH)]`
+* **Phân tích kỹ thuật & Hậu quả:** 
+  * Trước đây, khi Ryu ngắt kết nối, WebSocket vẫn tiếp tục đẩy payload mỗi giây với các trường cũ.
+  * Bản vá trước đây gán cứng các biến thành `0.0`, `[]`, `False` ngay trong `websocket.py` khi `not is_controller_connected`. Tuy nhiên, cách sửa này vi phạm Nguyên tắc VIII.3 (gán số đo giả lập 0.0ms độ trễ và 0% mất gói khi mất mạng) và gây lệch nguồn chân lý SSOT với REST API (xem chi tiết mục 8.5).
 
 #### 8.3. Vi phạm Principle XI.2 & X: Thiếu Đồng Bộ Các Trường Trạng Thái Cốt Lõi
 * **Vị trí vi phạm:** [websocket.py#L59-L71](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L59-L71)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Phân tích kỹ thuật & Hậu quả:** Payload thiếu trường `is_controller_connected`, `active_path_id`, `routing_state`, `active_path_capacity_mbps`.
-* **Phương án khắc phục:** Bổ sung đầy đủ các trường này vào payload đồng bộ với `NetworkStatusResponse`.
+* **Phương án khắc phục (Đã thực hiện):** Bổ sung đầy đủ các trường này vào payload thông qua `status_obj = get_network_status()` đồng bộ với schema `NetworkStatusResponse`.
 
 #### 8.4. Vi phạm Principle VIII.3: Chú Thích Định Hướng Mô Phỏng Giả Lập
 * **Vị trí vi phạm:** [websocket.py#L55](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L55)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:** `# Tự động phát sinh dòng telemetry mô phỏng nếu không có controller thật kết nối`
-* **Phân tích kỹ thuật:** Comment thể hiện tư duy giả lập số liệu vi phạm Principle VIII.3. Cần loại bỏ hoàn toàn.
+* **Phân tích kỹ thuật & Phương án khắc phục:** Đã loại bỏ hoàn toàn dòng chú thích thể hiện tư duy giả lập số liệu vi phạm Principle VIII.3.
+
+#### 8.5 (MỚI). Vi phạm Principle VIII.2, VIII.3 & X: Sửa Đối Phó (Cosmetic Patch) Gán Mock 0.0 & Lệch SSOT Với REST API
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L58-L67](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L58-L67)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  # Principle VIII.2 & VIII.3: Khi Controller ngắt kết nối, triệt tiêu toàn bộ số đo đọng (stale metrics)
+  if not telemetry_payload.get("is_controller_connected", False):
+      telemetry_payload["current_bandwidth"] = 0.0
+      telemetry_payload["predicted_bandwidth"] = 0.0
+      telemetry_payload["latency_ms"] = 0.0
+      telemetry_payload["packet_loss"] = 0.0
+      telemetry_payload["active_switches"] = 0
+      telemetry_payload["top_flows"] = []
+      telemetry_payload["surge_active"] = False
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  1. **Tạo số đo Mock vi phạm Principle VIII.3 & VIII.6:** Khi Controller rớt kết nối, việc gán `latency_ms = 0.0` và `packet_loss = 0.0` là ngụy tạo trạng thái lý tưởng (0ms trễ, 0% rớt gói) cho một hệ thống đang bị mất kết nối hoàn toàn. Điều này vi phạm nghiêm trọng quy tắc *"Never fail silently or substitute fake defaults to 'keep the UI pretty'"*.
+  2. **Split-Brain Inconsistency (Lệch nguồn chân lý SSOT):** Trong `backend_ai/api/routes.py` (hàm `ryu_polling_loop` L360-L368), khi Ryu ngắt kết nối, `system_state` quên reset `latency_ms`, `top_flows`, `surge_active`. Thay vì sửa triệt để tại gốc dữ liệu `system_state` trong `routes.py`, `websocket.py` lại viết code vá tạm bợ cục bộ (patching at the edge).
+  3. **Hệ quả phân mảnh:** Cùng một thời điểm Controller ngắt kết nối:
+     - Client gọi REST API `GET /api/network-status` vẫn nhận dữ liệu đọng cũ (`latency_ms: 15.2`, `top_flows: [...]`).
+     - Client kết nối qua WebSocket lại nhận dữ liệu bị đè cục bộ (`latency_ms: 0.0`, `top_flows: []`).
+     Hai kênh API của cùng một backend trả về 2 kết quả mâu thuẫn nhau cho cùng một trạng thái hệ thống.
+* **Phương án khắc phục chuẩn kiến trúc (Đã thực hiện):**
+  - Xóa bỏ hoàn toàn khối gán đè cục bộ trong `websocket.py`.
+  - Chuyển toàn bộ logic dọn dẹp số đo khi mất kết nối về SSOT tại `routes.py:ryu_polling_loop`: khi controller offline, gán `system_state["latency_ms"] = None` (phản ánh trung thực trạng thái mất kết nối, không tạo mock số đo 0.0ms), `system_state["packet_loss"] = None`, `system_state["top_flows"] = []`, `system_state["surge_active"] = False`, `system_state["port_events"] = []`, `system_state["active_probe_links"] = {}`. WebSocket chỉ việc serialize trung thực `get_network_status().model_dump()`.
+
+#### 8.6 (MỚI). Vi phạm Principle IX.4: Bỏ Sót Zombie Cache `port_events` Khi Controller Ngắt Kết Nối
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L68-L73](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L68-L73)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  telemetry_payload["port_events"] = system_state.get("port_events", [])
+  telemetry_payload["active_probe_links"] = (
+      system_state.get("active_probe_links", {})
+      if telemetry_payload.get("is_controller_connected", False)
+      else {}
+  )
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Khi `is_controller_connected` là `False`, `active_probe_links` được reset về `{}`, nhưng `port_events` lại được gán thẳng từ `system_state.get("port_events", [])` mà không có điều kiện kiểm tra kết nối.
+  - Do `system_state["port_events"]` không hề được dọn dẹp trong `routes.py` khi rớt mạng Ryu, danh sách sự kiện cổng cũ (link down/up của phiên trước) tiếp tục bị đẩy lên WebSocket như thể đang xảy ra ở phiên hiện tại.
+  - Vi phạm trực tiếp **Principle IX.4** (*State Lifecycle & Zombie Cache Clearance*).
+* **Phương án khắc phục (Đã thực hiện):** Khi Controller ngắt kết nối trong `ryu_polling_loop`, reset triệt để `system_state["port_events"] = []` và `system_state["active_probe_links"] = {}`. Khởi tạo mặc định các trường này trong `system_state`.
+
+#### 8.7 (MỚI). Vi phạm Principle IX.1 & X: Tiêm Tùy Tiện Trường Ngoài Schema Phá Vỡ Contract Của `NetworkStatusResponse`
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L68-L73](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L68-L73)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  status_obj = get_network_status()
+  telemetry_payload = status_obj.model_dump()
+  ...
+  telemetry_payload["port_events"] = ...
+  telemetry_payload["active_probe_links"] = ...
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Dòng L54 ghi chú: `# Đồng bộ toàn diện cấu trúc payload với NetworkStatusResponse (Principle IX.1, X, XI.2)`.
+  - Tuy nhiên, trong [backend_ai/schemas.py#L71-L90](file:///home/pbl4/PBL4/backend_ai/schemas.py#L71-L90), lớp `NetworkStatusResponse` hoàn toàn **không khai báo** hai trường `port_events` và `active_probe_links`.
+  - Việc lấy `status_obj.model_dump()` rồi tùy tiện tiêm thêm các khóa tự do biến payload thành một untyped dictionary không được kiểm soát bởi Pydantic schema validator. Điều này dẫn đến sự sai lệch dữ liệu (Schema Drift) giữa REST endpoint `/api/network-status` (chỉ trả các trường trong Pydantic) và WebSocket `/ws/telemetry` (trả thêm các trường tự biên tự diễn).
+* **Phương án khắc phục (Đã thực hiện):**
+  - Khai báo tường minh hai trường `port_events: List[Dict[str, Any]] = Field(default=[])` và `active_probe_links: Dict[str, Any] = Field(default={})` vào trong `NetworkStatusResponse` trong `schemas.py`.
+  - Hàm `get_network_status()` nạp trực tiếp dữ liệu này vào model Pydantic.
+  - Loại bỏ hoàn toàn thao tác gán thủ công `telemetry_payload["..."] = ...` trong `websocket.py`. Payload WebSocket hoàn toàn là output từ `status_obj.model_dump()`.
+
+#### 8.8 (MỚI). Vi phạm Principle VIII.1 & VIII.7: Lạm Dụng `.get()` Phòng Thủ Ngầm & Bắt Ngoại Lệ Bao Trùm Thiếu `exc_info=True`
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L39-L42](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L39-L42) và [L81-L84](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L81-L84)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  except Exception as e:
+      client_info = getattr(websocket, "client", "unknown")
+      logger.warning(f"[WebSocket Warning] Lỗi kết nối luồng telemetry với client {client_info}: {e}")
+      manager.disconnect(websocket)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  1. **Lạm dụng `.get()`:** `telemetry_payload.get("is_controller_connected", False)` ngụy trang giá trị mặc định `False` nếu trường bị thiếu, vi phạm Agent Mistakes Mục 1 (Zero Silent Fallbacks).
+  2. **Bắt ngoại lệ bao trùm nuốt lỗi sập backend:** Khối `try...except Exception as e` bao trùm toàn bộ vòng lặp `while True`. Nếu hàm `get_network_status()` bên trong gặp lỗi cú pháp, `KeyError` do thiếu metadata, hoặc lỗi suy diễn AI, nó sẽ bị bắt chung vào khối này, ghi log mức `WARNING` với thông báo *"Lỗi kết nối luồng telemetry với client..."* mà **hoàn toàn không có `exc_info=True`**.
+  3. **Hệ quả:** Lỗi logic nội bộ nghiêm trọng ở backend bị ngụy trang thành lỗi rớt mạng của client, che giấu hoàn toàn nguyên nhân gốc rễ và vị trí dòng lệnh bị crash.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Tách biệt rõ ràng: Ngoại lệ tầng ứng dụng / dữ liệu được bọc riêng và log bằng `logger.error(..., exc_info=True)` theo Principle VIII.7.
+  - Ngoại lệ tầng mạng socket (`WebSocketDisconnect`, `ConnectionResetError`, `BrokenPipeError`) được xử lý riêng biệt ở mức INFO.
+  - Sử dụng truy cập chỉ mục trực tiếp `telemetry_payload["is_controller_connected"]` để Fail-Fast nếu dữ liệu thiếu trường, không dùng `.get()` ngầm.
+
+#### 8.9 (MỚI). Vi phạm Principle XII: Mã Chết (Dead Code) `ConnectionManager.broadcast` & Zombie State `active_connections`
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L21-L43](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L21-L43)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  class ConnectionManager:
+      def __init__(self):
+          self.active_connections: List[WebSocket] = []
+      ...
+      async def broadcast(self, message: dict):
+          for connection in list(self.active_connections):
+              ...
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Kiểm tra toàn bộ mã nguồn dự án (`grep -rn "broadcast" backend_ai/`), phương thức `manager.broadcast()` **hoàn toàn không bao giờ được gọi**.
+  - Mỗi client kết nối vào endpoint `/ws/telemetry` đều tự duy trì một vòng lặp `while True` riêng để tự gửi qua `await websocket.send_json(telemetry_payload)`.
+  - Danh sách `self.active_connections` được thêm vào ở `connect()` và xóa ở `disconnect()` nhưng không dùng vào bất kỳ mục đích nghiệp vụ nào.
+  - Vi phạm trực tiếp **Principle XII** (*Dead Code Elimination & Refactoring Hygiene: All obsolete entities, dead variables, orphaned lookup sets... MUST be completely purged immediately*).
+* **Phương án khắc phục (Đã thực hiện):**
+  - Đã xóa bỏ hoàn toàn phương thức `broadcast()` và dọn sạch danh sách orphaned state `self.active_connections` trong `ConnectionManager`.
+  - Tinh giản `ConnectionManager` thành lớp quản lý vòng đời socket không lưu trữ trạng thái thừa (Zero Dead Code & Zero Zombie State).
+
+#### 8.10 (MỚI). Vi phạm Principle V & VIII.1: Magic Number `asyncio.sleep(1.0)` Làm Giảm 50% Độ Phân Giải Telemetry
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L76](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L76)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm:** `await asyncio.sleep(1.0)`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - **Principle V** quy định rõ: *"Every timeline scenario MUST align with system observation windows (0.5s polling, 2.0s topology cache, 20-sample AI sequence window)..."*
+  - Vòng lặp thu thập telemetry ở backend (`ryu_polling_loop()` tại `routes.py:374`) hoạt động với chu kỳ `0.5s`.
+  - Việc `websocket.py` hardcode con số `1.0` (1Hz) khiến WebSocket bỏ qua 50% mẫu dữ liệu thời gian thực được thu thập từ Ryu, làm giảm độ mượt và làm chậm thời gian phản hồi của biểu đồ NOC Frontend khi xảy ra nghẽn mạng đột biến.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Khai báo hằng số cấu hình SSOT `TELEMETRY_POLL_INTERVAL_SEC = 0.5` trong [network/config.py](file:///home/pbl4/PBL4/network/config.py).
+  - Đồng bộ cả `routes.py:ryu_polling_loop` và `websocket.py:websocket_telemetry_endpoint` sử dụng `TELEMETRY_POLL_INTERVAL_SEC` (0.5s).
+  - Loại bỏ các docstring ghi chú cố định `1Hz` / `1s/lần`.
+
+#### 8.11 (MỚI). Rủi Ro Kiến Trúc & Hiệu Năng: Vòng Lặp Polling Độc Lập Cho Từng Client (Per-Client Heavy Graph Polling Loop)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L53-L76](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L53-L76)
+* **Trạng thái:** `[CHƯA SỬA - PERFORMANCE BOTTLENECK HAZARD]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Hiện tại, mỗi khi có $N$ tab trình duyệt NOC kết nối vào WebSocket, backend sẽ sinh ra $N$ coroutine chạy song song.
+  - Mỗi coroutine cứ mỗi 1 giây lại tự gọi `get_network_status()`. Hàm này kích hoạt `topology_service.discover_transit_paths()` để chạy thuật toán Dijkstra, tính chi phí OSPF, phân loại candidate paths và serialize Pydantic model.
+  - Khi có nhiều dashboard hoặc giám sát viên cùng mở theo dõi, máy chủ backend AI sẽ bị nghẽn CPU do phải tính đi tính lại đồ thị mạng một cách dư thừa, làm chậm trễ các tác vụ điều phối OpenFlow quan trọng.
+* **Phương án khắc phục:**
+  - Tách bạch vai trò Producer - Consumer: Để background loop duy nhất (`ryu_polling_loop`) tính toán và chuẩn bị sẵn `latest_telemetry_snapshot`.
+  - Vòng lặp WebSocket của các client chỉ việc đọc snapshot đã tính sẵn (hoặc nhận qua `asyncio.Queue` / broadcast) và gửi đi, triệt tiêu 100% việc tính toán lặp đồ thị mạng.
+
+#### 8.12 (MỚI). Vi phạm Principle IX.1 & Thread-Safety: Nguy Cơ Race Condition / Time Skew Khi Đọc Trạng Thái Rời Rạc
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L55-L73](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L55-L73)
+* **Trạng thái:** `[CHƯA SỬA - RACE CONDITION & DATA SKEW]`
+* **Đoạn mã vi phạm:**
+  ```python
+  status_obj = get_network_status()         # Đọc cycle T
+  telemetry_payload = status_obj.model_dump()
+  ...
+  telemetry_payload["port_events"] = system_state.get("port_events", [])      # Đọc cycle T+1
+  telemetry_payload["active_probe_links"] = system_state.get(...)             # Đọc cycle T+1
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - `websocket.py` trước tiên gọi hàm `get_network_status()` để chụp một phần trạng thái mạng, sau đó ở các dòng tiếp theo mới tiếp tục truy cập trực tiếp vào từ điển chia sẻ mutable `system_state` để lấy `port_events` và `active_probe_links`.
+  - Do tiến trình nền `ryu_polling_loop()` cập nhật liên tục vào `system_state` mà không thông qua bất kỳ cơ chế khóa đồng bộ (lock) hay tạo bản sao nguyên khối (atomic snapshot) nào, giữa hai thời điểm đọc này `system_state` có thể đã bị ghi đè bởi chu kỳ polling mới.
+  - **Hệ quả:** Dữ liệu gửi xuống client bị trượt thời gian (Time Skew), trong đó `status_obj` mang giá trị băng thông/độ trễ của chu kỳ cũ nhưng `port_events` hay `active_probe_links` lại mang sự kiện của chu kỳ mới, dẫn đến xung đột trạng thái hiển thị trên Dashboard NOC.
+* **Phương án khắc phục:**
+  - Gom toàn bộ việc thu thập trạng thái vào một điểm chụp duy nhất (Atomic Snapshot) bên trong `get_network_status()`, không đọc chắp vá thêm các trường ngoài từ điển `system_state` tại tầng phát WebSocket.
+
+#### 8.13 (MỚI). Vi phạm Principle VII & Clean Lifecycle: Rò Rỉ Coroutine Khi Client Ngắt Kết Nối Nửa Chừng (Half-Open Connection Leak)
+* **Vị trí vi phạm:** [backend_ai/api/websocket.py#L53-L77](file:///home/pbl4/PBL4/backend_ai/api/websocket.py#L53-L77)
+* **Trạng thái:** `[CHƯA SỬA - RESOURCE LEAK HAZARD]`
+* **Đoạn mã vi phạm:**
+  ```python
+  while True:
+      ...
+      await websocket.send_json(telemetry_payload)
+      await asyncio.sleep(1.0)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  - Vòng lặp `while True` là một luồng phát đơn hướng (One-Way Streaming) thuần túy chỉ gọi `send_json` rồi `sleep(1.0)`. Nó hoàn toàn **không gọi `websocket.receive_text()` hoặc `websocket.receive()`** để lắng nghe tín hiệu từ phía client hoặc cơ chế ping/pong heartbeat từ giao thức WebSocket.
+  - Khi client bị rớt mạng bất thường (cúp điện, treo máy, đóng browser đột ngột mà TCP FIN/RST không được gửi đi hoàn chỉnh - trạng thái Half-Open Connection), socket của hệ điều hành vẫn giữ kết nối mở cho đến khi buffer gửi bị đầy hoặc hết timeout TCP (thường mất từ vài chục giây đến hàng chục phút).
+  - Trong suốt khoảng thời gian đó, coroutine vẫn tiếp tục chạy vô nghĩa, tính toán telemetry và tiêu tốn CPU/RAM của server.
+  - Vi phạm trực tiếp **Principle VII** (*Clean Lifecycle: Đảm bảo giải phóng sạch sẽ tài nguyên, không để lại tiến trình hay coroutine zombie treo lơ lửng*).
+* **Phương án khắc phục:**
+  - Bổ sung cơ chế Heartbeat / Ping-Pong hoặc sử dụng `asyncio.gather` / `asyncio.wait` để vừa phát dữ liệu vừa lắng nghe `receive()` từ client; khi nhận `WebSocketDisconnect` thì hủy (cancel) coroutine phát ngay lập tức.
 
 ---
 
@@ -1659,8 +1843,18 @@
 |    |          | P2: Reset latency_ms=0.0, top_flows, match khi offline  |                                 | VIII.2, IX.4        |
 |    |          | P2: Khởi tạo latency_ms=0.0 (xóa 10.0ms) & history: []  |                                 | VIII.1, VIII.3      |
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
-| 8  | P0 (WS)  | SỬA LỖI BLOCKER: KeyError 'active_path' sập WebSocket   | backend_ai/api/websocket.py     | IX.1, IX.2, XI.2    |
-|    |          | Bổ sung is_controller_connected, active_path_id,...     |                                 | XI.2, X             |
+| 8  | P0-P2    | P0: SỬA LỖI BLOCKER: KeyError 'active_path' [ĐÃ SỬA]    | backend_ai/api/websocket.py     | IX.1, IX.2, XI.2    |
+|    | (WS)     | P1: Xóa gán đè mock 0.0 cục bộ; chuyển dọn số đọng về   |                                 | VIII.2, VIII.3, X   |
+|    |          |     SSOT system_state trong ryu_polling_loop            |                                 |                     |
+|    |          | P1: Khai báo port_events, active_probe_links vào schema |                                 | IX.1, X             |
+|    |          |     NetworkStatusResponse; xóa tiêm trường ngoài schema |                                 |                     |
+|    |          | P1: Dọn rác port_events khi disconnect (chặn zombie)    |                                 | IX.4                |
+|    |          | P1: Bắt lỗi socket riêng, log exc_info lỗi sập backend  |                                 | VIII.7              |
+|    |          | P2: Xóa dead code broadcast() & zombie connection list  |                                 | XII                 |
+|    |          | P2: Đồng bộ sleep(0.5s) hoặc nạp từ cấu hình SSOT       |                                 | V, VIII.1           |
+|    |          | P2: Chuyển sang đọc snapshot thay vì tính lặp đồ thị    |                                 | Performance, IX.1   |
+|    |          | P2: Đọc atomic snapshot chống race condition / time skew|                                 | IX.1                |
+|    |          | P2: Quản lý timeout/heartbeat chống rò rỉ half-open ws  |                                 | VII                 |
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
 | 9  | P2 (Main)| Kích hoạt validator trong lifespan startup              | backend_ai/main.py              | X, VIII             |
 |    |          | Thêm tag WARNING: SILENT_EXCEPTION_ALLOWED terminal     |                                 | VIII.7              |
