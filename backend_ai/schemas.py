@@ -8,11 +8,11 @@ from typing import Optional, List, Dict, Any
 
 
 class TelemetryData(BaseModel):
-    """Schema dữ liệu đo đạc telemetry gửi từ SDN Controller hoặc Simulator."""
-    dpid: str = Field(default="1", description="Switch Datapath ID")
+    """Schema dữ liệu đo đạc telemetry gửi từ SDN Controller hoặc Simulator (Zero Silent Fallback)."""
+    dpid: Optional[str] = Field(default=None, description="Switch Datapath ID")
     bandwidth_mbps: float = Field(..., description="Băng thông tức thời hiện tại (Mbps)")
-    latency_ms: float = Field(default=12.0, description="Độ trễ phản hồi (ms)")
-    packet_loss: float = Field(default=0.01, description="Tỷ lệ mất gói (0.0 - 1.0)")
+    latency_ms: Optional[float] = Field(default=None, description="Độ trễ phản hồi đo đạc thực tế (ms)")
+    packet_loss: Optional[float] = Field(default=None, description="Tỷ lệ mất gói đo đạc thực tế (0.0 - 1.0)")
     active_path_id: Optional[str] = Field(default=None, description="ID tuyến đường trung chuyển đang hoạt động")
     routing_state: Optional[str] = Field(default=None, description="Trạng thái định tuyến: 'DEFAULT' | 'STEERED' | 'IDLE'")
     active_flows: Optional[List[Dict[str, Any]]] = Field(default=None, description="Danh sách các luồng đang hoạt động danh định")
@@ -41,31 +41,31 @@ class PathInfo(BaseModel):
 
 
 class PredictionResponse(BaseModel):
-    """Schema phản hồi kết quả dự đoán lưu lượng mạng bằng AI."""
-    current_bandwidth: float
-    predicted_bandwidth: float
-    confidence_score: float = 0.95
-    surge_risk: bool = False
-    horizon_seconds: int = 5
+    """Schema phản hồi kết quả dự đoán lưu lượng mạng bằng AI (Zero Mock Confidence)."""
+    current_bandwidth: float = Field(..., description="Băng thông tức thời hiện tại (Mbps)")
+    predicted_bandwidth: float = Field(..., description="Băng thông dự báo tương lai (Mbps)")
+    confidence_score: Optional[float] = Field(default=None, description="Điểm tin cậy thuật toán (0.0 - 1.0), None khi chạy Heuristic")
+    surge_risk: bool = Field(default=False, description="Cờ cảnh báo nguy cơ bùng phát lưu lượng vượt ngưỡng")
+    horizon_seconds: int = Field(default=5, description="Khoảng thời gian dự báo (giây)")
 
 
 class TopFlowInfo(BaseModel):
-    """Schema thông tin luồng chiếm dụng băng thông (Top Heavy Flow)."""
-    flow_id: str
-    dpid: str
-    switch_name: str
-    src_ip: str
-    dst_ip: str
-    protocol: str = "TCP"
-    dst_port: Optional[Any] = 0
-    in_port: Optional[Any] = 0
-    bandwidth_mbps: float = 0.0
-    packet_rate_pps: float = 0.0
-    byte_count: int = 0
-    packet_count: int = 0
-    duration_sec: int = 0
-    priority: int = 100
-    actions: List[str] = []
+    """Schema thông tin luồng chiếm dụng băng thông (Top Heavy Flow - Zero Heuristic Defaults)."""
+    flow_id: str = Field(..., description="Định danh luồng flow signature")
+    dpid: str = Field(..., description="DPID của switch ghi nhận luồng")
+    switch_name: str = Field(..., description="Tên định danh switch")
+    src_ip: str = Field(..., description="Địa chỉ IP nguồn")
+    dst_ip: str = Field(..., description="Địa chỉ IP đích")
+    protocol: str = Field(..., description="Giao thức vận chuyển L4 (TCP | UDP | ICMP | IP)")
+    dst_port: Optional[Any] = Field(default=None, description="Cổng đích L4 (None nếu ICMP/không có port)")
+    in_port: Optional[Any] = Field(default=None, description="Cổng ingress switch")
+    bandwidth_mbps: float = Field(default=0.0, description="Băng thông tức thời của luồng (Mbps)")
+    packet_rate_pps: float = Field(default=0.0, description="Tốc độ gói tin (pps)")
+    byte_count: int = Field(..., description="Tổng số byte tích lũy")
+    packet_count: int = Field(..., description="Tổng số gói tin tích lũy")
+    duration_sec: int = Field(..., description="Thời gian luồng tồn tại (giây)")
+    priority: int = Field(..., description="Độ ưu tiên OpenFlow flow rule")
+    actions: List[str] = Field(default=[], description="Danh sách actions chuyển tiếp của flow rule")
 
 
 class NetworkStatusResponse(BaseModel):
@@ -103,32 +103,32 @@ class ZoneInfo(BaseModel):
 
 
 class TopologyNode(BaseModel):
-    """Thông tin thiết bị mạng sau khi hợp nhất Ryu Discovery + Metadata."""
-    id: str
-    dpid: Optional[str] = None
-    label: str
-    sublabel: Optional[str] = ""
-    type: str = "switch"  # host | switch | core | firewall | lb | server | wan
-    zone: str = "UNASSIGNED"
-    tier: Optional[int] = 1
-    status: str = "online"
-    ip: Optional[str] = None
-    mac: Optional[str] = None
-    load_percent: Optional[float] = 0.0
-    is_unconfigured: bool = False
-    warning_message: Optional[str] = None
-    is_critical: Optional[bool] = False
+    """Thông tin thiết bị mạng sau khi hợp nhất Ryu Discovery + Metadata (SSOT)."""
+    id: str = Field(..., description="ID định danh thiết bị")
+    dpid: Optional[str] = Field(default=None, description="Datapath ID nếu là switch")
+    label: str = Field(..., description="Tên nhãn hiển thị")
+    sublabel: Optional[str] = Field(default="", description="Nhãn phụ")
+    type: str = Field(..., description="Kiểu thiết bị từ SSOT metadata: host | switch | server | firewall | lb")
+    zone: str = Field(..., description="Phân vùng mạng từ SSOT metadata")
+    tier: Optional[int] = Field(default=None, description="Cấp phân tầng mạng")
+    status: str = Field(..., description="Trạng thái thiết bị: online | offline | unconfigured")
+    ip: Optional[str] = Field(default=None, description="Địa chỉ IP thiết bị")
+    mac: Optional[str] = Field(default=None, description="Địa chỉ MAC thiết bị")
+    load_percent: Optional[float] = Field(default=0.0, description="Tải tài nguyên (%)")
+    is_unconfigured: bool = Field(default=False, description="Cờ cảnh báo thiết bị chưa cấu hình trong metadata")
+    warning_message: Optional[str] = Field(default=None, description="Thông báo cảnh báo nếu có")
+    is_critical: Optional[bool] = Field(default=False, description="Thiết bị hạ tầng trọng yếu")
 
 
 class TopologyLink(BaseModel):
-    """Thông tin liên kết đường truyền mạng."""
+    """Thông tin liên kết đường truyền mạng (Khám phá thực tế + Metadata SSOT)."""
     id: str
     source: str
     target: str
     src_port: Optional[int] = None
     dst_port: Optional[int] = None
-    capacity: str = "100M"
-    delay: Optional[str] = "1ms"
+    capacity: str = Field(..., description="Dung lượng danh định link từ metadata (vd: '50M', '1G')")
+    delay: Optional[str] = Field(default=None, description="Độ trễ danh định cơ sở link")
     current_traffic_mbps: float = 0.0
     rtt_ms: Optional[float] = None
     loss_pct: Optional[float] = None
@@ -140,17 +140,17 @@ class TopologyLink(BaseModel):
 
 
 class ActiveFlowPath(BaseModel):
-    """Đường đi luồng lưu lượng hiện thời do AI Policy Engine điều phối."""
-    flow_id: str
-    source: str
-    target: str
-    links: List[Dict[str, str]]
-    routing_state: Optional[str] = "DEFAULT"
-    active_path_id: Optional[str] = None
-    path_nodes: Optional[List[str]] = None
-    state: str = "NORMAL"
-    highlight_color: str = "#3b82f6"
-    used_flow_rules: Optional[bool] = True
+    """Đường đi luồng lưu lượng hiện thời do AI Policy Engine điều phối (Zero Silent Fallback)."""
+    flow_id: str = Field(..., description="Định danh luồng dữ liệu")
+    source: str = Field(..., description="ID thiết bị nguồn")
+    target: str = Field(..., description="ID thiết bị đích")
+    links: List[Dict[str, str]] = Field(..., description="Danh sách các liên kết bước nhảy của luồng")
+    routing_state: Optional[str] = Field(default=None, description="Trạng thái định tuyến: 'DEFAULT' | 'STEERED' | 'IDLE'")
+    active_path_id: Optional[str] = Field(default=None, description="ID tuyến đường trung chuyển hoạt động")
+    path_nodes: Optional[List[str]] = Field(default=None, description="Danh sách thứ tự các node mà luồng đi qua")
+    state: Optional[str] = Field(default=None, description="Trạng thái hiển thị luồng: 'DEFAULT_PATH' | 'STEERED_PATH' | 'IDLE'")
+    highlight_color: Optional[str] = Field(default=None, description="Mã màu tuyến lấy từ metadata zone")
+    used_flow_rules: Optional[bool] = Field(default=True, description="Cờ xác nhận luồng chạy trên OpenFlow rule thực tế")
 
 
 class TopologyResponse(BaseModel):

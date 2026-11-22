@@ -446,8 +446,10 @@ def get_network_topology(force_refresh: bool = False):
 def receive_telemetry(telemetry: TelemetryData):
     """Tiếp nhận dữ liệu đo đạc telemetry từ Controller hoặc Client."""
     system_state["current_bandwidth"] = telemetry.bandwidth_mbps
-    system_state["latency_ms"] = telemetry.latency_ms
-    system_state["packet_loss"] = telemetry.packet_loss
+    if telemetry.latency_ms is not None:
+        system_state["latency_ms"] = telemetry.latency_ms
+    if telemetry.packet_loss is not None:
+        system_state["packet_loss"] = telemetry.packet_loss
 
     transit_disc = topology_service.discover_transit_paths()
     available_paths = transit_disc.get("sorted_paths", [])

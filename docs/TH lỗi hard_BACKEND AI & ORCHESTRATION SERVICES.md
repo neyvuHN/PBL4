@@ -321,7 +321,7 @@
 
 #### 3.1. Vi phạm Principle VIII.2 & VIII.8: Giá Trị Default Ngầm Che Giấu Thiếu Dữ Liệu
 * **Vị trí vi phạm:** [schemas.py#L12-L15](file:///home/pbl4/PBL4/backend_ai/schemas.py#L12-L15) và [schemas.py#L130-L131](file:///home/pbl4/PBL4/backend_ai/schemas.py#L130-L131)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** `done`
 * **Đoạn mã vi phạm:**
   ```python
   class TelemetryData(BaseModel):
@@ -339,7 +339,7 @@
 
 #### 3.2. Vi phạm Principle VIII.1 & VIII.3: Hardcode Điểm Tin Cậy AI (`confidence_score = 0.95`)
 * **Vị trí vi phạm:** [schemas.py#L47](file:///home/pbl4/PBL4/backend_ai/schemas.py#L47)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** 'done`
 * **Đoạn mã vi phạm:** `confidence_score: float = 0.95`
 * **Phân tích kỹ thuật & Hậu quả:** Cho dù mô hình AI thật sự chạy, hay đang chạy heuristic đoán mò, hoặc dữ liệu lịch sử quá ngắn, API luôn trả về 95% độ tin cậy cố định. Đây là dữ liệu giả lập che giấu độ bất định thực tế của mô hình toán.
 * **Phương án khắc phục:** `confidence_score` phải được tính toán động dựa trên độ lệch chuẩn hoặc sai số kiểm định. Nếu chạy Heuristic, điểm tin cậy phải giảm xuống hoặc trả về `None`.
@@ -351,7 +351,7 @@
 
 #### 3.4. Vi phạm Principle II: Chú Thích Cũ Về Firewall / Load Balancer
 * **Vị trí vi phạm:** [schemas.py#L111](file:///home/pbl4/PBL4/backend_ai/schemas.py#L111)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** `[done]`
 * **Đoạn mã vi phạm:** `type: str = "switch" # host | switch | core | firewall | lb | server | wan`
 * **Phân tích kỹ thuật:** Comment hướng dẫn kiểu thiết bị vẫn còn lưu lại các kiểu phần cứng ảo tưởng (`firewall`, `lb`). Cần dọn sạch để tránh gây hiểu lầm cho các lập trình viên hoặc AI Agent khác.
 
@@ -360,7 +360,7 @@
 
 #### 3.5. Vi phạm Principle VIII.2 & VIII.8: Rủi Ro Che Giấu Thiếu Thuộc Tính Trong `TopFlowInfo` & `TopologyNode`
 * **Vị trí vi phạm:** [schemas.py#L56-L65](file:///home/pbl4/PBL4/backend_ai/schemas.py#L56-L65) và [schemas.py#L110-L125](file:///home/pbl4/PBL4/backend_ai/schemas.py#L110-L125)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** `[done]`
 * **Đoạn mã vi phạm:**
   ```python
   class TopFlowInfo(BaseModel):
@@ -382,6 +382,21 @@
   * Nếu Ryu Controller gửi dữ liệu thống kê luồng flow stats bị thiếu thông tin hoặc `topology_metadata.json` khai báo thiếu thiết bị, Pydantic Schema sẽ tự động gán nhãn giả lập (`"switch"`, `"UNASSIGNED"`, `"TCP"`, `priority=100`), che giấu hoàn toàn các vi phạm cấu hình và làm sai lệch nguồn chân lý duy nhất (SSOT) quy định tại **Principle X**.
   * Việc dùng default values để "chữa cháy" cho dữ liệu thiếu vi phạm trực tiếp **Principle VIII.2 & VIII.8 (Nghiêm cấm Silent Fallbacks & Defaults ngầm)**.
 * **Phương án khắc phục:** Loại bỏ các giá trị default giả định, bắt buộc khai báo trường tường minh (`Field(...)`) đối với các thuộc tính bắt buộc, hoặc gán `None` rõ ràng để các tầng sau xử lý kiểm tra.
+
+#### 3.6. Vi phạm Principle VIII.2: Rủi Ro Gán Ngầm Trạng Thái Định Tuyến Trong `ActiveFlowPath`
+* **Vị trí vi phạm:** [schemas.py#L148-L151](file:///home/pbl4/PBL4/backend_ai/schemas.py#L148-L151)
+* **Trạng thái:** `[done]`
+* **Đoạn mã vi phạm:**
+  ```python
+  class ActiveFlowPath(BaseModel):
+      ...
+      routing_state: Optional[str] = "DEFAULT"      # Gán ngầm DEFAULT!
+      state: str = "NORMAL"                         # Gán ngầm NORMAL!
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Việc gán ngầm `routing_state = "DEFAULT"` là một hình thức Silent Fallback nguy hiểm: khi mạng đang ở trạng thái rảnh (`IDLE`) hoặc Controller đang bẻ luồng (`STEERED`) nhưng payload bị thiếu cờ trạng thái, Pydantic tự động điền `"DEFAULT"`.
+  * Hậu quả thực tế: Khiến AI Policy Engine hiểu sai trạng thái luồng hiện tại, gây lỗi trượt logic phục hồi tuyến (`RESTORE`) hoặc tạo ra xung đột trạng thái (State Desynchronization) giữa Controller và Backend AI.
+* **Phương án khắc phục:** Chuyển `routing_state` và `state` sang `Optional[str] = Field(default=None)`, bắt buộc hệ thống phản ánh đúng trạng thái thực tế từ SDN Controller/Topology Service (`DEFAULT` / `STEERED` / `IDLE`), không tự gán nhãn giả định.
 
 ---
 
