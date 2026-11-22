@@ -95,10 +95,40 @@
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
 | backend_ai/decision/     | - 8.1: Hardcode restore_ratio 0.60 & port cố định 3, 4| I, VIII.1           | [ĐÃ SỬA - nạp metadata & Cost]|
 | policy.py                | - 8.2: Khóa cứng dung lượng tuyến đơn 50M             | II, VIII.1          | [ĐÃ SỬA - evaluate động cap]  |
-|                          | - 13.1: Nuốt ngoại lệ fallback về "DEFAULT"           | VIII.2, VIII.6      | [CHƯA SỬA - safe fallback]    |
-|                          | - 13.2: Magic Numbers (9999.0, chia trễ 100.0)        | VIII.1, VIII.6      | [CHƯA SỬA]                    |
-|                          | - 13.3 (MỚI): Magic weights (alpha/beta/gamma)        | VIII.1, X           | [CHƯA SỬA - chưa nạp metadata]|
-|                          | - 13.4 (MỚI): Silent Guessing candidate_paths[0]      | VIII.2, VIII.6      | [CHƯA SỬA - đoán mò cap]      |
+|                          | - 13.1: Nuốt ngoại lệ fallback về "DEFAULT"           | VIII.2, VIII.6      | [ĐÃ SỬA - ném lại ngoại lệ & log]|
+|                          | - 13.2: Magic Numbers (9999.0, chia trễ 100.0)        | VIII.1, VIII.6      | [ĐÃ SỬA - nạp SLA & inf]      |
+|                          | - 13.3 (MỚI): Magic weights (alpha/beta/gamma)        | VIII.1, X           | [GIỮ NGUYÊN - Hyperparameter] |
+|                          | - 13.4 (MỚI): Silent Guessing candidate_paths[0]      | VIII.2, VIII.6      | [ĐÃ SỬA - Fail-Fast KeyError] |
+|                          | - 6.9 (MỚI): Silent Fallback ngầm biến KeyError thành | VIII.2, VIII.6, X.3 | [ĐÃ SỬA - Fail-Fast KeyError] |
+|                          |   Dead Code che giấu active_path_id không tồn tại     | XII.1               |                               |
+|                          | - 6.10 (MỚI): Tính restore_trigger_bw theo tuyến phụ  | I, VII, XI.2        | [ĐÃ SỬA - Tính theo default]  |
+|                          |   gây Route Flapping hoặc Kẹt tuyến vĩnh viễn         |                     |                               |
+|                          | - 6.11 (MỚI): Cắt cụt min(1.0) làm mất khả năng      | II, VIII.3          | [ĐÃ SỬA - Hệ số phạt quá tải] |
+|                          |   phân biệt quá tải trong hàm Cost                    |                     |                               |
+|                          | - 6.12 (MỚI): Đoán mò sorted_paths[0] khi nạp capacity| VIII.2, VIII.6      | [ĐÃ SỬA - Fail-Fast KeyError] |
+|                          | - 6.13 (MỚI): set_threshold_ratio nuốt lỗi im lặng    | VIII.2, VIII.8, VII | [ĐÃ SỬA - Check Hysteresis]   |
+|                          |   và nguy cơ phá vỡ Hysteresis (Surge < Restore)      |                     |                               |
+|                          | - 6.14 (MỚI): Bỏ qua live latency_ms trong hàm Cost   | II, V, VIII.3       | [ĐÃ SỬA - Ưu tiên live probe] |
+|                          | - 6.15 (MỚI): dict.get("capacity_mbps", 0) che giấu   | VIII.1, VIII.8, X.2 | [ĐÃ SỬA - Fail-Fast KeyError] |
+|                          |   lỗi thiếu metadata của Candidate Path               |                     |                               |
+|                          | - 6.16 (MỚI): Fallback ngầm về (0.5, 0.3, 0.2)        | VIII.2, VIII.8      | [ĐÃ SỬA - Ném ValueError]     |
+|                          | - 6.17 (MỚI): Thiếu kiểm tra bắt buộc candidate path_id| X.2, VIII.8         | [ĐÃ SỬA - Bắt buộc path_id]   |
+|                          | - 6.18 (MỚI): Lệch cấu trúc hợp đồng trả về           | IX.2                | [ĐÃ SỬA - Chuẩn hóa target_path_id] |
+|                          |   (target_path vs target_path_id gây crash KeyError)  |                     |                                     |
+|                          | - 6.19 (MỚI): Tàn dư Multi-WAN Domain Framing         | XI.5                | [ĐÃ SỬA - Graph-Agnostic Dijkstra]  |
+|                          | - 6.20 (MỚI): Rủi ro nạp Singleton lúc Import-time    | IX.1                | [ĐÃ SỬA - Lazy Proxy Singleton]     |
+|                          | - 6.21 (MỚI): AttributeError khi metadata là None     | IX.2, VIII.2        | [ĐÃ SỬA - Safe fallback dict]       |
+|                          | - 6.22 (MỚI): Thiếu Hysteresis check trong __init__   | VII, VIII.2         | [ĐÃ SỬA - Validate Hysteresis]      |
+|                          | - 6.23 (MỚI): Rủi ro Polymorphism khi tra live_metrics| IX.3                | [ĐÃ SỬA - Hỗ trợ int & str key]     |
+|                          | - 6.24 (MỚI): Bỏ sót cap <= 0 và REROUTE sang Cost=inf| VIII.2, X.3         | [ĐÃ SỬA - Chặn cap<=0 & Cost=inf]   |
+|                          | - 6.25 (MỚI): Race Condition đa luồng trong Proxy     | IX.1                | [ĐÃ SỬA - Double-Checked Lock]      |
+|                          | - 6.26 (MỚI): RESTORE thiếu target_capacity_mbps     | IX.2                | [ĐÃ SỬA - Bổ sung target_capacity]  |
+|                          | - 6.27 (MỚI): Tàn dư số tĩnh 85% trong Docstring      | VIII.1, XII.1       | [ĐÃ SỬA - Docstring động chuẩn hóa] |
+|                          | - 6.28 (MỚI): Thiếu target_capacity_mbps nhánh NONE   | IX.2                | [ĐÃ SỬA - Đồng bộ 100% contract]    |
+|                          | - 6.29 (MỚI): Thiếu kiểm tra capacity_mbps <= 0       | VIII.2, X.3         | [ĐÃ SỬA - Fail-Fast ValueError]     |
+|                          |   trong hàm khởi tạo __init__                         |                     |                                     |
+|                          | - 6.30 (MỚI): Cắt cụt trễ min(1.0) khi vượt SLA       | II, VIII.3          | [ĐÃ SỬA - Hệ số phạt vượt trần SLA] |
+|                          | - 6.31 (MỚI): Thiếu kiểm tra băng thông âm đầu vào    | VIII.2              | [ĐÃ SỬA - Chặn băng thông âm]       |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
 | backend_ai/config/       | - 9.1: Giả mạo switch s3 thành firewall, s5 thành lb  | II                  | [CHƯA SỬA - metadata còn giữ] |
 | topology_metadata.json   |                                                       |                     |                               |
@@ -767,8 +797,8 @@
 
 #### 6.1. Vi phạm Principle VIII.2, VIII.6 & VIII.7: Nuốt Ngoại Lệ Bằng Safe Fallback Ngầm
 * **Vị trí vi phạm:** [policy.py#L136-L139](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L136-L139)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
   ```python
   except Exception as e:
       print(f"[PolicyEngine WARNING] Không thể nạp transit paths từ topology_service: {e}", flush=True)
@@ -776,47 +806,55 @@
       default_path_id = default_path_id or "DEFAULT"
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Bắt lỗi chung `Exception` rồi âm thầm gán chuỗi `"DEFAULT"` và mảng rỗng `[]` để tiếp tục chạy (Safe Fallback ngầm) thay vì fail-fast hoặc báo lỗi xác thực theo Principle VIII.6. Đồng thời dùng `print()` thay vì `logger.warning()`.
-* **Phương án khắc phục:** Sử dụng `logger.error(..., exc_info=True)` và ném lại ngoại lệ hoặc trả về mã lỗi rõ ràng, tuyệt đối không gán đè chuỗi giả định `"DEFAULT"`.
+* **Phương án khắc phục (Đã thực hiện):** Đã thay thế bằng `logger.error(..., exc_info=True)` và ném lại ngoại lệ (`raise`), tuyệt đối không gán đè chuỗi giả định `"DEFAULT"`.
 
 #### 6.2. Vi phạm Principle VIII.1 & X: Magic Weights Không Nạp Từ SSOT
 * **Vị trí vi phạm:** [policy.py#L37-L39](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L37-L39)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
+* **Trạng thái:** `[GIỮ NGUYÊN - KHÔNG SỬA (Siêu tham số thuật toán MCDA)]`
+* **Đoạn mã:**
   ```python
   def __init__(..., alpha: float = 0.5, beta: float = 0.3, gamma: float = 0.2):
   ```
-* **Phân tích kỹ thuật & Hậu quả:** Các trọng số hàm chi phí đa mục tiêu (`alpha, beta, gamma`) bị gán cứng mặc định trong constructor thay vì đọc từ khối `policy_thresholds` của `topology_metadata.json` (vi phạm Principle X).
-* **Phương án khắc phục:** Nạp `alpha, beta, gamma` trực tiếp từ `policy_thresholds` trong metadata; nếu thiếu thì ném `KeyError` Fail-Fast.
+* **Phân tích kỹ thuật & Hậu quả:** Ban đầu tài liệu coi các trọng số hàm chi phí đa mục tiêu (`alpha, beta, gamma`) là vi phạm Principle X do không nạp từ `topology_metadata.json`. Tuy nhiên, qua phân tích kỹ thuật:
+  - `alpha, beta, gamma` là **siêu tham số (hyperparameters)** của thuật toán ra quyết định đa mục tiêu (Multi-Criteria Decision Analysis - MCDA cân bằng giữa Utilization, Delay và Packet Loss) thuộc phạm vi của Policy Engine, **không phải là thuộc tính của hạ tầng mạng (Network Infrastructure Topology Metadata)**.
+  - Theo nguyên lý phân tách trách nhiệm (Separation of Concerns), việc ép buộc file sơ đồ mạng `topology_metadata.json` phải chứa các biến số nội bộ của thuật toán định tuyến là không hợp lý và làm giảm tính độc lập của Decision Engine (Topology-Agnostic).
+  - Khởi tạo giá trị mặc định (`0.5, 0.3, 0.2`) trong `__init__` đồng thời cho phép caller tùy biến khi khởi tạo là thiết kế chuẩn mực của các thuật toán ML/Heuristic.
+* **Quyết định kỹ thuật:** **Giữ nguyên mã nguồn hiện tại, không sửa code**. Không ném `KeyError` và không bắt buộc thêm các trọng số này vào `topology_metadata.json`.
 
 #### 6.3. Vi phạm Principle VIII.1 & VIII.6: Magic Numbers Trong Hàm Chi Phí Đa Mục Tiêu
 * **Vị trí vi phạm:** [policy.py#L94, L101](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L94)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
   ```python
   if cap <= 0:
       return 9999.0  # Magic number chi phí vô hạn
   ...
   norm_delay = min(1.0, base_delay / 100.0)  # Magic divisor 100.0 ms
   ```
-* **Phân tích kỹ thuật & Hậu quả:** Hằng số `100.0 ms` làm mẫu số chuẩn hóa độ trễ và số `9999.0` được gán cứng trực tiếp trong code. Trên các topology WAN liên lục địa có RTT > 100ms, tỷ lệ chuẩn hóa bị kịch trần (bão hòa 1.0) làm mất tính chính xác của hàm chi phí.
-* **Phương án khắc phục:** Đưa các hệ số này vào cấu hình chính sách hoặc nạp từ metadata (`max_nominal_delay_ms`).
+* **Phân tích kỹ thuật & Hậu quả:** Hằng số `100.0 ms` làm mẫu số chuẩn hóa độ trễ và số `9999.0` được gán cứng trực tiếp trong code.
+  - Thực tế thông số này đã được định nghĩa sẵn trong Single Source of Truth `topology_metadata.json` tại dòng 7: `"policy_thresholds": { "sla_max_delay_ms": 100.0, ... }`. Tuy nhiên `policy.py` chưa đọc trường này từ metadata mà lại gán cứng `100.0` trong code.
+  - Trên các topology mạng có SLA hoặc RTT khác biệt, tỷ lệ chuẩn hóa bị kịch trần (bão hòa 1.0) hoặc không phản ánh đúng ngưỡng SLA được cấu hình.
+* **Phương án khắc phục (Đã thực hiện):**
+  1. Trong `AutonomousPolicyEngine.__init__`, nạp `self.sla_max_delay_ms` trực tiếp từ `policy_thresholds` của `topology_metadata.json` (thông qua `topology_service.metadata`).
+  2. Tại `calculate_path_cost`, thay số chia cứng `100.0` bằng `self.sla_max_delay_ms`.
+  3. Thay số ma thuật `9999.0` (chi phí vô hạn) bằng `float("inf")`.
 
 #### 6.4. Vi phạm Principle VIII.2 & VIII.6: Silent Guessing Fallback Lấy `candidate_paths[0]`
 * **Vị trí vi phạm:** [policy.py#L150-L151](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L150-L151)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
   ```python
   elif candidate_paths and "capacity_mbps" in candidate_paths[0]:
       active_capacity = float(candidate_paths[0]["capacity_mbps"])  # ĐOÁN MÒ DUNG LƯỢNG!
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Khi `curr_path` không khớp với bất kỳ tuyến nào trong danh sách, thay vì ném ngoại lệ fail-fast (`KeyError`), thuật toán lại tự tiện gán `active_capacity = float(candidate_paths[0]["capacity_mbps"])`. Đây là hành vi phỏng đoán ngầm định che giấu cấu hình sai, bị nghiêm cấm theo Principle VIII.2 & VIII.6.
-* **Phương án khắc phục:** Xóa bỏ nhánh đoán mò; nếu không tìm thấy `curr_path` thì ném `KeyError` mô tả rõ tuyến bị thiếu.
+* **Phương án khắc phục (Đã thực hiện):** Đã xóa bỏ hoàn toàn nhánh đoán mò; nếu không tìm thấy `curr_path` và không có `self.capacity_mbps` thì ném `KeyError` mô tả rõ tuyến bị thiếu theo đúng tinh thần Fail-Fast.
 
 #### 6.5. Vi phạm Principle IX.2: Rủi Ro Thuộc Tính `self.capacity_mbps` Bị Mang Giá Trị `None`
 * **Vị trí vi phạm:** [policy.py#L56](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L56)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Phân tích kỹ thuật & Hậu quả:** Khi khởi tạo `AutonomousPolicyEngine()` không truyền tham số, `self.capacity_mbps` nhận giá trị `None`. Khi `routes.py` đọc biến này làm fallback cho `path_capacity`, nó gây crash `TypeError` tại `routes.py#L344`, `L418`, `L576`.
-* **Phương án khắc phục:** Khởi tạo `capacity_mbps` bằng dung lượng của tuyến mặc định từ `topology_service.discover_transit_paths()`.
+* **Phương án khắc phục (Đã thực hiện):** Tự động nạp dung lượng của tuyến mặc định từ `topology_service.discover_transit_paths()` (hoặc `reference_bandwidth_mbps` trong metadata) khi khởi tạo, đảm bảo `capacity_mbps` luôn mang giá trị số thực hợp lệ.
 
 #### 6.6. Vi phạm Principle I & VIII.1: Hardcode Ngưỡng Restore & Port Cố Định
 * **Vị trí vi phạm:** [policy.py#L41-L73](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L41-L73)
@@ -833,15 +871,390 @@
 
 #### 6.8. Vi phạm Principle VIII.2 & VIII.8: Giá Trị Mặc Định Ngầm (Silent Defaults) Trong Hàm Chi Phí
 * **Vị trí vi phạm:** [policy.py#L86, L93](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L86)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
   ```python
   cap = float(candidate.get("capacity_mbps", 1.0))        # Fallback ngầm 1.0 Mbps
   ...
   base_delay = float(candidate.get("base_delay_ms", 1.0))  # Fallback ngầm 1.0 ms
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Nếu một tuyến ứng viên được khám phá nhưng bị thiếu thông số dung lượng hoặc độ trễ do lỗi dữ liệu metadata, hàm `calculate_path_cost` tự động gán giá trị mặc định `1.0 Mbps` và `1.0 ms` để tính toán tiếp thay vì ném lỗi cảnh báo dữ liệu không hợp lệ.
-* **Phương án khắc phục:** Bắt buộc kiểm tra `if "capacity_mbps" not in candidate: raise KeyError(...)` để tuân thủ triệt để Principle VIII.2.
+* **Phương án khắc phục (Đã thực hiện):** Đã bổ sung kiểm tra bắt buộc `if "capacity_mbps" not in candidate: raise KeyError(...)` và `if "base_delay_ms" not in candidate: raise KeyError(...)`, loại bỏ hoàn toàn các giá trị ngầm định 1.0.
+
+---
+
+#### 6.9. Vi phạm Principle VIII.2, VIII.6, X.3 & XII.1: Silent Fallback Ngầm Biến `KeyError` Thành Dead Code
+* **Vị trí vi phạm:** [policy.py#L184-L193](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L184-L193)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  curr_obj = next((p for p in candidate_paths if str(p.get("path_id")) == curr_path), None)
+  if curr_obj and "capacity_mbps" in curr_obj:
+      active_capacity = float(curr_obj["capacity_mbps"])
+  elif self.capacity_mbps is not None:
+      active_capacity = float(self.capacity_mbps)
+  else:
+      raise KeyError(...)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Tại `__init__`, `self.capacity_mbps` đã luôn được nạp từ default path hoặc reference bandwidth (L68-L89), do đó `self.capacity_mbps` không bao giờ là `None`.
+  * Điều kiện `elif self.capacity_mbps is not None:` **LUÔN LUÔN ĐÚNG**. Khối `else: raise KeyError(...)` (L189-L193) trở thành **Dead Code 100%** không bao giờ chạm tới được trong runtime!
+  * **Hậu quả:** Khi caller truyền vào một `active_path_id` không hề tồn tại trên đồ thị mạng (ví dụ `"UNKNOWN_PATH"` hoặc ID rác), `curr_obj` nhận giá trị `None`, nhưng hệ thống không hề ném lỗi fail-fast mà âm thầm lấy `self.capacity_mbps` gán cho tuyến ảo và tiếp tục chạy. Đây là biểu hiện điển hình của **tư duy vá code đối phó (The Defensive Fallback Trap - Mục 3 trong agent_mistakes_anti_patterns_audit.md)**, vi phạm trực tiếp **Principle VIII.2 & VIII.6**.
+* **Phương án khắc phục (Đã thực hiện):** Triệt tiêu hoàn toàn nhánh fallback `elif self.capacity_mbps is not None`. Nếu `curr_obj is None` hoặc `"capacity_mbps" not in curr_obj`, ném `KeyError` fail-fast ngay lập tức.
+
+#### 6.10. Vi phạm Principle I, VII & XI.2: Tính `restore_trigger_bw` Theo Tuyến Phụ Gây Route Flapping Hoặc Kẹt Tuyến Vĩnh Viễn
+* **Vị trí vi phạm:** [policy.py#L195-L196, L250-L258](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L195-L196)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  surge_trigger_bw = round(active_capacity * self.surge_threshold_ratio, 2)
+  restore_trigger_bw = round(active_capacity * self.restore_ratio, 2)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Biến `active_capacity` là dung lượng của **tuyến hiện tại (`curr_path`)**, trong khi hành động `RESTORE` là chuyển luồng trở về **tuyến mặc định (`default_path_id`)**.
+  * **Trường hợp 1 (Kẹt tuyến phụ vĩnh viễn - Permanent Starvation):** Giả sử tuyến mặc định $50\text{ Mbps}$, tuyến phụ $20\text{ Mbps}$, `restore_ratio = 0.4`.
+    - Ngưỡng restore lúc này bị tính theo tuyến phụ: $20 \times 0.4 = 8.0\text{ Mbps}$.
+    - Khi lưu lượng giảm từ $45\text{ Mbps}$ xuống $15\text{ Mbps}$: Tuyến mặc định $50\text{ Mbps}$ hoàn toàn đủ sức gánh $15\text{ Mbps}$ an toàn (vì $15 < 50 \times 0.7 = 35\text{ Mbps}$ và $15 < 50 \times 0.4 = 20\text{ Mbps}$).
+    - Nhưng vì $15\text{ Mbps} > 8.0\text{ Mbps}$, điều kiện RESTORE không bao giờ thỏa mãn! Lưu lượng bị kẹt vĩnh viễn trên tuyến phụ $20\text{ Mbps}$ dù mạng đã hạ nhiệt!
+  * **Trường hợp 2 (Giật cục tuyến - Route Flapping):** Giả sử tuyến mặc định $50\text{ Mbps}$, tuyến phụ $100\text{ Mbps}$.
+    - `restore_trigger_bw` bị tính thành $100 \times 0.4 = 40.0\text{ Mbps}$.
+    - Khi tải là $38\text{ Mbps}$ ($38 < 40$), kích hoạt `RESTORE` về tuyến mặc định $50\text{ Mbps}$.
+    - Vừa về tuyến mặc định, ngưỡng surge của nó là $50 \times 0.7 = 35.0\text{ Mbps}$. Do $38 \ge 35$, hệ thống lập tức kích hoạt `REROUTE` ngược lại! Quá trình này lặp lại vô tận.
+* **Phương án khắc phục (Đã thực hiện):** Ngưỡng `restore_trigger_bw` để quyết định phục hồi an toàn về `default_path_id` bắt buộc phải được tính dựa trên dung lượng của **tuyến mặc định (đích đến)**:
+  - Nạp `default_capacity = float(default_obj["capacity_mbps"])`.
+  - Tính `restore_trigger_bw = round(default_capacity * self.restore_ratio, 2)`.
+  - Đặt điều kiện `RESTORE` lên trước kiểm tra `REROUTE` khi `curr_path != default_path_id` và `max_bw < restore_trigger_bw`, giúp luồng phục hồi về tuyến tối ưu ngay khi an toàn.
+
+#### 6.11. Vi phạm Principle II & VIII.3: Cắt Cụt Utilization `min(1.0)` Làm Mất Khả Năng Phân Biệt Quá Tải Trong Hàm Cost
+* **Vị trí vi phạm:** [policy.py#L128-L130](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L128-L130)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  # 1. Thành phần tải U_p (Utilization ước tính khi dồn luồng sang tuyến này)
+  utilization = min(1.0, max(0.0, traffic_demand_mbps / cap))
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Giả sử lưu lượng cần chuyển hướng là $50\text{ Mbps}$. Có 2 tuyến ứng viên:
+    - Tuyến A: Dung lượng $10\text{ Mbps}$, trễ danh định $5\text{ ms}$.
+    - Tuyến B: Dung lượng $50\text{ Mbps}$, trễ danh định $10\text{ ms}$.
+  * Với Tuyến A: Tỷ lệ tải thực tế là $50/10 = 5.0$ (quá tải $500\%$). Nhưng do bị `min(1.0)`, `utilization` bị ép về `1.0`.
+  * Với Tuyến B: Tỷ lệ tải là $50/50 = 1.0$. `utilization` cũng là `1.0`.
+  * Do `utilization` bị cào bằng thành `1.0`, hàm Cost chỉ còn phân biệt bằng độ trễ: Tuyến A ($5\text{ ms}$) có chi phí thấp hơn Tuyến B ($10\text{ ms}$).
+  * **Hậu quả:** Thuật toán sẽ **chọn nắn luồng 50 Mbps vào tuyến 10 Mbps**, gây sập tuyến và làm rớt gói 80% lưu lượng!
+* **Phương án khắc phục (Đã thực hiện):** Áp dụng hệ số phạt quá tải khi `traffic_demand_mbps > cap`:
+  ```python
+  raw_util = max(0.0, traffic_demand_mbps / cap)
+  utilization = raw_util if raw_util <= 1.0 else (1.0 + (raw_util - 1.0) * 5.0)  # Phạt nặng link quá tải
+  ```
+
+#### 6.12. Vi phạm Principle VIII.2 & VIII.6: Đoán Mò Ngầm Định `sorted_paths[0]` Khi Khởi Tạo `capacity_mbps`
+* **Vị trí vi phạm:** [policy.py#L78-L80](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L78-L80)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  if default_obj and "capacity_mbps" in default_obj:
+      self.capacity_mbps = float(default_obj["capacity_mbps"])
+  elif sorted_paths and "capacity_mbps" in sorted_paths[0]:
+      self.capacity_mbps = float(sorted_paths[0]["capacity_mbps"])
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Nếu không tìm thấy `default_obj` (do `default_path_id` bị cấu hình sai hoặc không khớp), code lại tự tiện đoán mò lấy phần tử đầu tiên `sorted_paths[0]`. Điều này vi phạm nguyên tắc cấm Silent Guessing Fallback.
+* **Phương án khắc phục (Đã thực hiện):** Đã loại bỏ hoàn toàn nhánh đoán mò `sorted_paths[0]`. Bắt buộc phải tìm thấy `default_obj` trong `sorted_paths`; nếu không có thì kiểm tra `reference_bandwidth_mbps` hoặc fail-fast ném `KeyError`.
+
+#### 6.13. Vi phạm Principle VIII.2, VIII.8 & VII: `set_threshold_ratio` Nuốt Lỗi Im Lặng & Nguy Cơ Phá Vỡ Hysteresis
+* **Vị trí vi phạm:** [policy.py#L103-L109](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L103-L109)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  def set_threshold_ratio(self, ratio: float) -> None:
+      """Cập nhật tỷ lệ ngưỡng kích hoạt trong runtime (Hot-Reloading)."""
+      if 0.1 <= ratio <= 1.0:
+          self.surge_threshold_ratio = float(ratio)
+          self.surge_threshold_mbps = round(self.capacity_mbps * self.surge_threshold_ratio, 2)
+          logger.info(f"[PolicyEngine] Đã cập nhật ngưỡng kích hoạt: {self.surge_threshold_ratio * 100:.1f}%")
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  1. **Nuốt lỗi (Silent No-Op):** Nếu truyền `ratio < 0.1` hoặc `ratio > 1.0` (ví dụ `0.05` hay `1.5`), hàm không làm gì cả, không ném ngoại lệ, không ghi log cảnh báo. Caller gọi hàm tưởng đã cập nhật thành công nhưng thực tế giá trị không đổi (vi phạm **Principle VIII.2**).
+  2. **Phá vỡ Hysteresis:** Không kiểm tra ràng buộc `ratio > self.restore_ratio`. Nếu người dùng đặt `ratio = 0.3` trong khi `restore_ratio = 0.4`, khoảng trễ chống dao động bị đảo ngược (`surge < restore`), gây Route Flapping liên tục.
+* **Phương án khắc phục (Đã thực hiện):** Xác thực chặt chẽ giá trị đầu vào (`0.1 <= ratio <= 1.0`) và bắt buộc `ratio > self.restore_ratio` để bảo toàn khoảng trễ Hysteresis, nếu sai phạm lập tức ném `ValueError`.
+
+#### 6.14. Vi phạm Principle II, V & VIII.3: Bỏ Qua Độ Trễ Thời Gian Thực (`latency_ms` trong `live_metrics`)
+* **Vị trí vi phạm:** [policy.py#L132-L144](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L132-L144)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  base_delay = float(candidate["base_delay_ms"])
+  norm_delay = min(1.0, max(0.0, base_delay / self.sla_max_delay_ms))
+
+  # 3. Thành phần mất gói L_p (từ live probe telemetry nếu có)
+  path_id = str(candidate.get("path_id", ""))
+  loss_pct = 0.0
+  if live_metrics and path_id in live_metrics:
+      loss_pct = float(live_metrics[path_id].get("loss_pct", 0.0))
+  norm_loss = min(1.0, max(0.0, loss_pct / 100.0))
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Mặc dù nhận tham số `live_metrics`, code chỉ đọc `loss_pct` mà hoàn toàn bỏ qua `latency_ms` đo được từ live active probing. Khi một tuyến phụ bị nghẽn đệm (bufferbloat) khiến RTT tăng vọt lên 200ms, hàm Cost vẫn lấy `base_delay_ms = 10ms` từ metadata, khiến thuật toán đánh giá sai và tiếp tục nắn luồng vào tuyến nghẽn.
+* **Phương án khắc phục (Đã thực hiện):** Đã ưu tiên sử dụng `live_latency` từ `live_metrics[path_id]["latency_ms"]` nếu có số đo (> 0), chỉ dùng `base_delay_ms` làm giá trị danh định khi mạng rảnh rỗi chưa có số đo probe.
+
+#### 6.15. Vi phạm Principle VIII.1, VIII.8 & X.2: Dùng `dict.get("capacity_mbps", 0)` Che Giấu Lỗi Metadata
+* **Vị trí vi phạm:** [policy.py#L205, L226, L239](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L205)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  if str(p.get("path_id")) != curr_path and float(p.get("capacity_mbps", 0)) > 0
+  ...
+  "capacity_mbps": float(cand.get("capacity_mbps", 0)),
+  ...
+  "target_capacity_mbps": float(best_candidate.get("capacity_mbps", 0)),
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Code lén lút fallback ngầm về `0` qua `.get("capacity_mbps", 0)`. Nếu một candidate path bị lỗi dữ liệu thiếu trường `capacity_mbps`, nó âm thầm bị coi là `0` và bị lọc bỏ mà không có log WARNING hay ném KeyError fail-fast.
+* **Phương án khắc phục (Đã thực hiện):** Bắt buộc kiểm tra `if "capacity_mbps" not in p: raise KeyError(...)` cho mọi tuyến trong `candidate_paths`, loại bỏ hoàn toàn các fallback ngầm `.get(..., 0)`.
+
+#### 6.16. Vi phạm Principle VIII.2 & VIII.8: Fallback Ngầm Về `(0.5, 0.3, 0.2)` Khi Tổng Trọng Số `<= 0`
+* **Vị trí vi phạm:** [policy.py#L95-L101](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L95-L101)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  total_w = alpha + beta + gamma
+  if total_w > 0:
+      self.alpha = alpha / total_w
+      self.beta = beta / total_w
+      self.gamma = gamma / total_w
+  else:
+      self.alpha, self.beta, self.gamma = 0.5, 0.3, 0.2
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Nếu caller truyền các trọng số không hợp lệ (`alpha=0, beta=0, gamma=0` hoặc các số âm), code lại âm thầm gán về `0.5, 0.3, 0.2` thay vì ném `ValueError` để cảnh báo caller cấu hình sai.
+* **Phương án khắc phục (Đã thực hiện):** Đã kiểm tra `if alpha < 0 or beta < 0 or gamma < 0: raise ValueError(...)` và `if total_w <= 0: raise ValueError(...)` để Fail-Fast dứt khoát.
+
+#### 6.17. Vi phạm Principle X.2 & VIII.8: Thiếu Kiểm Tra Bắt Buộc Trường `candidate["path_id"]`
+* **Vị trí vi phạm:** [policy.py#L140](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L140)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  path_id = str(candidate.get("path_id", ""))
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Trong khi `capacity_mbps` và `base_delay_ms` đều bị kiểm tra bắt buộc, trường `path_id` lại fallback về chuỗi rỗng `""`. Candidate path thiếu ID sẽ tạo ra candidate vô danh tra cứu sai lệch telemetry.
+* **Phương án khắc phục (Đã thực hiện):** Kiểm tra bắt buộc `if "path_id" not in candidate or not str(candidate["path_id"]).strip(): raise KeyError(...)` trong cả `calculate_path_cost` và `evaluate`.
+
+#### 6.18. Vi phạm Principle IX.2: Lệch Cấu Trúc Hợp Đồng Trả Về (`target_path` vs `target_path_id`)
+* **Vị trí vi phạm:** [policy.py#L209-L217, L236-L247, L251-L258, L261-L265](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L209-L217)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Tại L211-L212 (nhánh tải cao nhưng không có alt_candidate): Trả về cả `"target_path_id"` VÀ `"target_path"`.
+  * Tại L238 (REROUTE), L253 (RESTORE), L263 (NONE bình thường): Chỉ trả về `"target_path_id"`, KHÔNG có trường `"target_path"`.
+  * Hậu quả: Bất kỳ caller nào truy cập `decision_meta["target_path"]` sẽ bị `KeyError` và đánh sập tiến trình khi hệ thống thực hiện REROUTE hoặc RESTORE.
+* **Phương án khắc phục:** Thống nhất chuẩn hóa hợp đồng trả về: Mọi nhánh return đều phải có cùng một tập key nhất quán (chuẩn hóa `target_path_id: str`).
+
+#### 6.19. Vi phạm Principle XI.5: Tàn Dư Multi-WAN Domain Framing & Fixed Docstring
+* **Vị trí vi phạm:** [policy.py#L3-L4, L256](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L3-L4)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:** Docstring module ghi: *"Đồng bộ 100% với thông số WAN trong network/config.py và topo_v1.py"*, và lý do phục hồi L256 ghi: `"(OSPF Shortest Path)"`. Cả hai đều vi phạm tính bất khả tri về topo và kiến trúc mạng tổng quát theo Principle XI.5.
+* **Phương án khắc phục:** Điều chỉnh docstring và reason string sang thuật ngữ đồ thị tổng quát (Graph-Agnostic): "Tuyến mặc định Dijkstra / Shortest Path".
+
+#### 6.20. Vi phạm Principle IX.1: Rủi Ro Khởi Tạo Singleton Ngay Khi Import Module
+* **Vị trí vi phạm:** [policy.py#L268](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L268)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  policy_engine = AutonomousPolicyEngine()
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Việc gọi `AutonomousPolicyEngine()` ngay ở cấp module khiến lệnh `import policy` phụ thuộc cứng vào trạng thái sẵn sàng của `topology_service.metadata`. Nếu metadata bị lỗi cú pháp hoặc chưa load xong, server sẽ sập ngay khi nạp code thay vì qua cổng kiểm soát lifespan validator.
+* **Phương án khắc phục (Đã thực hiện):** Chuyển sang cơ chế Lazy Singleton kết hợp Proxy Pattern (`_LazyPolicyEngineProxy` và `get_policy_engine()`), chỉ khởi tạo instance khi được gọi thực tế lần đầu tiên mà vẫn giữ 100% tương thích ngược với biến `policy_engine`.
+
+
+
+#### 6.21. Vi phạm Principle IX.2 & VIII.2: Rủi Ro Crash `AttributeError` Khi `topology_service.metadata` Mang Giá Trị `None`
+* **Vị trí vi phạm:** [policy.py#L44](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L44)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  policy_cfg = getattr(topology_service, "metadata", {}).get("policy_thresholds", {})
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Nếu thuộc tính `metadata` trên đối tượng `topology_service` tồn tại nhưng mang giá trị `None` (chưa load xong hoặc load lỗi lúc khởi động), `getattr(topology_service, "metadata", {})` sẽ trả về chính giá trị `None` (chứ không trả về `{}`). Khi đó, việc gọi tiếp `.get("policy_thresholds", {})` sẽ lập tức gây sập server với ngoại lệ `AttributeError: 'NoneType' object has no attribute 'get'`.
+* **Phương án khắc phục (Đã thực hiện):** Chuẩn hóa cú pháp an toàn:
+  ```python
+  policy_cfg = (getattr(topology_service, "metadata", None) or {}).get("policy_thresholds", {})
+  ```
+
+#### 6.22. Vi phạm Principle VII & VIII.2: Bỏ Sót Kiểm Tra Hysteresis và Khoảng Giá Trị Hợp Lệ Của Ngưỡng Trong `__init__`
+* **Vị trí vi phạm:** [policy.py#L46-L59](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L46-L59)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  if surge_threshold_ratio is not None:
+      self.surge_threshold_ratio = float(surge_threshold_ratio)
+  else:
+      ...
+  if restore_ratio is not None:
+      self.restore_ratio = float(restore_ratio)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Trong khi phương thức `set_threshold_ratio()` kiểm tra rất nghiêm ngặt `0.1 <= ratio <= 1.0` và `surge_threshold_ratio > restore_ratio` (Hysteresis chống flapping), thì hàm khởi tạo `__init__` hoàn toàn không kiểm tra hai ràng buộc này. Nếu metadata cấu hình ngược (`congestion_ratio: 0.5`, `restore_ratio: 0.6`) hoặc caller truyền tham số không hợp lệ, hệ thống sẽ khởi động với thông số sai lệch và gây ra Route Flapping liên tục.
+* **Phương án khắc phục (Đã thực hiện):** Thêm kiểm tra hợp lệ và điều kiện Hysteresis ngay trong `__init__`:
+  ```python
+  if not (0.1 <= self.surge_threshold_ratio <= 1.0):
+      raise ValueError(f"[PolicyEngine ERROR] surge_threshold_ratio phải nằm trong [0.1, 1.0], nhận: {self.surge_threshold_ratio}")
+  if not (0.05 <= self.restore_ratio < self.surge_threshold_ratio):
+      raise ValueError(f"[PolicyEngine ERROR] restore_ratio ({self.restore_ratio}) phải nằm trong [0.05, 1.0] và nhỏ hơn surge_threshold_ratio ({self.surge_threshold_ratio})!")
+  ```
+
+#### 6.23. Vi phạm Principle IX.3: Rủi Ro Lệch Kiểu Định Danh (Polymorphism) Khi Tra Cứu `live_metrics`
+* **Vị trí vi phạm:** [policy.py#L155, L164](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L155)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  path_id = str(candidate["path_id"]).strip()
+  ...
+  if live_metrics and path_id in live_metrics:
+      live_latency = float(live_metrics[path_id].get("latency_ms", 0.0))
+  ...
+  if live_metrics and path_id in live_metrics:
+      loss_pct = float(live_metrics[path_id].get("loss_pct", 0.0))
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** `path_id` được chuẩn hóa thành chuỗi (`"14"`, `"15"`). Nếu caller hoặc daemon giám sát truyền `live_metrics` với key là số nguyên (`{14: {...}, 15: {...}}`), biểu thức `path_id in live_metrics` sẽ trả về `False` (do `"14" != 14`). Hệ thống sẽ âm thầm bỏ qua số đo live latency và loss thực nghiệm, lùi về dùng độ trễ danh định mà không có cảnh báo.
+* **Phương án khắc phục (Đã thực hiện):** Chuẩn hóa tra cứu hỗ trợ đa hình kiểu key:
+  ```python
+  metric_entry = None
+  if live_metrics:
+      metric_entry = live_metrics.get(path_id)
+      if metric_entry is None and (path_id.isdigit() or (path_id.startswith("-") and path_id[1:].isdigit())):
+          metric_entry = live_metrics.get(int(path_id))
+  ```
+
+#### 6.24. Vi phạm Principle VIII.2, VIII.3 & X.3: Bỏ Sót Kiểm Tra Dung Lượng Âm/Bằng 0 và REROUTE Sang Tuyến `Cost = inf`
+* **Vị trí vi phạm:** [policy.py#L212, L221](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L212) và [policy.py#L278-L283](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L278)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  # 1. Tại tính toán ngưỡng:
+  active_capacity = float(curr_obj["capacity_mbps"])
+  default_capacity = float(default_obj["capacity_mbps"])
+  surge_trigger_bw = round(active_capacity * self.surge_threshold_ratio, 2)
+  # Nếu active_capacity <= 0 -> surge_trigger_bw <= 0.0 -> max_bw >= surge_trigger_bw luôn True!
+
+  # 2. Tại lựa chọn ứng viên tốt nhất:
+  best_candidate = scored_candidates[0]["candidate"]
+  best_cost = scored_candidates[0]["cost"]
+  # Nếu mọi tuyến đều hỏng/không khả dụng (best_cost == inf), vẫn phát lệnh REROUTE sang best_path_id!
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  1. Nếu metadata bị lỗi nhập `capacity_mbps <= 0`, `surge_trigger_bw <= 0`. Khi mạng hoàn toàn rảnh rỗi (`0.0 Mbps`), điều kiện `0.0 >= 0.0` vẫn kích hoạt `REROUTE`, khiến hệ thống bẻ tuyến liên tục không ngừng.
+  2. Nếu tất cả các candidate paths thay thế đều hỏng (chi phí `float("inf")`), hệ thống vẫn ra quyết định `REROUTE` bẻ lưu lượng sang tuyến có chi phí vô hạn thay vì giữ nguyên `NONE`.
+* **Phương án khắc phục (Đã thực hiện):**
+  1. Kiểm tra `active_capacity <= 0` hoặc `default_capacity <= 0` thì lập tức raise `ValueError`.
+  2. Nếu `best_cost == float("inf")`, trả về `"NONE"` kèm lý do: *"Mọi tuyến ứng viên thay thế đều không khả dụng (Cost = inf)"*.
+
+#### 6.25. Vi phạm Principle IX.1: Race Condition Đa Luồng Trong Lazy Singleton Proxy (`_LazyPolicyEngineProxy`)
+* **Vị trí vi phạm:** [policy.py#L309-L312](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L309-L312)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  def _get_instance(self) -> AutonomousPolicyEngine:
+      if self.__dict__["_instance"] is None:
+          self.__dict__["_instance"] = AutonomousPolicyEngine()
+      return self.__dict__["_instance"]
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Trong kiến trúc FastAPI, các request đồng bộ chạy trên các worker thread riêng của `ThreadPoolExecutor`. Nếu 2 request đồng thời truy cập `policy_engine` khi server vừa khởi động, cả 2 luồng đều thấy `_instance is None` và cùng tạo 2 đối tượng `AutonomousPolicyEngine` độc lập, vi phạm mẫu thiết kế Singleton và gây lãng phí tài nguyên hoặc phân mảnh trạng thái.
+* **Phương án khắc phục (Đã thực hiện):** Áp dụng mẫu **Double-Checked Locking** với `threading.Lock()` để đảm bảo thread-safe tuyệt đối khi khởi tạo instance lười.
+
+#### 6.26. Vi phạm Principle IX.2: Bất Đối Xứng Hợp Đồng Dữ Liệu Trả Về Giữa `REROUTE` và `RESTORE`
+* **Vị trí vi phạm:** [policy.py#L231-L238](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L231) đối chiếu với [policy.py#L282-L293](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L282)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  # Nhánh RESTORE:
+  return "RESTORE", {
+      "action": "RESTORE",
+      "target_path_id": str(default_path_id),
+      "reason": ...
+      # LỖI: Thiếu target_capacity_mbps!
+  }
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Nhánh `REROUTE` trả về cả `"target_capacity_mbps"` và `"cost"`. Trong khi nhánh `RESTORE` chỉ trả về `"target_path_id"`, `"action"` và `"reason"`. Nếu client/caller đọc `decision_meta["target_capacity_mbps"]` sau khi khôi phục tuyến, họ sẽ nhận `None` hoặc vấp `KeyError`.
+* **Phương án khắc phục (Đã thực hiện):** Bổ sung `"target_capacity_mbps": default_capacity` vào payload trả về của nhánh `RESTORE`.
+
+#### 6.27. Vi phạm Principle VIII.1 & XII.1: Tàn Dư Số Tĩnh "85%" Trong Docstring Mô Tả Của Module
+* **Vị trí vi phạm:** [policy.py#L3](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L3)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  Logic ra quyết định điều phối tự trị dựa trên luật (Rule-based: if-else ngưỡng 85% băng thông) và kết quả dự đoán AI.
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Mặc dù mã nguồn logic đã nạp động `surge_threshold_ratio` từ cấu hình metadata, câu mô tả docstring ở đầu file vẫn ghi cứng con số "85%". Nếu cấu hình metadata được điều chỉnh (ví dụ 75% hay 90%), docstring này sẽ làm sai lệch nhận thức của người bảo trì mã nguồn.
+* **Phương án khắc phục (Đã thực hiện):** Cập nhật docstring thành: *"Logic ra quyết định điều phối tự trị dựa trên luật (ngưỡng tỷ lệ băng thông động nạp từ metadata) và kết quả dự đoán AI"*.
+
+#### 6.28. Vi phạm Principle IX.2: Thiếu `target_capacity_mbps` Trong Các Nhánh Trả Về `"NONE"`
+* **Vị trí vi phạm:** [policy.py#L281-L288, L308-L316, L332-L336](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L281)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  # Nhánh NONE khi không có ứng viên thay thế hoặc mọi ứng viên có Cost=inf:
+  return "NONE", {
+      "action": "NONE",
+      "target_path_id": curr_path,
+      "reason": (...)
+      # LỖI: Thiếu target_capacity_mbps!
+  }
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Nhánh `REROUTE` trả về `"target_capacity_mbps": float(best_candidate["capacity_mbps"])`.
+  * Nhánh `RESTORE` trả về `"target_capacity_mbps": default_capacity`.
+  * Tuy nhiên, cả 3 vị trí trả về `"NONE"` chỉ trả về `action`, `target_path_id`, và `reason`.
+  * Nếu caller thượng tầng (như `routes.py`, telemetry streamer, websocket) đọc trực tiếp `meta["target_capacity_mbps"]` mà không dùng `.get()` hoặc không kiểm tra `if action != "NONE"`, hệ thống sẽ ném ngoại lệ `KeyError: 'target_capacity_mbps'` làm sập luồng xử lý.
+* **Phương án khắc phục (Đã thực hiện):** Bổ sung `"target_capacity_mbps": active_capacity` vào cả 3 nhánh trả về `"NONE"`, đảm bảo tính đối xứng và nhất quán 100% hợp đồng dữ liệu trả về theo Principle IX.2.
+
+#### 6.29. Vi phạm Principle VIII.2 & X.3: Bỏ Sót Kiểm Tra `capacity_mbps <= 0` Trong Hàm Khởi Tạo `__init__`
+* **Vị trí vi phạm:** [policy.py#L78-L92](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L78-L92)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  if capacity_mbps is not None:
+      self.capacity_mbps = float(capacity_mbps)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Trong khi `self.sla_max_delay_ms <= 0` đã có chốt chặn fail-fast (`raise ValueError`), thì thuộc tính `self.capacity_mbps` hoàn toàn không kiểm tra điều kiện `<= 0`.
+  * Nếu caller hoặc metadata truyền giá trị âm hoặc bằng 0 (`capacity_mbps = -50.0` hoặc `0.0`), các thuộc tính ngưỡng phụ thuộc:
+    - `self.surge_threshold_mbps = round(self.capacity_mbps * self.surge_threshold_ratio, 2)`
+    - `self.restore_threshold_mbps = round(self.capacity_mbps * self.restore_ratio, 2)`
+    sẽ nhận giá trị âm hoặc bằng 0 mà không có cảnh báo.
+* **Phương án khắc phục (Đã thực hiện):** Bổ sung kiểm tra fail-fast ngay sau khi xác định `self.capacity_mbps`:
+  ```python
+  if self.capacity_mbps <= 0:
+      raise ValueError(f"[PolicyEngine ERROR] capacity_mbps phải > 0, nhận được: {self.capacity_mbps}")
+  ```
+
+#### 6.30. Vi phạm Principle II & VIII.3: Cắt Cụt Độ Trễ `min(1.0)` Khi Vượt Quá SLA (`norm_delay`) Làm Mờ Mức Độ Suy Thoái
+* **Vị trí vi phạm:** [policy.py#L177](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L177)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  norm_delay = min(1.0, max(0.0, effective_delay / self.sla_max_delay_ms))
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Giả sử `sla_max_delay_ms = 100ms`. Tuyến A có độ trễ $120\text{ ms}$ (vượt SLA nhẹ) và Tuyến B có độ trễ $2500\text{ ms}$ (nghẽn cực kỳ nghiêm trọng hoặc bufferbloat sâu).
+  * Do dùng `min(1.0)`, cả hai tuyến đều bị ép về `norm_delay = 1.0`.
+  * Thuật toán MCDA bị "mù" trước độ trễ vượt trần và coi Tuyến A và Tuyến B tệ như nhau về trễ. Nếu Tuyến B có tải thấp hơn một chút, thuật toán có thể ưu tiên chọn Tuyến B ($2500\text{ ms}$) thay vì Tuyến A ($120\text{ ms}$).
+* **Phương án khắc phục (Đã thực hiện):** Cho phép độ trễ phản ánh trung thực mức độ suy thoái vượt trần SLA (tương tự như cách đã khắc phục với `utilization` ở Mục 6.11):
+  ```python
+  raw_norm_delay = max(0.0, effective_delay / self.sla_max_delay_ms)
+  norm_delay = raw_norm_delay if raw_norm_delay <= 1.0 else (1.0 + (raw_norm_delay - 1.0) * 2.0)
+  ```
+
+#### 6.31. Vi phạm Principle VIII.2: Bỏ Sót Kiểm Tra Miền Giá Trị Vật Lý Băng Thông Âm Trong `evaluate()`
+* **Vị trí vi phạm:** [policy.py#L188-L196](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L188-L196)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  def evaluate(self, current_bw: float, predicted_bw: float, ...):
+      ...
+      max_bw = max(current_bw, predicted_bw)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Về mặt vật lý mạng (Principle II), băng thông là đại lượng không âm ($\ge 0$).
+  * Nếu mô hình AI hoặc telemetry bị lỗi trả về giá trị âm (ví dụ `-15.0 Mbps`), `max_bw` có thể nhận giá trị âm, dẫn đến việc so sánh điều kiện ngưỡng `max_bw < restore_trigger_bw` bị sai lệch nghiêm trọng.
+* **Phương án khắc phục (Đã thực hiện):** Kiểm tra fail-fast các tham số băng thông đầu vào của hàm `evaluate()`:
+  ```python
+  if current_bw < 0 or predicted_bw < 0:
+      raise ValueError(f"[PolicyEngine ERROR] Băng thông không thể âm! (current_bw={current_bw}, predicted_bw={predicted_bw})")
+  ```
 
 ---
 

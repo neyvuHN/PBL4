@@ -1,7 +1,7 @@
 """
 Decision Engine: Autonomous Policy Evaluator
-Logic ra quyết định điều phối tự trị dựa trên luật (Rule-based: if-else ngưỡng 85% băng thông) và kết quả dự đoán AI.
-Đồng bộ 100% với thông số WAN trong network/config.py và topo_v1.py.
+Logic ra quyết định điều phối tự trị dựa trên luật (ngưỡng tỷ lệ băng thông động nạp từ metadata) và kết quả dự đoán AI.
+Đồng bộ động với cấu hình ngưỡng trong metadata mạng và đồ thị cấu trúc liên kết tổng quát.
 Bộ ra quyết định điều phối đa mục tiêu (Multi-Objective AI Decision Engine) hoàn toàn động:
 - Triệt tiêu 100% định kiến nhị phân PRIMARY / BACKUP theo Nguyên tắc XI.
 - Tự động đánh giá chất lượng đường truyền đa ứng viên (Candidate Paths) theo hàm chi phí đa mục tiêu:
@@ -16,6 +16,8 @@ Bộ ra quyết định điều phối đa mục tiêu (Multi-Objective AI Decis
 
 import sys
 import os
+import logging
+import threading
 from typing import Dict, Any, Tuple, List, Optional
 
 # Đảm bảo nhận diện thư mục gốc của project PBL4
@@ -24,6 +26,8 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from backend_ai.services.topology_service import topology_service
+
+logger = logging.getLogger("backend_ai.decision.policy")
 
 
 class AutonomousPolicyEngine:
@@ -38,10 +42,11 @@ class AutonomousPolicyEngine:
         beta: float = 0.3,
         gamma: float = 0.2
     ):
+        policy_cfg = (getattr(topology_service, "metadata", None) or {}).get("policy_thresholds", {})
+
         if surge_threshold_ratio is not None:
             self.surge_threshold_ratio = float(surge_threshold_ratio)
         else:
-            policy_cfg = getattr(topology_service, "metadata", {}).get("policy_thresholds", {})
             if "congestion_ratio" not in policy_cfg:
                 raise KeyError("[PolicyEngine ERROR] Thiếu 'congestion_ratio' trong 'policy_thresholds' của metadata! (Principle X)")
             self.surge_threshold_ratio = float(policy_cfg["congestion_ratio"])
@@ -49,35 +54,81 @@ class AutonomousPolicyEngine:
         if restore_ratio is not None:
             self.restore_ratio = float(restore_ratio)
         else:
-            policy_cfg = getattr(topology_service, "metadata", {}).get("policy_thresholds", {})
             if "restore_ratio" not in policy_cfg:
                 raise KeyError("[PolicyEngine ERROR] Thiếu 'restore_ratio' trong 'policy_thresholds' của metadata! (Principle X)")
             self.restore_ratio = float(policy_cfg["restore_ratio"])
-        self.capacity_mbps = float(capacity_mbps) if capacity_mbps is not None else None
-        self.surge_threshold_mbps = (
-            round(self.capacity_mbps * self.surge_threshold_ratio, 2) if self.capacity_mbps else 0.0
-        )
-        self.restore_threshold_mbps = (
-            round(self.capacity_mbps * self.restore_ratio, 2) if self.capacity_mbps else 0.0
-        )
+
+        # Kiểm tra tính hợp lệ và khoảng trễ Hysteresis (khắc phục Mục 6.22)
+        if not (0.1 <= self.surge_threshold_ratio <= 1.0):
+            raise ValueError(f"[PolicyEngine ERROR] surge_threshold_ratio phải nằm trong [0.1, 1.0], nhận: {self.surge_threshold_ratio}")
+        if not (0.05 <= self.restore_ratio < self.surge_threshold_ratio):
+            raise ValueError(
+                f"[PolicyEngine ERROR] restore_ratio ({self.restore_ratio}) phải nằm trong [0.05, 1.0] "
+                f"và nhỏ hơn surge_threshold_ratio ({self.surge_threshold_ratio}) để đảm bảo Hysteresis! (Principle VII & VIII.2)"
+            )
+
+        # Nạp chuẩn hóa SLA độ trễ từ SSOT metadata (khắc phục Mục 6.3)
+        if "sla_max_delay_ms" not in policy_cfg:
+            raise KeyError("[PolicyEngine ERROR] Thiếu 'sla_max_delay_ms' trong 'policy_thresholds' của metadata! (Principle X)")
+        self.sla_max_delay_ms = float(policy_cfg["sla_max_delay_ms"])
+        if self.sla_max_delay_ms <= 0:
+            raise ValueError(f"[PolicyEngine ERROR] 'sla_max_delay_ms' phải > 0, nhận được: {self.sla_max_delay_ms}")
+
+        # Khởi tạo dung lượng đường truyền chuẩn xác từ metadata / topology_service (khắc phục Mục 6.5)
+        if capacity_mbps is not None:
+            self.capacity_mbps = float(capacity_mbps)
+        else:
+            try:
+                transit_discovery = topology_service.discover_transit_paths()
+                default_pid = transit_discovery.get("default_path_id")
+                sorted_paths = transit_discovery.get("sorted_paths", [])
+                default_obj = next((p for p in sorted_paths if str(p.get("path_id")) == str(default_pid)), None)
+                if default_obj and "capacity_mbps" in default_obj:
+                    self.capacity_mbps = float(default_obj["capacity_mbps"])
+                else:
+                    ref_bw = policy_cfg.get("reference_bandwidth_mbps")
+                    if ref_bw is not None:
+                        self.capacity_mbps = float(ref_bw)
+                    else:
+                        raise KeyError(
+                            f"[PolicyEngine ERROR] Không tìm thấy default_path '{default_pid}' trong sorted_paths "
+                            f"và thiếu 'reference_bandwidth_mbps' trong metadata! (Principle VIII.2 & VIII.6: cấm đoán mò sorted_paths[0])"
+                        )
+            except Exception as e:
+                logger.error(f"[PolicyEngine ERROR] Không thể khởi tạo capacity_mbps từ topology_service/metadata: {e}", exc_info=True)
+                raise
+
+        # Khắc phục Mục 6.29: Kiểm tra fail-fast capacity_mbps phải > 0 theo Principle VIII.2 & X.3
+        if self.capacity_mbps <= 0:
+            raise ValueError(f"[PolicyEngine ERROR] capacity_mbps phải > 0, nhận được: {self.capacity_mbps}")
+
+        self.surge_threshold_mbps = round(self.capacity_mbps * self.surge_threshold_ratio, 2)
+        self.restore_threshold_mbps = round(self.capacity_mbps * self.restore_ratio, 2)
         
         # Trọng số hàm chi phí đa mục tiêu: Cost(p) = alpha*U + beta*D + gamma*L
-        # Tự động chuẩn hóa tổng trọng số về 1.0 nếu caller truyền giá trị tùy biến
+        # Tự động chuẩn hóa tổng trọng số về 1.0; ném ValueError nếu trọng số âm hoặc tổng <= 0 (khắc phục Mục 6.16)
+        if alpha < 0 or beta < 0 or gamma < 0:
+            raise ValueError(f"[PolicyEngine ERROR] Trọng số alpha, beta, gamma phải >= 0! Nhận: alpha={alpha}, beta={beta}, gamma={gamma}")
         total_w = alpha + beta + gamma
-        if total_w > 0:
-            self.alpha = alpha / total_w
-            self.beta = beta / total_w
-            self.gamma = gamma / total_w
-        else:
-            self.alpha, self.beta, self.gamma = 0.5, 0.3, 0.2
+        if total_w <= 0:
+            raise ValueError(f"[PolicyEngine ERROR] Tổng trọng số (alpha + beta + gamma) phải > 0! Nhận: {total_w}")
+        self.alpha = alpha / total_w
+        self.beta = beta / total_w
+        self.gamma = gamma / total_w
 
     def set_threshold_ratio(self, ratio: float) -> None:
         """Cập nhật tỷ lệ ngưỡng kích hoạt trong runtime (Hot-Reloading)."""
-        if 0.1 <= ratio <= 1.0:
-            self.surge_threshold_ratio = float(ratio)
-            if self.capacity_mbps is not None:
-                self.surge_threshold_mbps = round(self.capacity_mbps * self.surge_threshold_ratio, 2)
-            print(f"[PolicyEngine] Đã cập nhật ngưỡng kích hoạt: {self.surge_threshold_ratio * 100:.1f}%", flush=True)
+        ratio_f = float(ratio)
+        if not (0.1 <= ratio_f <= 1.0):
+            raise ValueError(f"[PolicyEngine ERROR] surge_threshold_ratio phải nằm trong khoảng [0.1, 1.0], nhận được: {ratio_f}")
+        if ratio_f <= self.restore_ratio:
+            raise ValueError(
+                f"[PolicyEngine ERROR] surge_threshold_ratio ({ratio_f}) phải lớn hơn restore_ratio ({self.restore_ratio}) "
+                f"để đảm bảo Hysteresis chống Route Flapping! (Principle VII & VIII.2)"
+            )
+        self.surge_threshold_ratio = ratio_f
+        self.surge_threshold_mbps = round(self.capacity_mbps * self.surge_threshold_ratio, 2)
+        logger.info(f"[PolicyEngine] Đã cập nhật ngưỡng kích hoạt: {self.surge_threshold_ratio * 100:.1f}%")
 
     def calculate_path_cost(
         self,
@@ -89,23 +140,53 @@ class AutonomousPolicyEngine:
         Tính toán hàm chi phí tổng hợp đa mục tiêu (Multi-Objective Cost):
         Cost(p) = alpha * U_p + beta * D'_p + gamma * L_p
         """
-        cap = float(candidate.get("capacity_mbps", 1.0))
+        if "capacity_mbps" not in candidate:
+            raise KeyError(
+                f"[PolicyEngine ERROR] Candidate path '{candidate.get('path_id')}' thiếu trường bắt buộc 'capacity_mbps'! (Principle VIII.2 & VIII.8)"
+            )
+        cap = float(candidate["capacity_mbps"])
         if cap <= 0:
-            return 9999.0
+            return float("inf")
 
         # 1. Thành phần tải U_p (Utilization ước tính khi dồn luồng sang tuyến này)
-        utilization = min(1.0, max(0.0, traffic_demand_mbps / cap))
+        raw_util = max(0.0, traffic_demand_mbps / cap)
+        # Áp dụng hệ số phạt quá tải (Overload Penalty Factor) khi traffic_demand > cap:
+        # Không dùng min(1.0) làm phẳng để tránh chọn nhầm tuyến dung lượng thấp gây nghẽn nghiêm trọng (khắc phục Mục 6.11)
+        utilization = raw_util if raw_util <= 1.0 else (1.0 + (raw_util - 1.0) * 5.0)
 
-        # 2. Thành phần trễ chuẩn hóa D'_p (quy đổi về thang [0, 1] trên mốc 100ms)
-        base_delay = float(candidate.get("base_delay_ms", 0.0))
-        norm_delay = min(1.0, base_delay / 100.0)
+        # 2. Thành phần trễ chuẩn hóa D'_p (ưu tiên latency_ms từ live_metrics nếu có, ngược lại dùng base_delay_ms)
+        if "path_id" not in candidate or not str(candidate["path_id"]).strip():
+            raise KeyError(
+                "[PolicyEngine ERROR] Candidate path thiếu trường bắt buộc 'path_id' hoặc 'path_id' rỗng! (Principle X.2 & VIII.8)"
+            )
+        path_id = str(candidate["path_id"]).strip()
 
-        # 3. Thành phần mất gói L_p (từ live probe telemetry nếu có)
-        path_id = str(candidate.get("path_id", ""))
+        # Chuẩn hóa tra cứu hỗ trợ đa hình kiểu key (str vs int) trong live_metrics (khắc phục Mục 6.23)
+        metric_entry = None
+        if live_metrics:
+            metric_entry = live_metrics.get(path_id)
+            if metric_entry is None and (path_id.isdigit() or (path_id.startswith("-") and path_id[1:].isdigit())):
+                metric_entry = live_metrics.get(int(path_id))
+
+        if "base_delay_ms" not in candidate:
+            raise KeyError(
+                f"[PolicyEngine ERROR] Candidate path '{path_id}' thiếu trường bắt buộc 'base_delay_ms'! (Principle VIII.2 & VIII.8)"
+            )
+        effective_delay = float(candidate["base_delay_ms"])
+        if metric_entry:
+            live_latency = float(metric_entry.get("latency_ms", 0.0))
+            if live_latency > 0:
+                effective_delay = live_latency
+
+        raw_norm_delay = max(0.0, effective_delay / self.sla_max_delay_ms)
+        # Áp dụng hệ số phạt khi vượt trần SLA (khắc phục Mục 6.30: không dùng min(1.0) làm phẳng để phân biệt độ suy thoái trễ)
+        norm_delay = raw_norm_delay if raw_norm_delay <= 1.0 else (1.0 + (raw_norm_delay - 1.0) * 2.0)
+
+        # 3. Thành phần mất gói L_p (từ live probe telemetry nếu có, hỗ trợ đa hình kiểu key)
         loss_pct = 0.0
-        if live_metrics and path_id in live_metrics:
-            loss_pct = float(live_metrics[path_id].get("loss_pct", 0.0))
-        norm_loss = min(1.0, loss_pct / 100.0)
+        if metric_entry:
+            loss_pct = float(metric_entry.get("loss_pct", 0.0))
+        norm_loss = min(1.0, max(0.0, loss_pct / 100.0))
 
         cost = (self.alpha * utilization) + (self.beta * norm_delay) + (self.gamma * norm_loss)
         return round(cost, 4)
@@ -127,52 +208,92 @@ class AutonomousPolicyEngine:
           Tự động đưa luồng trở về tuyến mặc định (default_path_id).
         - "NONE": Giữ nguyên trạng thái hiện tại.
         """
+        # Khắc phục Mục 6.31: Kiểm tra fail-fast miền giá trị vật lý của băng thông đầu vào (Principle II & VIII.2)
+        if current_bw < 0 or predicted_bw < 0:
+            raise ValueError(
+                f"[PolicyEngine ERROR] Băng thông không thể âm! (current_bw={current_bw}, predicted_bw={predicted_bw})"
+            )
+
         # 1. Khám phá danh sách các tuyến khả dụng từ TopologyService nếu chưa được truyền vào
         if candidate_paths is None or default_path_id is None:
             try:
                 transit_discovery = topology_service.discover_transit_paths()
-                candidate_paths = candidate_paths or transit_discovery.get("sorted_paths", [])
-                default_path_id = default_path_id or str(transit_discovery.get("default_path_id", ""))
+                candidate_paths = candidate_paths if candidate_paths is not None else transit_discovery.get("sorted_paths", [])
+                default_path_id = default_path_id if default_path_id is not None else str(transit_discovery.get("default_path_id", ""))
+                if not candidate_paths or not default_path_id:
+                    raise KeyError(
+                        "[PolicyEngine ERROR] topology_service.discover_transit_paths() không trả về candidate_paths hoặc default_path_id hợp lệ!"
+                    )
             except Exception as e:
-                print(f"[PolicyEngine WARNING] Không thể nạp transit paths từ topology_service: {e}", flush=True)
-                candidate_paths = candidate_paths or []
-                default_path_id = default_path_id or "DEFAULT"
+                logger.error(f"[PolicyEngine ERROR] Không thể nạp transit paths từ topology_service: {e}", exc_info=True)
+                raise
 
         # 2. Định danh tuyến hiện tại (active_path_id)
         curr_path = str(active_path_id or default_path_id).strip()
 
-        # 3. Xác định dung lượng của tuyến hiện tại để tính ngưỡng động
+        # 3. Xác định dung lượng của tuyến hiện tại để tính ngưỡng động (khắc phục Mục 6.4 & 6.9: Fail-Fast ngay, không fallback self.capacity_mbps)
         curr_obj = next((p for p in candidate_paths if str(p.get("path_id")) == curr_path), None)
-        if curr_obj and "capacity_mbps" in curr_obj:
-            active_capacity = float(curr_obj["capacity_mbps"])
-        elif self.capacity_mbps is not None:
-            active_capacity = float(self.capacity_mbps)
-        elif candidate_paths and "capacity_mbps" in candidate_paths[0]:
-            active_capacity = float(candidate_paths[0]["capacity_mbps"])
-        else:
+        if not curr_obj or "capacity_mbps" not in curr_obj:
             raise KeyError(
-                f"[PolicyEngine ERROR] Tuyến '{curr_path}' không tồn tại hoặc thiếu 'capacity_mbps' trên đồ thị mạng! "
+                f"[PolicyEngine ERROR] Tuyến '{curr_path}' không tồn tại hoặc thiếu 'capacity_mbps' trong candidate_paths! "
                 f"Fail-Fast theo Principle VIII & X."
             )
-        
+        active_capacity = float(curr_obj["capacity_mbps"])
+        if active_capacity <= 0:
+            raise ValueError(
+                f"[PolicyEngine ERROR] Tuyến hiện tại '{curr_path}' có dung lượng không hợp lệ (<= 0): {active_capacity} Mbps! (Principle VIII.2 & X.3)"
+            )
+
+        # Xác định dung lượng của tuyến mặc định để tính ngưỡng khôi phục (khắc phục Mục 6.10: chống Permanent Starvation & Route Flapping)
+        default_obj = next((p for p in candidate_paths if str(p.get("path_id")) == str(default_path_id)), None)
+        if not default_obj or "capacity_mbps" not in default_obj:
+            raise KeyError(
+                f"[PolicyEngine ERROR] default_path_id '{default_path_id}' không hợp lệ hoặc thiếu 'capacity_mbps' trong candidate_paths! "
+                f"Fail-Fast theo Principle VIII & X."
+            )
+        default_capacity = float(default_obj["capacity_mbps"])
+        if default_capacity <= 0:
+            raise ValueError(
+                f"[PolicyEngine ERROR] Tuyến mặc định '{default_path_id}' có dung lượng không hợp lệ (<= 0): {default_capacity} Mbps! (Principle VIII.2 & X.3)"
+            )
+
         surge_trigger_bw = round(active_capacity * self.surge_threshold_ratio, 2)
-        restore_trigger_bw = round(active_capacity * self.restore_ratio, 2)
+        restore_trigger_bw = round(default_capacity * self.restore_ratio, 2)
 
         max_bw = max(current_bw, predicted_bw)
 
-        # 4. KỊCH BẢN REROUTE: Tải vượt ngưỡng kích hoạt
+        # 4. KỊCH BẢN RESTORE: Lưu lượng hạ nhiệt an toàn và đang ở tuyến bị bẻ (khác default_path_id)
+        # Ưu tiên khôi phục về default_path_id khi tải đã an toàn cho tuyến mặc định (khắc phục Mục 6.10, 6.19 & 6.26)
+        if default_path_id and curr_path != str(default_path_id) and max_bw < restore_trigger_bw:
+            return "RESTORE", {
+                "action": "RESTORE",
+                "target_path_id": str(default_path_id),
+                "target_capacity_mbps": default_capacity,
+                "reason": (
+                    f"Lưu lượng mạng đã hạ nhiệt an toàn ({max_bw:.1f} Mbps < {restore_trigger_bw:.1f} Mbps của tuyến mặc định {default_path_id}). "
+                    f"Tự động khôi phục về tuyến mặc định {default_path_id} (Dijkstra Shortest Path)."
+                )
+            }
+
+        # 5. KỊCH BẢN REROUTE: Tải vượt ngưỡng kích hoạt
         if max_bw >= surge_trigger_bw:
-            # Lọc bỏ tuyến đang nghẽn ra khỏi tập ứng viên
-            alt_candidates = [
-                p for p in candidate_paths
-                if str(p.get("path_id")) != curr_path and float(p.get("capacity_mbps", 0)) > 0
-            ]
+            # Lọc bỏ tuyến đang nghẽn ra khỏi tập ứng viên (khắc phục Mục 6.15: không dùng .get("capacity_mbps", 0))
+            alt_candidates = []
+            for p in candidate_paths:
+                if "path_id" not in p or not str(p["path_id"]).strip():
+                    raise KeyError("[PolicyEngine ERROR] Tuyến ứng viên thiếu trường bắt buộc 'path_id'! (Principle X.2 & VIII.8)")
+                if "capacity_mbps" not in p:
+                    raise KeyError(f"[PolicyEngine ERROR] Tuyến ứng viên '{p['path_id']}' thiếu trường bắt buộc 'capacity_mbps'! (Principle VIII.1 & X.2)")
+                p_id = str(p["path_id"]).strip()
+                if p_id != curr_path:
+                    alt_candidates.append(p)
 
             if not alt_candidates:
+                # Khắc phục Mục 6.18 & 6.28: Chuẩn hóa hợp đồng trả về, có target_path_id và target_capacity_mbps
                 return "NONE", {
                     "action": "NONE",
                     "target_path_id": curr_path,
-                    "target_path": curr_path,
+                    "target_capacity_mbps": active_capacity,
                     "reason": (
                         f"Tải cao ({max_bw:.1f} Mbps >= {surge_trigger_bw:.1f} Mbps) nhưng "
                         f"không có tuyến ứng viên thay thế nào khả dụng trên đồ thị."
@@ -186,47 +307,81 @@ class AutonomousPolicyEngine:
                 scored_candidates.append({
                     "candidate": cand,
                     "cost": cost_val,
-                    "capacity_mbps": float(cand.get("capacity_mbps", 0)),
-                    "path_id": str(cand.get("path_id"))
+                    "capacity_mbps": float(cand["capacity_mbps"]),
+                    "path_id": str(cand["path_id"]).strip()
                 })
 
             # Sắp xếp theo: 1. Cost nhỏ nhất -> 2. Capacity lớn nhất -> 3. Path ID tất định
             scored_candidates.sort(key=lambda x: (x["cost"], -x["capacity_mbps"], x["path_id"]))
             best_candidate = scored_candidates[0]["candidate"]
-            best_path_id = str(best_candidate.get("path_id"))
+            best_path_id = str(best_candidate["path_id"]).strip()
             best_cost = scored_candidates[0]["cost"]
+
+            # Nếu mọi tuyến ứng viên thay thế đều hỏng/không khả dụng (best_cost == inf), không REROUTE (khắc phục Mục 6.24 & 6.28)
+            if best_cost == float("inf"):
+                return "NONE", {
+                    "action": "NONE",
+                    "target_path_id": curr_path,
+                    "target_capacity_mbps": active_capacity,
+                    "reason": (
+                        f"Tải cao ({max_bw:.1f} Mbps >= {surge_trigger_bw:.1f} Mbps) nhưng "
+                        f"mọi tuyến ứng viên thay thế đều không khả dụng (Cost = inf)."
+                    )
+                }
 
             return "REROUTE", {
                 "action": "REROUTE",
                 "target_path_id": best_path_id,
-                "target_capacity_mbps": float(best_candidate.get("capacity_mbps", 0)),
+                "target_capacity_mbps": float(best_candidate["capacity_mbps"]),
                 "cost": best_cost,
                 "reason": (
                     f"Lưu lượng dự báo ({max_bw:.1f} Mbps) vượt quá ngưỡng an toàn "
                     f"{int(self.surge_threshold_ratio * 100)}% ({surge_trigger_bw:.1f} Mbps của tuyến {curr_path}). "
                     f"Tự động nắn luồng sang tuyến tối ưu {best_path_id} (Cost={best_cost:.3f}, "
-                    f"Cap={best_candidate.get('capacity_mbps')}M, Delay={best_candidate.get('base_delay_ms')}ms)."
+                    f"Cap={best_candidate['capacity_mbps']}M, Delay={best_candidate['base_delay_ms']}ms)."
                 )
             }
 
-        # 5. KỊCH BẢN RESTORE: Lưu lượng hạ nhiệt an toàn và đang ở tuyến bị bẻ (khác default_path_id)
-        if max_bw < restore_trigger_bw and default_path_id and curr_path != str(default_path_id):
-            return "RESTORE", {
-                "action": "RESTORE",
-                "target_path_id": str(default_path_id),
-                "reason": (
-                    f"Lưu lượng mạng đã hạ nhiệt an toàn ({max_bw:.1f} Mbps < {restore_trigger_bw:.1f} Mbps). "
-                    f"Tự động khôi phục về tuyến mặc định {default_path_id} (OSPF Shortest Path)."
-                )
-            }
-
-        # 6. KỊCH BẢN NONE: Hoạt động bình thường
+        # 6. KỊCH BẢN NONE: Hoạt động bình thường (khắc phục Mục 6.28: bổ sung target_capacity_mbps)
         return "NONE", {
             "action": "NONE",
             "target_path_id": curr_path,
+            "target_capacity_mbps": active_capacity,
             "reason": f"Mạng hoạt động bình thường trên tuyến {curr_path} ({max_bw:.1f} Mbps / {active_capacity:.1f} Mbps)."
         }
 
 
-policy_engine = AutonomousPolicyEngine()
+class _LazyPolicyEngineProxy:
+    """Proxy lười (Lazy Singleton Proxy) trì hoãn khởi tạo AutonomousPolicyEngine cho tới khi được truy cập thực tế (khắc phục Mục 6.20 & 6.25)."""
+
+    def __init__(self) -> None:
+        self.__dict__["_instance"] = None
+        self.__dict__["_lock"] = threading.Lock()
+
+    def _get_instance(self) -> AutonomousPolicyEngine:
+        if self.__dict__["_instance"] is None:
+            with self.__dict__["_lock"]:
+                if self.__dict__["_instance"] is None:
+                    self.__dict__["_instance"] = AutonomousPolicyEngine()
+        return self.__dict__["_instance"]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._get_instance(), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in ("_instance", "_lock"):
+            self.__dict__[name] = value
+        else:
+            setattr(self._get_instance(), name, value)
+
+    def __repr__(self) -> str:
+        return f"<LazyPolicyEngineProxy(initialized={self.__dict__['_instance'] is not None})>"
+
+
+policy_engine = _LazyPolicyEngineProxy()
+
+
+def get_policy_engine() -> AutonomousPolicyEngine:
+    """Hàm lấy singleton PolicyEngine theo cơ chế Lazy Initialization."""
+    return policy_engine._get_instance()
 
