@@ -58,6 +58,10 @@
 |                          | - 1.10 (MỞ RỘNG): Nguy cơ Crash TypeError khi cap=None| IX.2, VIII.2        | [CHƯA SỬA - ở /status,/control|
 |                          |   và polling loop                                     |                     |   và polling loop]            |
 |                          | - 1.11 (MỚI): Dual Telemetry Ingestion Race Condition | I, VIII.1           | [CHƯA SỬA - 2 luồng nạp đè]   |
+|                          | - 1.12 (MỚI): Nuốt kết quả steering tại CẢ 9 VỊ TRÍ   | VIII.2, IX.1        | [CHƯA SỬA - cực kỳ nguy hiểm] |
+|                          | - 1.13 (MỚI): Fake latency_ms = 10.0 khi khởi động    | VIII.1, VIII.2      | [CHƯA SỬA - mock data ngầm]   |
+|                          | - 1.14 (MỚI): Zombie top_flows, match khi disconnect  | VIII.2, IX.4        | [CHƯA SỬA - không dọn rác]    |
+|                          | - 1.15 (MỚI): POST /telemetry cô lập, nhiễm default   | X, VIII.2, VIII.8   | [CHƯA SỬA - không set online] |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
 | backend_ai/api/          | - 2.1: Broadcast telemetry ngay cả khi offline        | VIII.2, VIII.3      | [CHƯA SỬA]                    |
 | websocket.py             | - 2.2: CRASH KeyError 'active_path' khi client        | IX.1, IX.2, XI.2    | [CỰC KỲ NGUY HIỂM - CHƯA SỬA] |
@@ -66,11 +70,13 @@
 | backend_ai/ai/           | - 3.1: Untagged Heuristic Formula & Magic Numbers     | VIII.4, VIII.6      | [CHƯA SỬA - thiếu tag WARNING]|
 | predictor.py             |                                                       |                     |                               |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
-| backend_ai/ai/train.py   | - 4.1: Huấn luyện checkpoint bằng mock torch.randn    | VIII.3              | [CHƯA SỬA - học từ noise]     |
+| backend_ai/ai/           | - 4.1: Huấn luyện checkpoint bằng mock torch.randn    | VIII.3              | [CHƯA SỬA - học từ noise]     |
+| (model & train)          | - 4.2 (MỚI): Broken Stub Contract trong model.py      | VIII.2, IX.2        | [CHƯA SỬA - thiếu __call__]   |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
 | backend_ai/schemas.py    | - 5.1: Giá trị default ngầm (latency, loss, capacity) | VIII.2, VIII.8      | [CHƯA SỬA]                    |
 |                          | - 5.2: Hardcode confidence_score = 0.95 (95%)         | VIII.1, VIII.3      | [CHƯA SỬA]                    |
 |                          | - 5.3: Bỏ sót tuyến WAN1 trong response               | II, VIII.1          | [ĐÃ SỬA - có available_paths] |
+|                          | - 5.4 (MỚI): Che giấu thiếu trường trong Node & Flow   | VIII.2, VIII.8      | [CHƯA SỬA - defaults ngầm]    |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
 | backend_ai/services/     | - 6.1: Sửa đối phó: Vẫn ghi đè băng thông ảo L725-726 | VIII.1, VIII.2      | [CHƯA SỬA - SỬA ĐỐI PHÓ]      |
 | topology_service.py      | - 6.2: Hardcode host-to-switch link 1ms và src_port 1 | VIII.1, II, X       | [CHƯA SỬA TRIỆT ĐỂ]           |
@@ -81,8 +87,10 @@
 |                          | - 11.1: Multi-Graph Parallel Link Blindspot           | XI.7                | [CHƯA SỬA - adj ghi đè link]  |
 |                          | - 12.1: Lắp đặt rule cụt cho đường > 3 hops           | XI.3                | [CHƯA SỬA - thiếu rule biên]  |
 |                          | - 12.2 (MỚI): Brittle parsing filter(str.isdigit)     | XI.6                | [CHƯA SỬA]                    |
+|                          | - 12.3 (MỚI): Xóa .lstrip("s") & đè link trong load_meta| XI.6, XI.7         | [CHƯA SỬA - hỏng link SSOT]   |
+|                          | - 12.4 (MỚI): Rủi ro gán cổng 0 trong ma trận kề       | VIII.2, II          | [CHƯA SỬA - cổng 0 không hợp lệ]|
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
-| backend_ai/services/     | - 7.1: Zombie code tàn dư path_tracer.py              | XII                 | [CHƯA SỬA - VI PHẠM XII]      |
+| backend_ai/services/     | - 7.1: Zombie code tàn dư path_tracer.py              | XII                 | [ĐÃ XÓA HOÀN TOÀN - TUÂN THỦ] |
 | path_tracer.py           |                                                       |                     |                               |
 +--------------------------+-------------------------------------------------------+---------------------+-------------------------------+
 | backend_ai/decision/     | - 8.1: Hardcode restore_ratio 0.60 & port cố định 3, 4| I, VIII.1           | [ĐÃ SỬA - nạp metadata & Cost]|
@@ -146,7 +154,7 @@
 
 #### 2.1. Vi phạm Principle XI.6: Lọc Tiền Tố Giòn Bằng `.lstrip("s")`
 * **Vị trí vi phạm:** [topology_validator.py#L263-L264, L466, L470](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L263-L264)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   att_sw_str = str(dev_v["attached_switch"]).strip()
@@ -160,9 +168,151 @@
 
 #### 2.2. Vi phạm Principle X & VIII: Chưa Tích Hợp Vào Khởi Động Hệ Thống
 * **Vị trí vi phạm:** [backend_ai/main.py#L23-L29](file:///home/pbl4/PBL4/backend_ai/main.py#L23-L29)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Phân tích kỹ thuật & Hậu quả:** Validator đã được xây dựng hoàn chỉnh 13 định luật đồ thị nhưng hoàn toàn chưa được gọi trong `lifespan` của ứng dụng. Nếu tệp `topology_metadata.json` bị cấu hình sai, hệ thống vẫn khởi động bình thường và chỉ văng lỗi ngẫu nhiên giữa chừng khi client gọi API.
 * **Phương án khắc phục:** Tích hợp hàm `validate_topology_metadata()` vào đầu `lifespan` của `main.py` để ném lỗi Fail-Fast chặn server ngay lập tức nếu metadata không hợp lệ.
+
+---
+
+
+#### 2.3. Vi phạm Principle X & VIII.2: Bỏ Sót Thẩm Định Bắt Buộc `policy_thresholds` và `zones`, Tạo An Toàn Giả Tạo
+* **Vị trí vi phạm:** [topology_validator.py#L112-L135](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L112-L135)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  # 3. Thẩm định Policy Thresholds (nếu có)
+  if policy_thresholds:
+      cong = policy_thresholds.get("congestion_ratio")
+      ...
+  # 3.1 Thẩm định Khối Zones bắt buộc (Mục 2.5)
+  if zones:
+      ...
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Trong `topology_validator.py`, khối `policy_thresholds` và `zones` bị bọc trong câu lệnh điều kiện `if policy_thresholds:` và `if zones:` (xem như tùy chọn / optional).
+  * Nếu một tệp `topology_metadata.json` bị mất hoặc thiếu hai khối này, hàm `validate_topology_metadata()` vẫn trả về `is_valid: True (0 lỗi)`, tạo ra cảm giác an toàn giả tạo (False Sense of Security).
+  * Tuy nhiên, ngay khi hệ thống khởi động, `topology_service.py` (L120) và `policy.py` (L48) sẽ lập tức quăng lỗi `KeyError` làm sập toàn bộ backend.
+* **Phương án khắc phục:** Đưa `policy_thresholds` và `zones` vào danh sách `required_root_keys`, fail-fast ngay lập tức nếu thiếu một trong hai khối này.
+
+#### 2.4. Vi phạm Principle XII.2 & II: Cấu Trúc Dữ Liệu Mồ Côi `connected_nodes` & Bỏ Sót Kiểm Tra Switch Cô Lập
+* **Vị trí vi phạm:** [topology_validator.py#L356, L477-L478](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L356)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  connected_nodes = set()
+  ...
+  connected_nodes.add(u_id)
+  connected_nodes.add(v_id)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Tập hợp `connected_nodes` được khởi tạo và ghi nhận các node có trong `links` nhưng hoàn toàn không bao giờ được đọc ở bất kỳ đâu trong file (vi phạm **Principle XII.2**: Cấm duy trì cấu trúc dữ liệu mồ côi).
+  * Hậu quả nghiêm trọng hơn là hệ thống bỏ sót hoàn toàn khâu kiểm tra Switch cô lập: Nếu một switch `s99` được khai báo trong `devices` nhưng không nối với bất kỳ sợi cáp nào trong `links`, Validator hoàn toàn không phát hiện ra, vi phạm **Principle II (Topology Truthfulness)**.
+* **Phương án khắc phục:** Tận dụng `connected_nodes` để kiểm tra toàn bộ tập `switches`, ném lỗi nếu phát hiện switch nào không có mặt trong `connected_nodes` (`errors.append(f"Switch '{sw}' bị cô lập hoàn toàn...")`).
+
+#### 2.5. Vi phạm Principle XII.1 & XII.2: Biến Regex Toàn Cục Không Sử Dụng (`BW_REGEX`, `DELAY_REGEX`)
+* **Vị trí vi phạm:** [topology_validator.py#L19-L20](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L19-L20)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  BW_REGEX = re.compile(r"^[0-9]+(\.[0-9]+)?\s*(M|G|Mbps|Gbps)?$", re.IGNORECASE)
+  DELAY_REGEX = re.compile(r"^[0-9]+(\.[0-9]+)?\s*(ms|s)?$", re.IGNORECASE)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Hai regex này được khai báo ở đầu file nhưng các hàm `parse_bandwidth_mbps` và `parse_delay_ms` bên dưới lại parse bằng logic chuỗi riêng biệt, khiến hai biến này trở thành dead code mồ côi (vi phạm **Principle XII**).
+* **Phương án khắc phục:** Xóa bỏ hai biến regex không dùng hoặc áp dụng chúng trực tiếp vào khâu thẩm định chuỗi đầu vào.
+
+#### 2.6. Vi phạm Principle II & VIII.2: Bỏ Sót Kiểm Tra Host Cô Lập Cáp Vật Lý (Silent Bypass Invariant 6 & 7)
+* **Vị trí vi phạm:** [topology_validator.py#L501-L508, L529-L535](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L501-L508)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  # Invariant 6:
+  for h in hosts:
+      dev_h = devices.get(h, {})
+      att_sw = dev_h.get("attached_switch")
+      if h not in host_connected_to_switch and not att_sw:
+          errors.append(f"Host '{h}' bị cô lập hoàn toàn: không có liên kết nào nối tới switch!")
+
+  # Invariant 7:
+  host_in_links = [lk for lk in links if str(lk.get("src")) == h or str(lk.get("dst")) == h]
+  if host_in_links and not matching_link:
+      errors.append(...)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Giả sử một host khai báo `"attached_switch": "1"`, nhưng trong mảng `links` lại hoàn toàn không có sợi cáp nào cắm vào host này.
+  * Vì host có khai báo `attached_switch` nên điều kiện `and not att_sw` trả về `False` $\rightarrow$ Invariant 6 không bắt lỗi.
+  * Trong khi đó Invariant 7 chỉ kiểm tra khi `host_in_links` có phần tử $\rightarrow$ Không có link thì Invariant 7 cũng bỏ qua!
+  * **Hậu quả:** Host không hề có sợi cáp vật lý nào trong mạng Mininet nhưng Validator vẫn cho là hợp lệ 100%, vi phạm **Principle II (Topology Truthfulness)** và che giấu lỗi cấu hình sai theo **Principle VIII.2**.
+* **Phương án khắc phục:** Bắt buộc mọi host trong `hosts` phải có mặt trong `host_connected_to_switch` (phải có link thực tế trong `links` nối tới switch). Loại bỏ điều kiện `and not att_sw` che giấu lỗi.
+
+#### 2.7. Vi phạm Principle VIII.2: Bỏ Qua Kiểm Tra `default_route` Khi Switch Không Khai Báo `gateway_ip`
+* **Vị trí vi phạm:** [topology_validator.py#L328-L336](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L328-L336)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  sw_key, sw_device = resolve_switch_device(dev_v.get("attached_switch", ""), devices)
+  if sw_device:
+      sw_gw = sw_device.get("gateway_ip")
+      if sw_gw and str(sw_gw).strip().split("/")[0] != def_route_str:
+          errors.append(...)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Nếu một host khai báo `"default_route": "10.0.1.1"` trỏ về switch đính kèm, nhưng switch đó lại không hề được cấu hình `"gateway_ip"` (`sw_gw is None`), khối `if sw_gw:` sẽ âm thầm bỏ qua mà không cảnh báo, dẫn đến việc cấu hình default gateway ảo không thể định tuyến được trong mạng thực tế.
+* **Phương án khắc phục:** Nếu host có `default_route` mà switch đính kèm không có `gateway_ip`, bắt buộc phải ghi nhận lỗi: `errors.append(f"Host '{dev_id}' khai báo default_route nhưng switch '{sw_key}' chưa cấu hình gateway_ip!")`.
+
+#### 2.8. Vi phạm Principle VIII.1 & VIII.8: `parse_bandwidth_mbps` Bỏ Sót Kiểm Tra Giá Trị Chuỗi `<= 0` (`-100M`, `0M`)
+* **Vị trí vi phạm:** [topology_validator.py#L78-L95](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L78-L95)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  if isinstance(val, (int, float)):
+      if val <= 0:
+          raise ValueError(f"Băng thông phải lớn hơn 0, nhận được: {val}")
+      return float(val)
+  ...
+  if val_str.endswith("MBPS") or val_str.endswith("M"):
+      num_part = val_str.replace("MBPS", "").replace("M", "").strip()
+      return float(num_part) # Không kiểm tra <= 0
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Điều kiện `val <= 0` chỉ kiểm tra cho trường hợp `int/float`. Khi truyền vào chuỗi như `"-100M"` hoặc `"0M"`, hàm trả về `-100.0` hoặc `0.0` mà không hề ném `ValueError`, cho phép băng thông âm hoặc bằng 0 lọt lưới vào hệ thống.
+* **Phương án khắc phục:** Đặt kiểm tra `if result <= 0: raise ValueError(...)` ở cuối hàm trước khi `return` cho mọi kiểu dữ liệu.
+
+#### 2.9. Vi phạm Principle X.2 & Anti-Pattern Mục 3: Bẫy Chắp Vá "Or-Fallback" Tên Trường Băng Thông (`capacity` or `bandwidth`)
+* **Vị trí vi phạm:** [topology_validator.py#L433](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L433)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  raw_bw = lk.get("capacity") or lk.get("bandwidth")
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Vi phạm quy tắc SSOT (Principle X.2): Thông số dung lượng trên đường truyền Switch Link phải nhất quán duy nhất là `"capacity"`, trong khi card mạng Host là `"bandwidth"`. Việc viết `lk.get("capacity") or lk.get("bandwidth")` là bẫy chắp vá "Defensive Or-Fallback Trap", dung túng cho việc cấu hình sai tên trường giữa link và host.
+* **Phương án khắc phục:** Thống nhất bắt buộc trường `"capacity"` trên mảng `links`. Nếu thiếu `"capacity"`, báo lỗi trực tiếp.
+
+#### 2.10. Vi phạm Principle XI.6: Biểu Thức Chính Quy `CIDR_IP_REGEX` Cứng Nhắc Giới Hạn Subnet Mask
+* **Vị trí vi phạm:** [topology_validator.py#L16](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L16)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  CIDR_IP_REGEX = re.compile(r"^(\d{1,3}\.){3}\d{1,3}/(8|16|24|28|30|32)$")
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Regex chỉ cho phép 6 subnet mask cố định `(8|16|24|28|30|32)`. Nếu topology sử dụng các subnet phổ biến khác trong thực tế như `/29` (cụm DMZ 8 IP), `/27`, `/26`, `/25`, `/22`, Validator sẽ báo lỗi sai.
+* **Phương án khắc phục:** Mở rộng regex để chấp nhận mọi tiền tố CIDR hợp lệ từ 1 đến 32: `^(\d{1,3}\.){3}\d{1,3}/(?:[1-9]|[12]\d|3[0-2])$`.
+
+#### 2.11. Vi phạm Principle II: Thiếu Kiểm Tra Tính Hợp Lệ Của Thuộc Tính `type` Trên Thiết Bị
+* **Vị trí vi phạm:** [topology_validator.py#L235-L237, L339-L341](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L235-L237)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Phân tích kỹ thuật & Hậu quả:** Validator chỉ kiểm tra trường `"type"` là chuỗi không rỗng, nhưng không kiểm tra tập giá trị hợp lệ. Do đó, các nhãn thiết bị ảo tưởng như `"type": "firewall"`, `"type": "lb"` (đã bị cấm trong Principle II) vẫn được Validator chấp nhận mà không cảnh báo.
+* **Phương án khắc phục:** Định nghĩa tập `ALLOWED_DEVICE_TYPES` hợp lệ cho Switch (`"switch"`) và Endpoint (`"host"`, `"server"`, `"cloud"`...), ném cảnh báo/lỗi nếu xuất hiện các nhãn chức năng phần cứng giả định.
+
+#### 2.12. Vi phạm Principle IX.3 & XI: Tra Cứu Node Trong `links` Chưa Đồng Bộ Tính Đa Hình
+* **Vị trí vi phạm:** [topology_validator.py#L384-L387](file:///home/pbl4/PBL4/backend_ai/utils/topology_validator.py#L384-L387)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  if u_id not in devices:
+      errors.append(f"Liên kết thứ {idx}: Thiết bị nguồn 'src': '{u_id}' không tồn tại trong 'devices'.")
+  if v_id not in devices:
+      errors.append(f"Liên kết thứ {idx}: Thiết bị đích 'dst': '{v_id}' không tồn tại trong 'devices'.")
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Trong khi trường `attached_switch` của Host đã được hỗ trợ hàm `resolve_switch_device()` để nhận diện cả `"1"` lẫn `"s1"`, thì ở mảng `links`, `u_id` và `v_id` vẫn đang kiểm tra cứng `u_id not in devices`. Nếu trong `devices` đặt key là `"1"` mà trong `links` cấu hình `"src": "s1"`, Validator sẽ báo lỗi không tìm thấy thiết bị nguồn.
+* **Phương án khắc phục:** Đồng bộ cơ chế phân giải định danh node trong `links` thông qua `resolve_switch_device()` hoặc tra cứu song song cả key số và tiền tố `s` an toàn.
 
 ---
 
@@ -207,7 +357,35 @@
 
 ---
 
-### BƯỚC 4: [backend_ai/ai/train.py](file:///home/pbl4/PBL4/backend_ai/ai/train.py) & [backend_ai/ai/predictor.py](file:///home/pbl4/PBL4/backend_ai/ai/predictor.py)
+
+#### 3.5. Vi phạm Principle VIII.2 & VIII.8: Rủi Ro Che Giấu Thiếu Thuộc Tính Trong `TopFlowInfo` & `TopologyNode`
+* **Vị trí vi phạm:** [schemas.py#L56-L65](file:///home/pbl4/PBL4/backend_ai/schemas.py#L56-L65) và [schemas.py#L110-L125](file:///home/pbl4/PBL4/backend_ai/schemas.py#L110-L125)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  class TopFlowInfo(BaseModel):
+      ...
+      protocol: str = "TCP"             # Mặc định ngầm TCP!
+      dst_port: Optional[Any] = 0        # Mặc định ngầm 0!
+      in_port: Optional[Any] = 0         # Mặc định ngầm 0!
+      bandwidth_mbps: float = 0.0
+      priority: int = 100               # Mặc định ngầm 100!
+
+  class TopologyNode(BaseModel):
+      ...
+      type: str = "switch"              # Mặc định ngầm switch!
+      zone: str = "UNASSIGNED"          # Mặc định ngầm UNASSIGNED!
+      tier: Optional[int] = 1           # Mặc định ngầm tier 1!
+      status: str = "online"            # Mặc định ngầm online!
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Nếu Ryu Controller gửi dữ liệu thống kê luồng flow stats bị thiếu thông tin hoặc `topology_metadata.json` khai báo thiếu thiết bị, Pydantic Schema sẽ tự động gán nhãn giả lập (`"switch"`, `"UNASSIGNED"`, `"TCP"`, `priority=100`), che giấu hoàn toàn các vi phạm cấu hình và làm sai lệch nguồn chân lý duy nhất (SSOT) quy định tại **Principle X**.
+  * Việc dùng default values để "chữa cháy" cho dữ liệu thiếu vi phạm trực tiếp **Principle VIII.2 & VIII.8 (Nghiêm cấm Silent Fallbacks & Defaults ngầm)**.
+* **Phương án khắc phục:** Loại bỏ các giá trị default giả định, bắt buộc khai báo trường tường minh (`Field(...)`) đối với các thuộc tính bắt buộc, hoặc gán `None` rõ ràng để các tầng sau xử lý kiểm tra.
+
+---
+
+### BƯỚC 4: [backend_ai/ai/model.py](file:///home/pbl4/PBL4/backend_ai/ai/model.py), [backend_ai/ai/train.py](file:///home/pbl4/PBL4/backend_ai/ai/train.py) & [backend_ai/ai/predictor.py](file:///home/pbl4/PBL4/backend_ai/ai/predictor.py)
 > **Vai trò:** Khối dự báo chuỗi thời gian lưu lượng mạng độc lập (Leaf Node).
 
 #### 4.1. Vi phạm Principle VIII.3: Tạo Checkpoint AI Bằng Dữ Liệu Ngẫu Nhiên (Mock Data)
@@ -247,6 +425,32 @@
 * **Trạng thái:** `[CHƯA SỬA]`
 * **Phân tích kỹ thuật & Hậu quả:** Khi mạng rảnh rỗi (`last_bw = 0.0`), công thức `(2.5 if last_bw > 5.0 else 0.5)` luôn cộng thêm `0.5 Mbps`. Kết quả là ngay cả khi mạng không có lưu lượng, AI luôn báo dự báo `0.5 Mbps`.
 * **Phương án khắc phục:** Thêm điều kiện `if last_bw <= 0.0: return 0.0` để bảo đảm tính trung thực tuyệt đối khi mạng idle.
+
+---
+
+
+#### 4.4. Vi phạm Principle VIII.2 & IX.2: Broken Stub Contract Tại `backend_ai/ai/model.py`
+* **Vị trí vi phạm:** [model.py#L40-L58](file:///home/pbl4/PBL4/backend_ai/ai/model.py#L40-L58)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  else:
+      class LSTMForecaster:
+          """Fallback stub khi môi trường chưa cài PyTorch."""
+          def __init__(self, *args, **kwargs):
+              pass
+
+          def eval(self):
+              pass
+
+          def load_state_dict(self, state_dict):
+              pass
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Khi môi trường không có PyTorch (`TORCH_AVAILABLE = False`), lớp `LSTMForecaster` trong nhánh fallback chỉ định nghĩa các hàm rỗng `pass`, nhưng **hoàn toàn không cài đặt phương thức gọi hàm `__call__` hay `forward()`**.
+  * Nếu bất kỳ caller nào (hoặc khi `predictor.py` gặp lỗi trạng thái cờ `has_checkpoint = True`) thực hiện gọi `self.model(seq_tensor)`, Python sẽ ném ngoại lệ nghiêm trọng `TypeError: 'LSTMForecaster' object is not callable` làm sập tiến trình backend ngay lập tức.
+  * Việc tạo stub class với các hàm rỗng nuốt lỗi vi phạm **Principle VIII.2 (Prohibition of Silent Fallbacks)** và **Principle IX.2 (Contract Mutation Breakage)**.
+* **Phương án khắc phục:** Triển khai phương thức `__call__` hoặc `forward` trong stub ném thẳng ngoại lệ `RuntimeError("[AI Model ERROR] PyTorch không có sẵn trong môi trường để thực hiện suy luận mô hình.")` để fail-fast rõ ràng, hoặc bảo đảm `predictor.py` tuyệt đối không chạm vào `self.model` khi `TORCH_AVAILABLE = False`.
 
 ---
 
@@ -389,6 +593,99 @@
 
 ---
 
+
+#### 5.9. Vi phạm Principle XI.6 & XI.7: Xóa Gọt Tiền Tố `.lstrip("s")` Và Ghi Đè Hủy Diệt Parallel Link Ngay Trong `load_metadata()`
+* **Vị trí vi phạm:** [topology_service.py#L62-L76](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L62-L76)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  for lk in self.metadata.get("links", []):
+      u = str(lk.get("src", "")).strip().lstrip("s")
+      v = str(lk.get("dst", "")).strip().lstrip("s")
+      if u and v:
+          pair_k = (
+              f"{min(int(u), int(v))}-{max(int(u), int(v))}"
+              if u.isdigit() and v.isdigit()
+              else f"{min(u, v)}-{max(u, v)}"
+          )
+          ...
+          self.links_by_pair[pair_k] = lk_entry
+          self.links_by_pair[f"{u}-{v}"] = lk_entry
+          self.links_by_pair[f"{v}-{u}"] = lk_entry
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Lệnh `.lstrip("s")` được áp dụng ngay tại tầng SSOT nạp cấu hình metadata: nó cắt gọt ký tự `s` vô tội vạ làm biến dạng tên switch tổng quát (`sw1` -> `w1`, `spine1` -> `pine1`, `south_gateway` -> `outh_gateway`).
+  * Chỉ mục `self.links_by_pair` dùng khóa `pair_k` (cặp đỉnh). Nếu giữa hai switch có các liên kết song song (Parallel Links / LAG / Trunking) như quy định tại **Principle XI.7**, sợi cáp đọc sau sẽ **ghi đè và xóa sổ hoàn toàn** sợi cáp đọc trước khỏi từ điển tra cứu `links_by_pair`!
+* **Phương án khắc phục:**
+  * Không dùng `.lstrip("s")`, giữ nguyên ID đỉnh chuẩn hoặc dùng DPID canonical parser.
+  * Cấu trúc lại `self.links_by_pair` thành dạng danh sách liên kết `Dict[Tuple[str, str], List[Dict[str, Any]]]` hoặc kèm theo tuple cổng `(src, src_port, dst, dst_port)` để hỗ trợ đầy đủ multi-graph.
+
+---
+
+
+#### 5.10. Vi phạm Principle VIII.2: Anti-Pattern False Fail-Fast (Cosmetic Comment) Tại `get_path_steering_plan()`
+* **Vị trí vi phạm:** [topology_service.py#L1385-L1397](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1385-L1397)
+* **Trạng thái:** `[CHƯA SỬA - COSMETIC COMMENT ANTI-PATTERN]`
+* **Đoạn mã vi phạm:**
+  ```python
+  # Fail-Fast nếu không tìm thấy target_path_id (Nguyên tắc VIII.2 cấm Silent Fallback)
+  if not chosen_path:
+      print(f"[TopologyService ERROR] Không tìm thấy path_id tương ứng với '{raw_target}'...", flush=True)
+      return {
+          "forward_rules": [],
+          "reverse_rules": [],
+          "path_id": None,
+          "capacity_mbps": 0.0,
+          "base_delay_ms": 0.0,
+          "ospf_cost": 9999.0
+      }
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Dòng chú thích phía trên tuyên bố *"Fail-Fast theo Nguyên tắc VIII.2 cấm Silent Fallback"*, nhưng bên dưới lại không raise ngoại lệ mà trả về một từ điển giả rỗng (`forward_rules: []`, `reverse_rules: []`). Khi kết hợp với việc `routes.py` nuốt kết quả, backend vẫn thản nhiên báo thành công trong khi không hề có flow rule nào được tạo ra.
+* **Phương án khắc phục:** Thay thế lệnh `return {...}` bằng `raise KeyError(...)` đúng chuẩn kỹ thuật Fail-Fast.
+
+#### 5.11. Vi phạm Principle XI.6 & IX.1: Lệch Pha Tra Cứu Đồ Thị Giữa `_build_switch_adjacency` Và `find_all_simple_paths`
+* **Vị trí vi phạm:** [topology_service.py#L1011, L1060-L1063, L1070-L1071, L1097-L1098](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1011)
+* **Trạng thái:** `[CHƯA SỬA - LATENT BUG TÊ LIỆT TÌM ĐƯỜNG]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Hàm `_build_switch_adjacency()` lưu trữ đỉnh bằng khóa nguyên bản từ metadata (`u = str(lk.get("src", "")).strip()`), ví dụ nếu metadata ghi `"src": "s1"`, thì khóa trong `adj` là `"s1"`.
+  * Tuy nhiên, trong `find_all_simple_paths()`, `_compute_switch_distance()`, và `_resolve_switch_for_endpoint()`, code lại tự ý gọt ký tự `s`:
+    `src_norm = str(src).lstrip("s").strip()` (biến `"s1"` thành `"1"`).
+  * Khi hàm thực hiện duyệt `for neighbor in adj.get(curr, {})`: lệnh tra cứu `adj.get("1", {})` trả về rỗng vì khóa trong `adj` là `"s1"`.
+  * Hậu quả: Thuật toán DFS không tìm được bất kỳ láng giềng nào, khiến `find_all_simple_paths()` luôn trả về danh sách rỗng `[]` (báo không tìm thấy đường đi) trên mọi topology mà switch mang tiền tố `s`!
+* **Phương án khắc phục:** Thống nhất chuẩn hóa DPID/Switch ID canonical xuyên suốt, tuyệt đối không dùng `.lstrip("s")` rải rác.
+
+#### 5.12. Vi phạm Principle XI.1 & XI.5: Giới Hạn Bước Nhảy Cứng `max_depth = 6` Làm Tê Liệt Topo Lớn
+* **Vị trí vi phạm:** [topology_service.py#L1150](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1150)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  simple_paths = self.find_all_simple_paths(src_sw, dst_sw, max_depth=6)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Giá trị `max_depth=6` bị khóa cứng trong lời gọi hàm tìm đường. Với các topology có đường kính lớn hơn 6 bước nhảy (như mạng Ring 8-12 switch, Bus chuỗi dài, hoặc mạng Campus phân tán), thuật toán DFS sẽ tự động cắt tỉa nhánh đệ quy và âm thầm trả về rỗng, báo sai rằng không có đường đi khả dụng.
+* **Phương án khắc phục:** Đặt `max_depth` phụ thuộc động vào kích thước đồ thị (`max_depth = len(adj)`) hoặc nạp từ cấu hình hệ thống.
+
+---
+
+
+#### 5.13. Vi phạm Principle VIII.2 & II: Rủi Ro Gán Cổng 0 Khi Xây Dựng Đồ Thị Switch Kề (`topology_service.py`)
+* **Vị trí vi phạm:** [topology_service.py#L1021-L1022](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L1021-L1022)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  u_port = int(lk.get("src_port", 0))  # Mặc định về cổng 0 nếu thiếu!
+  v_port = int(lk.get("dst_port", 0))  # Mặc định về cổng 0 nếu thiếu!
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Trong chuẩn OpenFlow và kiến trúc chuyển tiếp vật lý (Principle II), các cổng hợp lệ của switch luôn bắt đầu từ `1` (`OFPP_MAX` đến 65535). **Cổng 0 hoàn toàn không tồn tại** trong bảng chuyển tiếp OpenFlow chuẩn.
+  * Nếu metadata bị thiếu trường `src_port` hoặc `dst_port`, việc âm thầm gán về `0` sẽ khiến hàm sinh kế hoạch nắn luồng `get_path_steering_plan()` tạo ra các OpenFlow action `output:0`. Khi đẩy xuống switch qua REST FlowMod, Ryu Controller hoặc switch OpenFlow sẽ từ chối hoặc drop toàn bộ gói tin, gây sập luồng mạng trong im lặng.
+* **Phương án khắc phục:** Triệt tiêu hoàn toàn fallback ngầm `default=0`. Thực hiện kiểm tra fail-fast nghiêm ngặt:
+  ```python
+  if "src_port" not in lk or "dst_port" not in lk:
+      raise KeyError(f"[TopologyService ERROR] Liên kết {u} <-> {v} thiếu src_port hoặc dst_port trong metadata! (Principle X)")
+  ```
+
+---
+
 ### BƯỚC 6: [backend_ai/decision/policy.py](file:///home/pbl4/PBL4/backend_ai/decision/policy.py)
 > **Vai trò:** Khối đánh giá chính sách nắn luồng đa mục tiêu (Multi-Objective AI Policy Engine).
 
@@ -454,6 +751,21 @@
 * **Vị trí vi phạm:** [policy.py#L145-L200](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L145-L200)
 * **Trạng thái:** `[ĐÃ SỬA]`
 * **Đánh giá mã hiện tại:** Hàm `evaluate()` đánh giá động dung lượng `capacity_mbps` của từng candidate path, tính toán ngưỡng bẻ tuyến và khôi phục thích ứng theo từng tuyến cụ thể.
+
+---
+
+
+#### 6.8. Vi phạm Principle VIII.2 & VIII.8: Giá Trị Mặc Định Ngầm (Silent Defaults) Trong Hàm Chi Phí
+* **Vị trí vi phạm:** [policy.py#L86, L93](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L86)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  cap = float(candidate.get("capacity_mbps", 1.0))        # Fallback ngầm 1.0 Mbps
+  ...
+  base_delay = float(candidate.get("base_delay_ms", 1.0))  # Fallback ngầm 1.0 ms
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Nếu một tuyến ứng viên được khám phá nhưng bị thiếu thông số dung lượng hoặc độ trễ do lỗi dữ liệu metadata, hàm `calculate_path_cost` tự động gán giá trị mặc định `1.0 Mbps` và `1.0 ms` để tính toán tiếp thay vì ném lỗi cảnh báo dữ liệu không hợp lệ.
+* **Phương án khắc phục:** Bắt buộc kiểm tra `if "capacity_mbps" not in candidate: raise KeyError(...)` để tuân thủ triệt để Principle VIII.2.
 
 ---
 
@@ -592,6 +904,118 @@
 
 ---
 
+
+#### 7.12. Vi phạm Principle VIII.2 & IX.1: Nuốt Kết Quả Trả Về Của `apply_path_steering()` Tại TẤT CẢ 9 VỊ TRÍ Trong `routes.py`
+* **Vị trí vi phạm:** [routes.py#L327, L333, L340, L350, L354, L504, L510, L556, L562](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L327)
+* **Trạng thái:** `[CHƯA SỬA - SILENT FAILURE TOÀN HỆ THỐNG]`
+* **Đoạn mã vi phạm:**
+  ```python
+  # Trong ryu_polling_loop():
+  apply_path_steering(target_p, match_fields=match_to_use)            # L327 - Vứt bỏ boolean!
+  apply_path_steering(default_path_id, match_fields=steered_match)    # L333 - Vứt bỏ!
+  apply_path_steering(default_path_id, match_fields=None)             # L340 - Vứt bỏ!
+  apply_path_steering(alt_target, match_fields=elephant_match or {})  # L350 - Vứt bỏ!
+  apply_path_steering(default_path_id)                                # L354 - Vứt bỏ!
+
+  # Trong POST /telemetry:
+  apply_path_steering(target_p, match_fields=match_to_use)            # L504 - Vứt bỏ!
+  apply_path_steering(default_path_id, match_fields=steered_match)    # L510 - Vứt bỏ!
+
+  # Trong POST /control:
+  apply_path_steering(target_p, match_fields=match_to_use)            # L556 - Vứt bỏ!
+  apply_path_steering(default_path_id, match_fields=steered_match)    # L562 - Vứt bỏ!
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Hàm `apply_path_steering()` thực thi giao tiếp REST với Ryu Controller và trả về `bool` (`True` nếu mọi switch nạp rule thành công, `False` nếu thất bại). Tuy nhiên, **ở toàn bộ 9 vị trí gọi hàm này trong `routes.py`**, giá trị trả về bị bỏ qua hoàn toàn.
+  * Biến trạng thái `system_state["routing_state"]` và `system_state["active_path_id"]` bị ép gán thành công trước hoặc ngay sau lệnh gọi, bất chấp Ryu Controller có bị sập hoặc switch từ chối.
+  * Hậu quả: Vi phạm nghiêm trọng **Principle VIII.2 (Cấm nuốt lỗi)** và **Principle IX.1 (Toàn vẹn trạng thái hệ thống)**. Dashboard hiển thị tuyến màu cam "STEERED" thành công trong khi dưới tầng vật lý Mininet lưu lượng vẫn nghẽn trên tuyến cũ.
+* **Phương án khắc phục:** Bắt buộc kiểm tra `ok = apply_path_steering(...)`. Nếu `not ok`:
+  * Không cập nhật `system_state["routing_state"] = "STEERED"`.
+  * Tại endpoint `POST /control`: Trả về HTTP 502 Bad Gateway kèm lý do thất bại chi tiết.
+  * Ghi log cảnh báo `logger.error` nêu rõ switch nào thất bại.
+
+#### 7.13. Vi phạm Principle VIII.1 & VIII.2: Khởi Tạo Trạng Thái Số Đo Giả `system_state["latency_ms"] = 10.0` Khi Vừa Bật Server
+* **Vị trí vi phạm:** [routes.py#L212](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L212)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  system_state = {
+      "status": "waiting_controller",
+      "is_controller_connected": False,
+      "active_switches": 0,
+      "current_bandwidth": 0.0,
+      "predicted_bandwidth": 0.0,
+      "latency_ms": 10.0,  # VI PHẠM: Gán cứng 10.0 ms số đo giả mạo!
+      "packet_loss": 0.0,
+      ...
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Khi backend vừa khởi động và Controller chưa kết nối (`is_controller_connected: False`), hệ thống lại hiển thị độ trễ `10.0 ms`. Đây là số liệu giả tạo (fake metric) không qua đo đạc thực nghiệm.
+* **Phương án khắc phục:** Khởi tạo `latency_ms = 0.0` tại L212.
+
+#### 7.14. Vi phạm Principle VIII.2 & IX.4: Bỏ Quên Reset `top_flows`, `steered_match`, `active_probe_links` Khi Controller Disconnect (Zombie State)
+* **Vị trí vi phạm:** [routes.py#L361-L368](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L361-L368)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  else:
+      system_state["status"] = "controller_disconnected"
+      system_state["is_controller_connected"] = False
+      system_state["active_switches"] = 0
+      system_state["current_bandwidth"] = 0.0
+      system_state["predicted_bandwidth"] = 0.0
+      system_state["packet_loss"] = 0.0
+      system_state["active_flows"] = []
+      system_state["down_links"] = []
+      # LỖI: Bỏ quên reset latency_ms, top_flows, steered_match, port_events, active_probe_links!
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Khi Controller ngắt kết nối, danh sách Top Heavy Flows cũ và các liên kết thăm dò probe cũ vẫn tồn tại trong RAM và tiếp tục được trả về qua API. Vi phạm **Principle IX.4 (Zombie State Cleanup)**.
+* **Phương án khắc phục:** Bổ sung reset toàn bộ: `system_state["latency_ms"] = 0.0`, `system_state["top_flows"] = []`, `system_state["steered_match"] = None`, `system_state["active_probe_links"] = {}`, `system_state["history"] = []`.
+
+#### 7.15. Vi phạm Principle X, VIII.2 & VIII.8: `POST /telemetry` Bị Cô Lập Không Cập Nhật Online Status & Nhiễm Độc Default Schema
+* **Vị trí vi phạm:** [routes.py#L445-L474](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L445-L474)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  @router.post("/telemetry")
+  def receive_telemetry(telemetry: TelemetryData):
+      system_state["current_bandwidth"] = telemetry.bandwidth_mbps
+      system_state["latency_ms"] = telemetry.latency_ms
+      system_state["packet_loss"] = telemetry.packet_loss
+      # LỖI 1: Không set is_controller_connected = True hay status = "online"!
+      # LỖI 2: telemetry.latency_ms và packet_loss bị Pydantic gán mặc định ngầm 12.0 ms và 0.01 loss!
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Nếu client đẩy telemetry qua endpoint này, hệ thống vẫn giữ nguyên `status: waiting_controller`. Đồng thời, nếu client không truyền độ trễ hay mất gói, Pydantic schema tự động gán `12.0 ms` và `0.01` (1%), đầu độc trực tiếp `system_state`.
+* **Phương án khắc phục:** Cập nhật `is_controller_connected = True`, `status = "online"`, và kiểm tra trường bắt buộc thay vì nhận giá trị mặc định ngầm.
+
+---
+
+
+#### 7.16. Vi phạm Principle IX.1: Race Condition Trên Biến Toàn Cục `system_state` Giữa Async Loop và Worker Threads
+* **Vị trí vi phạm:** [routes.py#L206-L225](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L206-L225)
+* **Trạng thái:** `[CHƯA SỬA - RỦI RO CONCURRENCY NGUY HIỂM]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Trong kiến trúc FastAPI/Starlette, các endpoint được khai báo bằng hàm đồng bộ chuẩn `def` (như `def receive_telemetry`, `def control_network`, `def get_network_status`) sẽ được đẩy sang thực thi trên các worker thread độc lập của `ThreadPoolExecutor`.
+  * Trong khi đó, `async def ryu_polling_loop()` và `async def websocket_telemetry_endpoint()` chạy trên luồng chính (Main Thread Event Loop).
+  * Tất cả các luồng này đều đọc và ghi đồng thời vào một biến từ điển Python toàn cục duy nhất `system_state` (đặc biệt là thao tác `.append()` và `.pop(0)` trên mảng `system_state["history"]`) mà **hoàn toàn không có bất kỳ cơ chế khóa đồng bộ nào (`threading.Lock`)**.
+  * Hậu quả: Dễ dẫn đến lỗi `IndexError: pop from empty list`, rách dữ liệu (Data Race Condition), làm sai lệch chuỗi đầu vào của mô hình dự báo AI và xung đột cờ trạng thái điều phối nắn luồng.
+* **Phương án khắc phục:** Bọc các thao tác cập nhật và đọc `system_state` bằng một `threading.Lock()` an toàn luồng, hoặc chuyển đổi toàn bộ các sync endpoint sang `async def`.
+
+#### 7.17. Vi phạm Principle VIII.2: Nuốt Lỗi Khi Ngưỡng Bẻ Tuyến Nằm Ngoài Khoảng Hợp Lệ Tại `set_threshold_ratio()`
+* **Vị trí vi phạm:** [policy.py#L74-L81](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L74-L81) và [routes.py#L528-L531](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L528-L531)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  def set_threshold_ratio(self, ratio: float) -> None:
+      if 0.1 <= ratio <= 1.0:
+          self.surge_threshold_ratio = float(ratio)
+          ...
+      # LỖI: Nếu ratio < 0.1 hoặc ratio > 1.0 (ví dụ 0.05 hoặc 1.5), hàm âm thầm BỎ QUA không làm gì!
+  ```
+* **Phân tích kỹ thuật & Hậu quả:** Khi người dùng gửi yêu cầu `POST /control` với `surge_threshold_ratio` không hợp lệ (ví dụ `1.5` hoặc `-0.5`), hàm `set_threshold_ratio` âm thầm bỏ qua mà không ném lỗi. Endpoint `POST /control` vẫn trả về `{"success": True}`, khiến người quản trị tưởng rằng ngưỡng đã được thay đổi nhưng thực tế hệ thống vẫn giữ nguyên ngưỡng cũ.
+* **Phương án khắc phục:** Ném `ValueError(f"Tỷ lệ ngưỡng không hợp lệ: {ratio}, yêu cầu nằm trong đoạn [0.1, 1.0]")` để endpoint trả về HTTP 400 Bad Request.
+
+---
+
 ### BƯỚC 8: [backend_ai/api/websocket.py](file:///home/pbl4/PBL4/backend_ai/api/websocket.py)
 > **Vai trò:** Kênh phát luồng Telemetry thời gian thực (1Hz) cho Frontend Web NOC Dashboard.
 
@@ -652,11 +1076,37 @@
 
 ---
 
+
+#### 9.3. Vi phạm Principle VIII.7 & IX.4: Thiếu Graceful Shutdown Await Và Done Callback Cho `polling_task`
+* **Vị trí vi phạm:** [main.py#L22-L28](file:///home/pbl4/PBL4/backend_ai/main.py#L22-L28)
+* **Trạng thái:** `[CHƯA SỬA]`
+* **Đoạn mã vi phạm:**
+  ```python
+  @asynccontextmanager
+  async def lifespan(app: FastAPI):
+      polling_task = asyncio.create_task(ryu_polling_loop())
+      yield
+      polling_task.cancel()  # LỖI: Cancel nhưng không await task kết thúc!
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Lệnh `polling_task.cancel()` không được theo sau bởi `await polling_task` trong khối bắt lỗi `asyncio.CancelledError`. Khi server FastAPI tắt, tiến trình có thể ném cảnh báo `RuntimeWarning: Task was destroyed but it is pending!`.
+  * Đồng thời, task chạy nền không có `done_callback` hay cơ chế giám sát ngoại lệ: nếu `ryu_polling_loop` bị văng lỗi nghiêm trọng chưa được bắt, task sẽ âm thầm chết mà không có bất kỳ dòng log nào cảnh báo cho quản trị viên, khiến hệ thống tê liệt thu thập số liệu.
+* **Phương án khắc phục:** Thêm callback ghi nhận lỗi sập task và thực hiện graceful shutdown chuẩn:
+  ```python
+  polling_task.cancel()
+  try:
+      await polling_task
+  except asyncio.CancelledError:
+      pass
+  ```
+
+---
+
 ### PHỤ LỤC: CÁC NỘI DUNG CHUNG & TỆP TÀN DƯ
 
 #### 1. [backend_ai/services/path_tracer.py](file:///home/pbl4/PBL4/backend_ai/services/path_tracer.py) - Vi phạm Principle XII (Dead Code Elimination)
-* **Trạng thái:** `[CHƯA SỬA - CẦN XÓA HOÀN TOÀN TỆP ZOMBIE CODE]`
-* **Phân tích kỹ thuật:** Tệp này là tàn dư từ phiên bản phát triển trước và đã được thay thế hoàn toàn bằng `Controller-Authoritative Routing` từ Ryu REST API. Theo **Principle XII.1 & XII.2**, việc giữ lại tệp zombie code trong source tree là vi phạm vệ sinh tái cấu trúc. Cần xóa hẳn file hoặc di chuyển vào thư mục lưu trữ `legacy/` bên ngoài luồng mã nguồn chính.
+* **Trạng thái thực tế:** `[ĐÃ XÓA HOÀN TOÀN KHỎI MÃ NGUỒN - TUÂN THỦ NGUYÊN TẮC XII]`
+* **Đánh giá kiểm toán:** Qua rà soát cây thư mục thực tế, tệp `backend_ai/services/path_tracer.py` và bộ test tương ứng `tests/test_path_tracer.py` đã được gỡ bỏ hoàn toàn khỏi cây thư mục sản phẩm (chuyển vào lưu trữ tại `backup/`). Hệ thống đã tuân thủ triệt để Principle XII.
 
 #### 2. Toàn Bộ Tầng 2: Vi phạm Kỷ Luật Ghi Log Cấu Trúc (Principle VIII.7)
 * **Nguyên tắc vi phạm:** **Principle VIII.7 (Mandatory Error Context & Structured Logging)**
@@ -678,35 +1128,47 @@
 |    |          | Xác nhận 16 link host-to-switch đầy đủ trong metadata   |   topology_metadata.json        | X, VIII.1           |
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
 | 2  | P2 (Gate)| Xóa .lstrip("s") lọc tiền tố giòn, chuẩn hóa ID         | backend_ai/utils/               | XI.6                |
-|    |          | Sẵn sàng hàm validate_topology_metadata                 |   topology_validator.py         | X, VIII             |
+|    |          | Thêm policy_thresholds & zones vào required_root_keys   |   topology_validator.py         | X, VIII.2           |
+|    |          | Sẵn sàng hàm validate_topology_metadata                 |                                 | X, VIII             |
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
 | 3  | P2 (Sche)| Xóa bỏ default ngầm: latency, loss, capacity, delay     | backend_ai/schemas.py           | VIII.2, VIII.8      |
+|    |          | Xóa defaults ngầm trong TopFlowInfo & TopologyNode      |                                 | VIII.2, VIII.8      |
 |    |          | Xóa bỏ hardcode confidence_score = 0.95                 |                                 | VIII.1, VIII.3      |
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
 | 4  | P2 (AI)  | Xóa mock data torch.randn trong train.py                | backend_ai/ai/train.py          | VIII.3              |
 |    |          | Gắn tag WARNING & xóa +0.5M ảo khi idle ở predictor     | backend_ai/ai/predictor.py      | VIII.4, VIII.3      |
+|    |          | Cài __call__ ném RuntimeError cho Stub trong model.py   | backend_ai/ai/model.py          | VIII.2, IX.2        |
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
 | 5  | P0-P1    | P0: Xóa triệt để đoạn ghi đè băng thông ảo L725-726     | backend_ai/services/            | VIII.1, VIII.2      |
-|    | (Topo)   | P1: Nâng cấp adj hỗ trợ đa đồ thị Multi-Graph           |   topology_service.py           | XI.7                |
+|    | (Topo)   | P1: Thay return dummy dict bằng raise KeyError L1385    |   topology_service.py           | VIII.2              |
+|    |          | P1: Sửa lệch pha .lstrip("s") giữa adj và DFS tìm đường |                                 | XI.6, IX.1          |
+|    |          | P1: Nâng cấp adj hỗ trợ đa đồ thị Multi-Graph           |                                 | XI.7                |
 |    |          | P1: Xóa bỏ lọc type=="wan" và phân chia chiều bằng "core"|                                | XI.5, XI.6          |
 |    |          | P1: Sinh rule nắn luồng end-to-end cho tuyến > 3 hops   |                                 | XI.3                |
+|    |          | P1: Sửa xóa gọt .lstrip("s") & đè link trong load_meta  |                                 | XI.6, XI.7          |
+|    |          | P1: max_depth động theo len(adj) thay vì gán cứng 6     |                                 | XI.1, XI.5          |
+|    |          | P1: Fail-fast KeyError khi thiếu port (xóa cổng 0 ngầm) |                                 | VIII.2, II          |
 |    |          | P2: Xóa filter(isdigit) L498 & .lstrip("s") L642        |                                 | XI.6                |
 |    |          | P2: Tra cứu link host từ metadata, xóa delay=1ms, port=1|                                 | VIII.1, X           |
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
 | 6  | P1 (Poli)| Khử triệt để capacity_mbps bị None khi init             | backend_ai/decision/policy.py   | IX.2                |
 |    |          | Nạp trọng số alpha, beta, gamma từ metadata thresholds  |                                 | VIII.1, X           |
+|    |          | Xóa silent defaults 1.0M và 1.0ms trong hàm Cost        |                                 | VIII.2, VIII.8      |
 |    |          | Xóa silent guessing candidate_paths[0]                  |                                 | VIII.2, VIII.6      |
 |    |          | Xóa bỏ nuốt ngoại lệ fallback về "DEFAULT"              |                                 | VIII.2, VIII.6      |
 |    |          | Cấu hình hóa các magic numbers (divisor 100.0, 9999.0)  |                                 | VIII.1, VIII.6      |
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
 | 7  | P0-P1    | P0: Sửa crash TypeError khi cap=None tại CẢ 3 VỊ TRÍ    | backend_ai/api/routes.py        | IX.2, VIII.2        |
 |    | (Rout)   |     (/status, /control, và ryu_polling_loop)            |                                 |                     |
+|    |          | P0: Bắt buộc kiểm tra return apply_path_steering ở CẢ 9 |                                 | VIII.2, IX.1        |
+|    |          |     VỊ TRÍ; cấm nuốt lỗi gán STEERED khi switch fail    |                                 |                     |
 |    |          | P1: Thu hẹp đo thắt cổ chai về Scoped Path (xóa max mạng)|                                | VI                  |
 |    |          | P1: Giải quyết xung đột Dual Telemetry Ingestion        |                                 | I, VIII.1           |
 |    |          | P1: POST /control trả lỗi 502 khi steering thất bại     |                                 | VIII.2              |
+|    |          | P1: POST /telemetry set status online & check non-def   |                                 | X, VIII.2, VIII.8   |
 |    |          | P1: Xóa bỏ Backend tự bẻ luồng Baseline 1               |                                 | I, II               |
-|    |          | P2: Reset latency_ms và history khi Ryu offline         |                                 | VIII.2              |
-|    |          | P2: Khởi tạo history: [] rỗng, xóa [0.0]*5              |                                 | VIII.1, VIII.3      |
+|    |          | P2: Reset latency_ms=0.0, top_flows, match khi offline  |                                 | VIII.2, IX.4        |
+|    |          | P2: Khởi tạo latency_ms=0.0 (xóa 10.0ms) & history: []  |                                 | VIII.1, VIII.3      |
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
 | 8  | P0 (WS)  | SỬA LỖI BLOCKER: KeyError 'active_path' sập WebSocket   | backend_ai/api/websocket.py     | IX.1, IX.2, XI.2    |
 |    |          | Bổ sung is_controller_connected, active_path_id,...     |                                 | XI.2, X             |
