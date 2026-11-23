@@ -21,10 +21,12 @@ class TopologyService:
         monitor: Optional[ControllerMonitor] = None
     ):
         if metadata_path is None:
-            current_dir = os.path.dirname(os.path.abspath(__file__))
-            metadata_path = os.path.join(current_dir, "..", "config", "topology_metadata.json")
+            metadata_path = os.getenv("TOPOLOGY_METADATA_PATH")
+            if not metadata_path:
+                current_dir = os.path.dirname(os.path.abspath(__file__))
+                metadata_path = os.path.join(current_dir, "..", "config", "topology_metadata.json")
 
-        self.metadata_path = metadata_path
+        self.metadata_path = str(metadata_path)
         self.monitor = monitor or ControllerMonitor()
         self.metadata: Dict[str, Any] = {}
         self.devices_by_id: Dict[str, Any] = {}

@@ -10,7 +10,9 @@ from pathlib import Path
 
 # Đường dẫn Nguồn chân lý duy nhất (Single Source of Truth) của Topology mạng
 BASE_DIR = Path(__file__).resolve().parent.parent
-TOPOLOGY_METADATA_PATH = BASE_DIR / "backend_ai" / "config" / "topology_metadata.json"
+TOPOLOGY_METADATA_PATH = Path(
+    os.getenv("TOPOLOGY_METADATA_PATH", str(BASE_DIR / "backend_ai" / "config" / "topology_metadata.json"))
+)
 
 # Cấu hình kết nối SDN Controller & Ryu REST API
 CONTROLLER_IP = os.getenv("CONTROLLER_IP", "127.0.0.1")
@@ -18,8 +20,39 @@ CONTROLLER_PORT = int(os.getenv("CONTROLLER_PORT", "6653"))
 RYU_REST_PORT = int(os.getenv("RYU_REST_PORT", "8080"))
 RYU_REST_URL = f"http://{CONTROLLER_IP}:{RYU_REST_PORT}"
 
-# Cấu hình kết nối Backend AI Service
-BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000")
+# Cấu hình kết nối Backend AI Service (Principle VIII.1 & X - SSOT)
+BACKEND_HOST = os.getenv("BACKEND_HOST", "0.0.0.0")
+BACKEND_PORT = int(os.getenv("BACKEND_PORT", "8000"))
+BACKEND_URL = os.getenv("BACKEND_URL", f"http://127.0.0.1:{BACKEND_PORT}")
+UVICORN_RELOAD = os.getenv("UVICORN_RELOAD", "false").lower() in ("true", "1", "yes")
+
+# Cấu hình kết nối Frontend Web NOC & CORS Whitelist (Principle VII, VIII.1 & X - SSOT)
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+DEFAULT_CORS_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
+_env_cors = os.getenv("CORS_ORIGINS", "")
+_configured_origins = [o.strip() for o in _env_cors.split(",") if o.strip()] if _env_cors else []
+if FRONTEND_URL and FRONTEND_URL not in _configured_origins:
+    _configured_origins.append(FRONTEND_URL)
+CORS_ORIGINS = list(dict.fromkeys(DEFAULT_CORS_ORIGINS + _configured_origins))
+
+# Cấu hình danh sách phương thức và header cho CORS tường minh (Principle VII - Security Hardening)
+CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"]
+CORS_ALLOW_HEADERS = ["Content-Type", "Authorization", "Accept", "X-Requested-With"]
+
+# Cấu hình định danh & phiên bản ứng dụng SSOT (Principle VIII.1 & X)
+APP_TITLE = os.getenv("APP_TITLE", "PBL4 - SDN AI Network Orchestrator")
+APP_DESCRIPTION = os.getenv(
+    "APP_DESCRIPTION",
+    "Hệ thống giám sát lưu lượng và tự động điều phối tài nguyên mạng dựa trên dự đoán AI"
+)
+APP_VERSION = os.getenv("APP_VERSION", "2.0.0")
+APP_ARCHITECTURE = os.getenv(
+    "APP_ARCHITECTURE",
+    "5-Module Design (data, network, controller, backend_ai, frontend)"
+)
 
 # Chu kỳ lấy mẫu và phát Telemetry (Principle V & VIII.1 - Aligned Observation Windows)
 TELEMETRY_POLL_INTERVAL_SEC = float(os.getenv("TELEMETRY_POLL_INTERVAL_SEC", "0.5"))

@@ -2335,23 +2335,26 @@
 > **Vai trò:** Điểm khởi chạy ứng dụng FastAPI và quản lý vòng đời (Lifespan).
 
 #### 9.1. Vi phạm Principle X & VIII: Chưa Tích Hợp Validator Khởi Động (Startup Gatekeeper)
-* **Vị trí vi phạm:** [main.py#L23-L29](file:///home/pbl4/PBL4/backend_ai/main.py#L23-L29)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Vị trí vi phạm:** [main.py#L48-L63](file:///home/pbl4/PBL4/backend_ai/main.py#L48-L63)
+* **Trạng thái:** `[ĐÃ SỬA - FAIL-FAST GATEKEEPER INTEGRATION]`
 * **Phân tích kỹ thuật & Hậu quả:** Chưa gọi `validate_topology_metadata` trong hàm `lifespan`. Hệ thống không có chốt chặn tự động bảo vệ dữ liệu mạng lúc bật server.
-* **Phương án khắc phục:** Gọi thẩm định metadata ngay khi server bắt đầu khởi chạy; nếu có lỗi đồ thị thì raise `RuntimeError` dừng tiến trình ngay lập tức.
+* **Phương án khắc phục (Đã thực hiện):** Gọi thẩm định metadata ngay khi server bắt đầu khởi chạy; nếu có lỗi đồ thị thì raise `RuntimeError` dừng tiến trình ngay lập tức. Đã kiểm thử qua test `test_15_fastapi_lifespan_fail_fast` và `test_lifespan_fail_fast_on_invalid_metadata`.
 
 #### 9.2. Vi phạm Principle VIII.7: Thiếu Tag Cảnh Báo Cho Cấu Hình Terminal
-* **Vị trí vi phạm:** [main.py#L9-L13](file:///home/pbl4/PBL4/backend_ai/main.py#L9-L13)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Vị trí vi phạm:** [main.py#L9-L14](file:///home/pbl4/PBL4/backend_ai/main.py#L9-L14)
+* **Trạng thái:** `[ĐÃ SỬA - CONSTITUTION WARNING TAG]`
 * **Phân tích kỹ thuật & Hậu quả:** Khối `try...except` cấu hình `sys.stdout.reconfigure` thiếu tag bắt buộc `# WARNING: SILENT_EXCEPTION_ALLOWED - [REASON]`.
-* **Phương án khắc phục:** Bổ sung tag cảnh báo chuẩn Hiến pháp.
+* **Phương án khắc phục (Đã thực hiện):** Bổ sung tag cảnh báo chuẩn Hiến pháp:
+  ```python
+  # WARNING: SILENT_EXCEPTION_ALLOWED - Soft platform dependency; terminal reconfigure failure in non-interactive/redirected environments must not block system startup
+  ```
 
 ---
 
 
 #### 9.3. Vi phạm Principle VIII.7 & IX.4: Thiếu Graceful Shutdown Await Và Done Callback Cho `polling_task`
-* **Vị trí vi phạm:** [main.py#L22-L28](file:///home/pbl4/PBL4/backend_ai/main.py#L22-L28)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Vị trí vi phạm:** [main.py#L29-L75](file:///home/pbl4/PBL4/backend_ai/main.py#L29-L75)
+* **Trạng thái:** `[ĐÃ SỬA - GRACEFUL SHUTDOWN & DONE CALLBACK]`
 * **Đoạn mã vi phạm:**
   ```python
   @asynccontextmanager
@@ -2363,14 +2366,222 @@
 * **Phân tích kỹ thuật & Hậu quả:**
   * Lệnh `polling_task.cancel()` không được theo sau bởi `await polling_task` trong khối bắt lỗi `asyncio.CancelledError`. Khi server FastAPI tắt, tiến trình có thể ném cảnh báo `RuntimeWarning: Task was destroyed but it is pending!`.
   * Đồng thời, task chạy nền không có `done_callback` hay cơ chế giám sát ngoại lệ: nếu `ryu_polling_loop` bị văng lỗi nghiêm trọng chưa được bắt, task sẽ âm thầm chết mà không có bất kỳ dòng log nào cảnh báo cho quản trị viên, khiến hệ thống tê liệt thu thập số liệu.
-* **Phương án khắc phục:** Thêm callback ghi nhận lỗi sập task và thực hiện graceful shutdown chuẩn:
+* **Phương án khắc phục (Đã thực hiện):**
+  * Thêm callback `_on_polling_task_done` ghi nhận và log `logger.error` khi task sập bất thường với ngoại lệ chưa được xử lý. Khi task bị hủy có kiểm soát (`task.cancelled()`), bắt `as cancel_err:` và ghi log `logger.debug(...)` kèm tag `# WARNING: SILENT_EXCEPTION_ALLOWED - Task was intentionally cancelled during shutdown` (triệt tiêu hoàn toàn lệnh `pass` rỗng vi phạm Hiến pháp).
+  * Thực hiện graceful shutdown chuẩn: gọi `polling_task.cancel()`, `await polling_task`, bắt `asyncio.CancelledError as cancel_err:` và ghi log `logger.debug(...)` kèm tag cảnh báo `# WARNING: SILENT_EXCEPTION_ALLOWED - Coordinated cancellation of background polling task during shutdown`.
   ```python
   polling_task.cancel()
   try:
       await polling_task
-  except asyncio.CancelledError:
+  except asyncio.CancelledError as cancel_err:
+      # WARNING: SILENT_EXCEPTION_ALLOWED - Coordinated cancellation of background polling task during shutdown
+      logger.debug(f"[Lifespan Shutdown] ryu_polling_loop task hoàn tất hủy an toàn: {cancel_err}")
+  ```
+
+#### 9.4. Vi phạm Principle VIII.1 & X (Prohibition of Hardcoding & SSOT): Gán Cứng Host, Port Và Cờ Reload Tại Khối Thực Thi
+* **Vị trí vi phạm:** [main.py#L111-L113](file:///home/pbl4/PBL4/backend_ai/main.py#L111-L113)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC VIII.1 & X]`
+* **Đoạn mã vi phạm ban đầu:**
+  ```python
+  if __name__ == "__main__":
+      import uvicorn
+      uvicorn.run("backend_ai.main:app", host="0.0.0.0", port=8000, reload=True)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Hardcode trực tiếp địa chỉ `host="0.0.0.0"`, `port=8000`, và cờ `reload=True`.
+  * Trong khi đó, tệp cấu hình trung tâm [network/config.py:L22](file:///home/pbl4/PBL4/network/config.py#L22) đã quy định `BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000")`. Việc gán cứng các tham số này trực tiếp trong mã nguồn vi phạm trực tiếp Principle VIII.1 (No Hardcoding) và Principle X (SSOT).
+  * Cờ `reload=True` bị gán cứng: trong môi trường production, benchmark hoặc test tự động, file watcher liên tục quét cây thư mục gây lãng phí tài nguyên CPU và có thể gây restart server đột ngột khi các file log/cache phát sinh.
+* **Giải pháp khắc phục:** 
+  * Bổ sung `BACKEND_HOST`, `BACKEND_PORT`, `UVICORN_RELOAD` nạp động từ biến môi trường vào [network/config.py](file:///home/pbl4/PBL4/network/config.py).
+  * Tại `backend_ai/main.py`, nạp trực tiếp các hằng số này và truyền vào `uvicorn.run("backend_ai.main:app", host=BACKEND_HOST, port=BACKEND_PORT, reload=UVICORN_RELOAD)`.
+
+#### 9.5. Vi phạm Principle VIII.7: Dùng Trực Tiếp `sys.stderr.write` Thay Vì Logging Chuẩn Cấu Trúc
+* **Vị trí vi phạm:** [main.py#L14](file:///home/pbl4/PBL4/backend_ai/main.py#L14), [main.py#L62](file:///home/pbl4/PBL4/backend_ai/main.py#L62)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC VIII.7]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Principle VIII.7 quy định rõ: *Mọi thông báo lỗi/cảnh báo phải sử dụng hệ thống ghi log có cấu trúc (`logger.warning`, `logger.error`)*. Việc dùng lệnh `sys.stderr.write(...)` trực tiếp là hình thức bypass logging framework chuẩn.
+  * `sys.stderr.write` không có dấu thời gian (timestamp ISO), không có nhãn mức độ nghiêm trọng (Log Level), không có metadata tiến trình/luồng và không thể được chuyển hướng (redirect) hay gom tập trung vào các pipeline giám sát (ELK, Loki, Syslog).
+  * Đồng thời, `main.py` chưa gọi `logging.basicConfig(...)` nên khi khởi chạy server độc lập, các log `logger.info` sẽ bị nuốt chìm do root logger mặc định ở mức `WARNING`.
+* **Giải pháp khắc phục:** 
+  * Cấu hình `logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")` ngay đầu `backend_ai/main.py`.
+  * Thay thế toàn bộ các lệnh `sys.stderr.write` bằng `logger.warning(...)` (cảnh báo cấu hình thiết bị đầu cuối stdout) và `logger.error(...)` (lỗi nghiêm trọng thẩm định topology đồ thị mạng).
+
+#### 9.6. Vi phạm Principle IX & X: Nguy Cơ Lệch Pha Cấu Hình (Split-Brain Configuration) Giữa `main.py` Và `topology_service.py`
+* **Vị trí vi phạm:** [main.py#L52-L66](file:///home/pbl4/PBL4/backend_ai/main.py#L52-L66) liên đới với [topology_service.py#L23-L27](file:///home/pbl4/PBL4/backend_ai/services/topology_service.py#L23-L27)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC IX & X]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Trong `main.py`, hàm `lifespan` đọc biến môi trường `TOPOLOGY_METADATA_PATH` để thẩm định đồ thị mạng lúc khởi động.
+  * Tuy nhiên, `topology_service` (được import tại thời điểm import `routes.py`) được khởi tạo instance module-level trước khi `lifespan` chạy, và trong hàm `__init__` của nó chỉ đọc đường dẫn tương đối mặc định mà không kiểm tra `os.getenv("TOPOLOGY_METADATA_PATH")`.
+  * Sau khi `validate_topology_metadata` thành công, `lifespan` không đồng bộ lại đường dẫn này sang `topology_service`.
+  * Nếu người vận hành chỉ định tệp cấu hình mới qua biến môi trường (ví dụ kịch bản kiểm thử hay topology mới), `main.py` kiểm tra file mới nhưng `topology_service` và `policy_engine` bên dưới vẫn âm thầm chạy trên tệp mặc định cũ (Split-Brain Topology).
+* **Giải pháp khắc phục:** 
+  * Cập nhật `TopologyService.__init__` ưu tiên đọc `os.getenv("TOPOLOGY_METADATA_PATH")` nếu không truyền tham số tường minh.
+  * Cập nhật `network/config.py` nạp `TOPOLOGY_METADATA_PATH` từ biến môi trường `TOPOLOGY_METADATA_PATH` làm SSOT.
+  * Trong `lifespan` của `main.py`, sau khi `validate_topology_metadata(metadata_path)` thành công, chủ động gán `topology_service.metadata_path = metadata_path` và gọi `topology_service.load_metadata()` để bảo đảm 100% đồng bộ SSOT.
+
+#### 9.7. Vi phạm Principle VIII.7 & IX.4: Nguy Cơ Vòng Lặp Polling Dừng Âm Thầm Không Cảnh Báo (Silent Premature Exit Risk)
+* **Vị trí vi phạm:** [main.py#L31-L46](file:///home/pbl4/PBL4/backend_ai/main.py#L31-L46)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC VIII.7 & IX.4]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Callback `_on_polling_task_done` chỉ ghi log khi `exc is not None`.
+  * Nếu `ryu_polling_loop` (vòng lặp vĩnh cửu) vô tình kết thúc bình thường (`task.cancelled() == False` và `exc is None`, ví dụ do lệnh `break`/`return` phát sinh ngoài ý muốn), callback sẽ kết thúc mà không phát ra bất kỳ cảnh báo nào.
+  * Server FastAPI vẫn hoạt động nhưng toàn bộ cơ chế nạp dữ liệu telemetry bị tê liệt hoàn toàn mà quản trị viên không hề hay biết.
+* **Giải pháp khắc phục:** Bổ sung nhánh `else:` trong callback `_on_polling_task_done` để phát cảnh báo mức WARNING: `logger.warning("[Lifespan Warning] ryu_polling_loop đã dừng đột ngột mà không có ngoại lệ!")`. Đã bổ sung unit test kiểm chứng trong [tests/test_main.py](file:///home/pbl4/PBL4/tests/test_main.py).
+
+#### 9.8. Vi phạm Principle VII & Chuẩn W3C CORS: Xung Đột Cấu Hình Wildcard Origins `["*"]` Với `allow_credentials=True`
+* **Vị trí vi phạm:** [main.py#L89-L95](file:///home/pbl4/PBL4/backend_ai/main.py#L89-L95)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC VII & W3C CORS]`
+* **Đoạn mã vi phạm:**
+  ```python
+  app.add_middleware(
+      CORSMiddleware,
+      allow_origins=["*"],
+      allow_credentials=True,
+      allow_methods=["*"],
+      allow_headers=["*"],
+  )
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Theo chuẩn CORS của W3C và tài liệu của FastAPI/Starlette, khi `allow_credentials=True`, `allow_origins` không được phép đặt là `["*"]`.
+  * Trình duyệt client (Next.js web NOC) sẽ chặn các yêu cầu HTTP mang credentials/cookies khi backend trả về `Access-Control-Allow-Origin: *`.
+  * Cấu hình mở toàn bộ wildcard cũng vi phạm các tiêu chuẩn bảo mật hạ tầng mạng.
+* **Giải pháp khắc phục:** Định nghĩa danh sách origin tường minh `CORS_ORIGINS` trong [network/config.py](file:///home/pbl4/PBL4/network/config.py) hỗ trợ biến môi trường `FRONTEND_URL` và `CORS_ORIGINS` cùng danh sách mặc định (`http://localhost:3000`, `http://127.0.0.1:3000`), loại bỏ triệt để wildcard `["*"]`. Đã bổ sung unit test kiểm chứng trong [tests/test_main.py](file:///home/pbl4/PBL4/tests/test_main.py).
+
+#### 9.9. Vi phạm Principle VIII.7 (Environment Quirks Exception): Mức Độ Log Khi Cấu Hình Terminal (`sys.stdout.reconfigure`)
+* **Vị trí vi phạm:** [main.py#L44-L52](file:///home/pbl4/PBL4/backend_ai/main.py#L44-L52)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC VIII.7 DÒNG 112]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Principle VIII.7 định luật dòng 112 trong [constitution.md#L112](file:///home/pbl4/PBL4/.specify/memory/constitution.md#L112) quy định rõ: *"Non-critical platform initialization (such as terminal encoding sys.stdout.reconfigure) may only omit ERROR logs if explicitly annotated with `# WARNING: SILENT_EXCEPTION_ALLOWED - [REASON]` and **logged at DEBUG level**."*
+  * Việc ghi ở mức `logger.warning(...)` gây ô nhiễm nhật ký log cảnh báo khi ứng dụng chạy trong môi trường headless, CI/CD, hoặc redirected output stream.
+  * Đồng thời chưa cấu hình đồng bộ cho `sys.stderr.reconfigure(encoding='utf-8')`, khiến các thông báo lỗi có dấu tiếng Việt xuất qua `stderr` trên Windows console vẫn có thể gặp sự cố `UnicodeEncodeError`.
+* **Giải pháp khắc phục (Đã thực hiện):** Đã lặp qua cả `sys.stdout` và `sys.stderr`, chuyển mức log sang `logger.debug(...)` kèm thẻ cảnh báo chuẩn Hiến pháp `# WARNING: SILENT_EXCEPTION_ALLOWED - Soft platform dependency; terminal reconfigure failure in non-interactive/redirected environments must not block system startup`.
+
+#### 9.10. Vi phạm Principle VIII.1 & X (No Hardcoding & SSOT): Gán Cứng Phiên Bản Ứng Dụng Và Chuỗi Kiến Trúc Tại API Root
+* **Vị trí vi phạm:** [main.py#L156-L161](file:///home/pbl4/PBL4/backend_ai/main.py#L156-L161) và [main.py#L201-L208](file:///home/pbl4/PBL4/backend_ai/main.py#L201-L208)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC VIII.1 & X]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Phiên bản `"2.0.0"`, tiêu đề và chuỗi kiến trúc `"5-Module Design (data, network, controller, backend_ai, frontend)"` bị hardcode trực tiếp trong mã nguồn ứng dụng, vi phạm nguyên tắc SSOT và No Hardcoding.
+  * Khi nâng cấp hoặc phân phối hệ thống, các giá trị này không đồng bộ với file cấu hình tập trung hoặc metadata của dự án.
+* **Giải pháp khắc phục (Đã thực hiện):** Định nghĩa `APP_TITLE`, `APP_DESCRIPTION`, `APP_VERSION`, `APP_ARCHITECTURE` tập trung tại [network/config.py](file:///home/pbl4/PBL4/network/config.py) và nạp vào FastAPI app và endpoint `root()`. Đã bổ sung unit test kiểm chứng trong [tests/test_main.py](file:///home/pbl4/PBL4/tests/test_main.py).
+
+#### 9.11. Vi phạm Principle IX.1 & X (SSOT & Cross-Component Lifecycle): Nguy Cơ Eager Initialization Gây Split-Brain Cho `policy_engine`
+* **Vị trí vi phạm:** [main.py#L123](file:///home/pbl4/PBL4/backend_ai/main.py#L123) liên đới tới [routes.py#L222](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L222) và [policy.py#L368-L375](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L368-L375)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC IX.1 & X]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Khi `main.py` thực thi lệnh import `from backend_ai.api.routes import router ...`, module `routes.py` chạy mã cấp module và khởi tạo dictionary `system_state`.
+  * Tại `routes.py:L222`, lệnh `"surge_threshold_ratio": policy_engine.surge_threshold_ratio` kích hoạt proxy `_LazyPolicyEngineProxy` tạo ngay instance `AutonomousPolicyEngine` dựa trên metadata mặc định ban đầu.
+  * Khi `lifespan` của `main.py` chạy sau đó, nếu `TOPOLOGY_METADATA_PATH` trỏ tới tệp cấu hình mới, `lifespan` gọi `topology_service.load_metadata()` để nạp tệp mới, nhưng `policy_engine` đã bị cached instance singleton cũ với các ngưỡng nghẽn (`congestion_ratio`, `restore_ratio`, `capacity_mbps`) của tệp cũ (hiện tượng Split-Brain).
+* **Giải pháp khắc phục (Đã thực hiện):** Đã bổ sung phương thức `reload()` trên `_LazyPolicyEngineProxy` và hàm `reload_policy_engine()` trong [backend_ai/decision/policy.py](file:///home/pbl4/PBL4/backend_ai/decision/policy.py). Trong `lifespan` của `main.py`, sau khi nạp `topology_service.load_metadata()`, gọi `policy_engine.reload()` để nạp lại ngưỡng tức thời, triệt tiêu hoàn toàn stale cache. Đã kiểm thử qua test `test_lifespan_reloads_policy_engine`.
+
+#### 9.12. Vi phạm Principle VII & IX.4 (Clean Lifecycle): Nguy Cơ Treo Quá Trình Shutdown (Shutdown Hang / Zombie Process) Do Thiếu Timeout Cho `await polling_task`
+* **Vị trí vi phạm:** [main.py#L143-L153](file:///home/pbl4/PBL4/backend_ai/main.py#L143-L153)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC VII & IX.4]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * `ryu_polling_loop` chạy tác vụ đọc số liệu mạng đồng bộ `monitor_instance.get_network_telemetry()` qua `asyncio.to_thread(...)`.
+  * Trong Python, một thread đang bị nghẽn I/O mạng (blocking socket HTTP request tới Ryu REST API) không thể bị hủy ngay lập tức bởi `Task.cancel()`.
+  * Nếu controller Ryu bị treo hoặc mất kết nối tại thời điểm tắt server, lệnh `await polling_task` sẽ bị treo vô hạn (hang indefinitely), khiến tiến trình FastAPI không thể thoát hoàn toàn khi nhận tín hiệu `SIGTERM`/`SIGINT` (tạo tiến trình rác Zombie Process).
+* **Giải pháp khắc phục (Đã thực hiện):** Bọc `await asyncio.wait_for(polling_task, timeout=3.0)` với khối bắt `asyncio.TimeoutError` và `asyncio.CancelledError`, ghi log cảnh báo nếu timeout xảy ra và tiếp tục tiến trình shutdown an toàn. Đã kiểm thử qua test `test_lifespan_shutdown_timeout`.
+
+#### 9.13. Vi phạm Principle VIII.2 & IX.4 (No Silent Failure & System Supervision): Vòng Lặp Polling Thiếu Cơ Chế Tự Phục Hồi (No Self-Healing / Auto-Restart)
+* **Vị trí vi phạm:** [main.py#L75-L113](file:///home/pbl4/PBL4/backend_ai/main.py#L75-L113)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC VIII.2 & IX.4]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Callback `_on_polling_task_done` chỉ ghi nhận log cảnh báo (`logger.error` hoặc `logger.warning`) khi task bị dừng bất thường.
+  * Tuy nhiên, hệ thống hoàn toàn không có cơ chế giám sát tự phục hồi (Supervision / Self-Healing Task): nếu vòng lặp `ryu_polling_loop` gặp sự cố thoáng qua (glitch mạng, lỗi cấp phát bộ nhớ tạm) và sập giữa chừng, task sẽ chết vĩnh viễn.
+  * Server FastAPI vẫn hoạt động bình thường (`200 OK`), nhưng toàn bộ cơ chế thu thập telemetry ngầm bị đóng băng vĩnh viễn mà không có hành động phục hồi nào.
+* **Giải pháp khắc phục (Đã thực hiện):** Đã cài đặt coroutine `supervised_ryu_polling_loop(shutdown_event)` đóng vai trò Supervisor Watchdog: tự động bắt ngoại lệ chưa bắt được của `ryu_polling_loop`, ghi log `logger.error(..., exc_info=exc)`, và tái sinh loop với exponential backoff khi ứng dụng vẫn active (chưa shutdown). Đã kiểm thử qua test `test_supervisor_restarts_loop_on_crash`.
+
+#### 9.14. Vi phạm Principle VIII.7: Thiếu Global Exception Handler Chuẩn Cấu Trúc Cho Toàn Bộ REST Endpoints
+* **Vị trí vi phạm:** [main.py#L173-L194](file:///home/pbl4/PBL4/backend_ai/main.py#L173-L194)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC VIII.7]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Principle VIII.7 quy định: *Mọi ngoại lệ chưa được xử lý phải được bắt giữ (`as e`), ghi log mức `ERROR` kèm tên module, endpoint, chuỗi lỗi `{e}` và full traceback `exc_info=True`*.
+  * Trước đây `main.py` chưa cài đặt bộ bắt ngoại lệ toàn cục cho FastAPI. Khi bất kỳ endpoint nào văng lỗi 500 bất ngờ, Starlette/FastAPI trả về phản hồi mặc định mà có thể không ghi nhận đầy đủ metadata cấu trúc theo chuẩn Hiến pháp vào hệ thống giám sát tập trung.
+* **Giải pháp khắc phục (Đã thực hiện):** Đã đăng ký `@app.exception_handler(Exception)` toàn cục: ghi log `logger.error(..., exc_info=exc)` chuẩn format `[Global REST Error] Ngoại lệ chưa xử lý tại {method} {path}: {exc}` và trả về `JSONResponse(status_code=500, content={"error": "Internal Server Error", "detail": str(exc), ...})`. Đã kiểm thử qua test `test_global_exception_handler`.
+
+#### 9.15. Vi phạm Principle IX.1 (Cross-Component Isolation): Tác Dụng Phụ Của `logging.basicConfig` Chạy Tại Module Level
+* **Vị trí vi phạm:** [main.py#L32-L41](file:///home/pbl4/PBL4/backend_ai/main.py#L32-L41)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC IX.1]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * `logging.basicConfig(...)` được gọi trực tiếp ở phạm vi cấp module (top-level).
+  * Khi các bộ kiểm thử (unittest, pytest) hoặc script tiện ích khác import `main.py`, lệnh này cấu hình lại root logger của toàn bộ tiến trình Python, có thể can thiệp hoặc ghi đè lên cấu hình logger của test runner hoặc các framework khác.
+* **Giải pháp khắc phục (Đã thực hiện):** Đã đóng gói cấu hình vào hàm `setup_logging()`, chỉ gọi `logging.basicConfig(...)` khi `not logging.getLogger().handlers`, bảo đảm tính cô lập đa thành phần (Cross-Component Isolation).
+
+#### 9.16. Vi phạm Principle VII (Infrastructure Security Standard): Cấu Hình Wildcard Cho CORS Methods Và Headers
+* **Vị trí vi phạm:** [main.py#L163-L171](file:///home/pbl4/PBL4/backend_ai/main.py#L163-L171)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC VII & SECURITY HARDENING]`
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Mặc dù chuẩn CORS của W3C chỉ cấm `allow_origins=["*"]` khi có `allow_credentials=True`, việc mở toàn bộ methods (`allow_methods=["*"]`) và headers (`allow_headers=["*"]`) cho phép client gửi cả các HTTP methods không an toàn (như TRACE, CONNECT) hoặc các headers bất thường.
+  * Đối với một hệ thống NOC quản lý mạng SDN cốt lõi, việc cấu hình mở wildcard methods/headers vi phạm các khuyến nghị hardening bảo mật hạ tầng.
+* **Giải pháp khắc phục (Đã thực hiện):** Khai báo tường minh danh sách `CORS_ALLOW_METHODS` (`["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"]`) và `CORS_ALLOW_HEADERS` (`["Content-Type", "Authorization", "Accept", "X-Requested-With"]`) tại [network/config.py](file:///home/pbl4/PBL4/network/config.py) và nạp vào `CORSMiddleware`. Đã kiểm thử qua test `test_cors_methods_and_headers_hardening`.
+
+#### 9.17. Vi phạm Principle VIII.7: Khối Bắt `asyncio.TimeoutError` Dùng Lệnh `pass` Rỗng Trơ Trụi Thiếu Biến Lỗi Và Log
+* **Vị trí vi phạm:** [main.py#L101-L103](file:///home/pbl4/PBL4/backend_ai/main.py#L101-L103) và [main.py#L114-L116](file:///home/pbl4/PBL4/backend_ai/main.py#L114-L116)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC VIII.7]`
+* **Đoạn mã vi phạm ban đầu:**
+  ```python
+  try:
+      await asyncio.wait_for(shutdown_event.wait(), timeout=restart_delay)
+  except asyncio.TimeoutError:
+      # WARNING: SILENT_EXCEPTION_ALLOWED - Backoff timer expired, proceed to restart loop
       pass
   ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Principle VIII.7 trong Hiến pháp quy định tuyệt đối không được để khối `except` chỉ chứa `pass`, ellipsis (`...`), hoặc no-op statements mà không bắt biến lỗi và không ghi log.
+  * Việc dùng `except asyncio.TimeoutError: pass` nuốt lỗi mà không có `as timeout_err:` và không có `logger.debug(...)` vi phạm quy tắc cấm `pass` trong catch block.
+* **Giải pháp khắc phục (Đã thực hiện):** Bắt `as timeout_err:` và ghi log mức `logger.debug(...)` kèm thẻ chú thích Hiến pháp:
+  ```python
+  except asyncio.TimeoutError as timeout_err:
+      # WARNING: SILENT_EXCEPTION_ALLOWED - Backoff timer expired, proceed to restart loop
+      logger.debug(f"[Lifespan Supervisor] Hết thời gian chờ backoff ({restart_delay:.1f}s), tiếp tục khởi động lại loop: {timeout_err}")
+  ```
+
+#### 9.18. Vi phạm Principle VIII.7 & IX.4 (Asyncio Cancellation Contract): Nuốt `CancelledError` Bằng `break` Khiến `task.cancelled()` Bị False, Gây Báo Động Giả Lúc Shutdown
+* **Vị trí vi phạm:** [main.py#L88-L90](file:///home/pbl4/PBL4/backend_ai/main.py#L88-L90) liên đới tới [main.py#L60-L71](file:///home/pbl4/PBL4/backend_ai/main.py#L60-L71)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC VIII.7 & IX.4]`
+* **Đoạn mã vi phạm ban đầu:**
+  ```python
+  except asyncio.CancelledError:
+      # WARNING: SILENT_EXCEPTION_ALLOWED - Supervised loop cancelled due to server shutdown
+      break
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Trong cơ chế Asyncio của Python, khi một coroutine nhận `CancelledError`, nếu nó chỉ thực hiện `break` hoặc `return` mà không re-raise (`raise`), `asyncio` sẽ coi tác vụ đó kết thúc bình thường (`task.cancelled() == False`, `task.exception() == None`).
+  * Khi đó, callback `_on_polling_task_done` kiểm tra thấy `task.cancelled() == False` và `exc is None`, lập tức bắn cảnh báo sai:
+    `[Lifespan Warning] ryu_polling_loop đã dừng đột ngột mà không có ngoại lệ!`
+  * Hậu quả: Gây ô nhiễm nhật ký log và tạo cảnh báo sai (False Alarm) trong mỗi lần tắt/khởi động lại server bình thường.
+  * Đồng thời khối `except asyncio.CancelledError:` chưa bắt biến lỗi tường minh `as cancel_err:`.
+* **Giải pháp khắc phục (Đã thực hiện):** Bắt biến lỗi `as cancel_err:`, ghi log `logger.debug(...)` và re-raise `raise` để Python gán đúng trạng thái `task.cancelled() = True`. Đã bổ sung unit test kiểm chứng trong [tests/test_main.py](file:///home/pbl4/PBL4/tests/test_main.py).
+
+#### 9.19. Vi phạm Principle VIII.7 & IX.2 (HTTP Exception Preservation): `global_exception_handler` Thiếu Nhánh Bảo Toàn `HTTPException` Có Nguy Cơ Ghi Đè Mã Lỗi HTTP Chuẩn Thành 500
+* **Vị trí vi phạm:** [main.py#L185-L204](file:///home/pbl4/PBL4/backend_ai/main.py#L185-L204)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC VIII.7 & IX.2]`
+* **Đoạn mã vi phạm ban đầu:**
+  ```python
+  @app.exception_handler(Exception)
+  async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+      logger.error(
+          f"[Global REST Error] Ngoại lệ chưa xử lý tại {request.method} {request.url.path}: {exc}",
+          exc_info=exc
+      )
+      return JSONResponse(status_code=500, content={"error": "Internal Server Error", "detail": str(exc), ...})
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Handler bắt toàn bộ `Exception`. Nếu một endpoint trong `routes.py` chủ động ném `HTTPException(status_code=400, ...)` hoặc `HTTPException(status_code=502, ...)` từ các tác vụ steering hoặc kiểm tra tham số, việc handler toàn cục không kiểm tra `isinstance(exc, HTTPException)` có nguy cơ bắt và chuyển đổi mã lỗi có chủ đích thành lỗi hệ thống `500 Internal Server Error`.
+* **Giải pháp khắc phục (Đã thực hiện):** Bổ sung nhánh kiểm tra `if isinstance(exc, HTTPException):` để ghi `logger.warning(...)` và bảo toàn `status_code`, `detail`, `headers` ban đầu của request. Đã kiểm thử qua test `test_global_exception_handler_preserves_http_exception`.
+
+#### 9.20. Vi phạm Principle IX & API Schema Integrity: Thiếu Type Annotation Cho Endpoint `root()`
+* **Vị trí vi phạm:** [main.py#L213](file:///home/pbl4/PBL4/backend_ai/main.py#L213)
+* **Trạng thái:** `[ĐÃ SỬA - TUÂN THỦ NGUYÊN TẮC IX & API SCHEMA INTEGRITY]`
+* **Đoạn mã vi phạm ban đầu:**
+  ```python
+  @app.get("/")
+  def root():
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Endpoint `root()` chưa khai báo type annotation trả về `-> Dict[str, Any]` (hoặc schema Pydantic).
+  * Làm suy giảm tính toàn vẹn của tài liệu OpenAPI tự động (`/docs`) và có thể tạo cảnh báo kiểu dữ liệu trong các công cụ phân tích tĩnh nghiêm ngặt (`mypy`, `pyright`).
+* **Giải pháp khắc phục (Đã thực hiện):** Bổ sung type annotation tường minh: `def root() -> Dict[str, Any]:`. Đã kiểm chứng qua test `test_root_endpoint_type_annotation`.
 
 ---
 
@@ -2475,6 +2686,23 @@
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
 | 9  | P2 (Main)| Kích hoạt validator trong lifespan startup              | backend_ai/main.py              | X, VIII             |
 |    |          | Thêm tag WARNING: SILENT_EXCEPTION_ALLOWED terminal     |                                 | VIII.7              |
+|    |          | Graceful shutdown await & done callback cho polling_task|                                 | VIII.7, IX.4        |
+|    |          | Đọc động host, port, reload thay vì hardcode 8000, True |                                 | VIII.1, X           |
+|    |          | Khởi tạo logging.basicConfig, thay sys.stderr.write     |                                 | VIII.7              |
+|    |          | Đồng bộ metadata_path sang topology_service (Split-Brain)|                                | IX, X               |
+|    |          | Cảnh báo ryu_polling_loop dừng đột ngột khi exc is None   |                                 | VIII.7, IX.4        |
+|    |          | Chuẩn hóa CORS allow_origins thay cho wildcard [*]      |                                 | VII                 |
+|    |          | Chuyển log stdout.reconfigure sang DEBUG (L112)         |                                 | VIII.7              |
+|    |          | SSOT cho phiên bản ứng dụng & kiến trúc tại API root    |                                 | VIII.1, X           |
+|    |          | Chống Eager Init Split-Brain cho policy_engine          |                                 | IX.1, X             |
+|    |          | Bọc timeout cho await polling_task khi shutdown         |                                 | VII, IX.4           |
+|    |          | Tự phục hồi polling task (Supervision Auto-Restart)     |                                 | VIII.2, IX.4        |
+|    |          | Cài đặt Global Exception Handler chuẩn Principle VIII.7 |                                 | VIII.7              |
+|    |          | Khử side-effect của logging.basicConfig ở module-level  |                                 | IX.1                |
+|    |          | Tường minh CORS methods và headers (chặn wildcard)      |                                 | VII                 |
+|    |          | Xóa pass trong TimeoutError, bắt cancel_err & re-raise   |                                 | VIII.7, IX.4        |
+|    |          | Bảo toàn HTTPException trong global_exception_handler   |                                 | VIII.7, IX.2        |
+|    |          | Thêm type hint tường minh cho endpoint root()           |                                 | IX.1                |
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
 | All| P1-P3    | P1: Xóa hoàn toàn tệp zombie code path_tracer.py        | backend_ai/services/path_tracer | XII                 |
 |    |          | P3: Thay thế print() bằng logging chuẩn kèm context     | Toàn bộ Tầng 2                  | VIII.7              |

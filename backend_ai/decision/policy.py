@@ -365,14 +365,29 @@ class _LazyPolicyEngineProxy:
                     self.__dict__["_instance"] = AutonomousPolicyEngine()
         return self.__dict__["_instance"]
 
+    def reload(self) -> AutonomousPolicyEngine:
+        """
+        Tái thiết lập instance PolicyEngine để nạp lại ngưỡng và dung lượng mới từ metadata SSOT (Principle IX.1 & X).
+        Khử triệt để hiện tượng Split-Brain cache khi metadata được nạp lại trong lifespan.
+        """
+        with self.__dict__["_lock"]:
+            self.__dict__["_instance"] = AutonomousPolicyEngine()
+            return self.__dict__["_instance"]
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._get_instance(), name)
 
     def __setattr__(self, name: str, value: Any) -> None:
-        if name in ("_instance", "_lock"):
+        if name in ("_instance", "_lock") or name in dir(self.__class__):
             self.__dict__[name] = value
         else:
             setattr(self._get_instance(), name, value)
+
+    def __delattr__(self, name: str) -> None:
+        if name in self.__dict__:
+            del self.__dict__[name]
+        else:
+            delattr(self._get_instance(), name)
 
     def __repr__(self) -> str:
         return f"<LazyPolicyEngineProxy(initialized={self.__dict__['_instance'] is not None})>"
@@ -384,4 +399,9 @@ policy_engine = _LazyPolicyEngineProxy()
 def get_policy_engine() -> AutonomousPolicyEngine:
     """Hàm lấy singleton PolicyEngine theo cơ chế Lazy Initialization."""
     return policy_engine._get_instance()
+
+
+def reload_policy_engine() -> AutonomousPolicyEngine:
+    """Hàm nạp lại PolicyEngine theo metadata SSOT mới nhất (Principle IX.1 & X)."""
+    return policy_engine.reload()
 
