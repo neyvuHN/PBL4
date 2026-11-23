@@ -1,6 +1,6 @@
 # DANH MỤC CÁC VẤN ĐỀ KIẾN TRÚC & NỢ KỸ THUẬT CẦN REFACTOR SAU NÀY
-> **Tài liệu kiểm toán kiến trúc:** Ghi nhận toàn bộ các phát hiện về sự bất hợp lý trong thiết kế, ranh giới phân tầng, điểm gãy API và sự trùng lặp luồng dữ liệu được khám phá trong quá trình khảo sát và sửa lỗi hệ thống PBL4.
-> **Mục đích:** Đóng băng các nợ kỹ thuật (Technical Debt) để ưu tiên hoàn thành sửa sạch các lỗi logic/crash trước, sau đó dùng tài liệu này làm kim chỉ nam để tái cấu trúc (Refactor) toàn diện hệ thống.
+> **Tài liệu kiểm toán kiến trúc:** Ghi nhận toàn bộ các phát hiện về sự bất hợp lý trong thiết kế, ranh giới phân tầng, điểm gãy API, trùng lặp luồng dữ liệu và nợ kỹ thuật được khám phá trong quá trình khảo sát và sửa lỗi hệ thống PBL4.
+> **Mục đích:** Đóng băng các nợ kỹ thuật (Technical Debt) để ưu tiên hoàn thành sửa sạch các lỗi logic/crash trước, sau đó dùng tài liệu này làm kim chỉ nam để tái cấu trúc (Refactor) toàn diện hệ thống theo lộ trình an toàn.
 
 ---
 
@@ -17,6 +17,10 @@
 | **07** | **Data Race Condition trên `system_state` giữa Event Loop & Worker Threads** | **CONCURRENCY** | `backend_ai/api/routes.py` | Các sync endpoint (`def receive_telemetry`) chạy trên ThreadPool song song với `async def ryu_polling_loop` trên Event Loop cùng ghi/đọc `system_state`. |
 | **08** | **Trùng lặp định nghĩa hàm `invert_match_fields` (Code Duplication)** | **DƯ THỪA MÃ** | `backend_ai/api/routes.py`, `controller/flow_manager.py` | Hàm đảo ngược match 5-tuple được import từ FlowManager nhưng lại được viết lại nguyên khối trong routes.py. |
 | **09** | **Bất đồng cơ chế tính toán & nạp trạng thái Telemetry giữa `client.py` và `routes.py`** | **INCONSISTENCY** | `backend_ai/api/routes.py`, `controller/client.py` | `POST /telemetry` không đồng bộ cập nhật cờ `is_controller_connected`, `active_switches`, và thiếu thông tin Top Flows. |
+| **10** | **Phân mảnh bộ nhớ đệm và trùng lặp nạp Metadata (Redundant Metadata Parsing)** | **VI PHẠM SSOT/DRY** | `controller/monitor.py`, `backend_ai/services/topology_service.py`, `controller/client.py` | `topology_metadata.json` bị đọc và parse độc lập ở 3 nơi, duy trì các global dict riêng dễ dẫn tới Stale/Divergent Cache khi runtime reload. |
+| **11** | **Khởi tạo Singleton sớm ở cấp độ Module (Eager Module-Level Singletons)** | **THIẾU DI / COUPLING** | `backend_ai/api/routes.py`, `backend_ai/decision/policy.py`, `backend_ai/ai/predictor.py` | Các instance trọng yếu được khởi tạo ngay lúc `import` trước cả khi Gatekeeper hoàn tất thẩm định, cản trở Unit Test cô lập. |
+| **12** | **Nghẽn Blocking I/O (`requests`) trong FastAPI Asyncio & Tràn Connection Pool** | **HIỆU NĂNG / I/O** | `controller/monitor.py`, `controller/flow_manager.py` | Dùng `requests.Session` đồng bộ (poolsize=10) nhưng quét 16 threads qua `ThreadPoolExecutor`, gây tràn pool và nghẽn Worker Thread. |
+| **13** | **Lạm dụng `print()` mộc và thiếu Structured Logging đồng bộ** | **OBSERVABILITY** | `backend_ai/api/routes.py`, `backend_ai/ai/predictor.py`, `controller/ryu_app.py` | Nhiều tệp vẫn in stdout bằng `print()` thay vì `logging`, làm mất metadata log level, timestamp và gây khó khăn khi tích hợp ELK/Loki. |
 
 ---
 
@@ -92,9 +96,9 @@
 
 ### 2.6. Vấn đề 08: Trùng Lặp Định Nghĩa Hàm `invert_match_fields` (Code Duplication)
 * **Hiện trạng bất hợp lý:**
-  * Tại `backend_ai/api/routes.py#L24`, mã nguồn đã import:
+  * Tại `backend_ai/api/routes.py#L25`, mã nguồn đã import:
     `from controller.flow_manager import FlowManager, invert_match_fields`
-  * Tuy nhiên ngay bên dưới, tại `routes.py#L70-L113`, toàn bộ hàm `invert_match_fields` dài hơn 40 dòng lại được copy-paste và định nghĩa lại một lần nữa.
+  * Tuy nhiên ngay bên dưới, tại `routes.py#L72-L115`, toàn bộ hàm `invert_match_fields` dài hơn 40 dòng lại được copy-paste và định nghĩa lại một lần nữa.
   * Hậu quả: Vi phạm nguyên tắc DRY (Don't Repeat Yourself), gây dư thừa mã và rủi ro phân hóa logic (divergence) nếu một bên được cập nhật bổ sung trường match (như VLAN, TOS/DSCP) mà bên kia bị bỏ sót.
 * **Đề xuất Refactor:**
   * Xóa bỏ hoàn toàn phần định nghĩa hàm `invert_match_fields` trùng lặp trong `routes.py`.
@@ -114,24 +118,83 @@
 
 ---
 
+### 2.8. Vấn đề 10: Phân Mảnh Bộ Nhớ Đệm & Trùng Lặp Nạp Metadata (Redundant Metadata Parsing)
+* **Hiện trạng bất hợp lý:**
+  * `topology_metadata.json` là Nguồn chân lý duy nhất (SSOT), nhưng hiện tại đang bị nạp và parse độc lập ở 3 nơi khác nhau:
+    1. `backend_ai/services/topology_service.py`: Xây dựng NetworkX graph, cache link metrics, transit paths, port numbers.
+    2. `controller/monitor.py#_load_dpid_metadata`: Tự nạp riêng vào các biến toàn cục module `_DPID_BY_HEX`, `_PORT_CAPACITY_MAP`, `_LINK_DELAY_MAP`...
+    3. `controller/client.py#_load_topology_link_metrics`: Tự nạp và lưu dict link metrics riêng.
+  * Hậu quả: Vi phạm nguyên tắc DRY & SSOT (Principle X). Nếu metadata được reload tại runtime trong `TopologyService` (qua API cấu hình hoặc Lifespan), cache trong `monitor.py` và `client.py` sẽ không hề nhận biết được, dẫn đến phân hóa ngầm dữ liệu (Cache Divergence).
+* **Đề xuất Refactor:**
+  * Triệt tiêu toàn bộ các hàm load metadata tự chế trong `monitor.py` và `client.py`.
+  * Toàn bộ việc parse, chuẩn hóa DPID và tra cứu thuộc tính cổng/liên kết đều ủy quyền trực tiếp cho `TopologyService` hoặc một module SSOT cấu hình duy nhất.
+
 ---
 
-## 3. KẾ HOẠCH HÀNH ĐỘNG REFACTOR (GIAI ĐOẠN SAU KHI SỬA HẾT LỖI)
+### 2.9. Vấn đề 11: Khởi Tạo Singleton Sớm Ở Cấp Độ Module (Eager Module-Level Singletons)
+* **Hiện trạng bất hợp lý:**
+  * Trong `routes.py`, `policy.py`, `predictor.py`, các biến singleton cốt lõi được khởi tạo ngay lúc module được nạp (`import` time):
+    * `monitor_instance = ControllerMonitor()`
+    * `flow_manager_instance = FlowManager()`
+    * `policy_engine = AutonomousPolicyEngine()`
+    * `predictor_instance = TrafficPredictor()`
+  * Hậu quả: Các đối tượng này được khởi tạo trước cả khi hàm `lifespan` trong `main.py` có cơ hội thẩm định metadata (Gatekeeper), dẫn đến việc `main.py` phải gọi chữa cháy `policy_engine.reload()` để xóa bỏ cache cũ (xem `main.py#L146`). Đồng thời, việc gán cứng instance ở module level cản trở khả năng viết Unit Test cô lập (Unit Test Isolation) vì khó mock sạch state giữa các ca test.
+* **Đề xuất Refactor:**
+  * Áp dụng Dependency Injection hoặc App State container (`app.state`).
+  * Chuyển sang mô hình Trì hoãn khởi tạo (Lazy Initialization): Chỉ khởi tạo các engine sau khi `main.py lifespan` thẩm định metadata thành công.
 
-Sau khi hoàn tất toàn bộ danh sách lỗi chi tiết trong `TH lỗi hard_BACKEND AI & ORCHESTRATION SERVICES.md`, quy trình Refactor sẽ được thực hiện theo 3 giai đoạn:
+---
+
+### 2.10. Vấn đề 12: Nghẽn Blocking I/O (`requests`) Trong FastAPI Asyncio & Tràn Connection Pool
+* **Hiện trạng bất hợp lý:**
+  * `ControllerMonitor` và `FlowManager` sử dụng thư viện đồng bộ `requests.Session()`.
+  * `requests.Session` có kích thước connection pool mặc định là 10 (`DEFAULT_POOLSIZE = 10`), nhưng trong `monitor.py#L771` lại mở `ThreadPoolExecutor(max_workers=min(len(switches), 16))` (lên tới 16 workers) để quét đồng thời các switch.
+  * Hậu quả: Khi 16 worker đồng loạt gửi request tới Ryu REST API, requests sẽ kích hoạt cảnh báo tràn pool (`Connection pool is full, discarding connection: 127.0.0.1`), buộc socket TCP phải đóng/mở lại liên tục. Đồng thời, việc gọi hàm I/O chặn trong môi trường async buộc FastAPI phải dùng `asyncio.to_thread`, gây tiêu tốn tài nguyên thread pool của server.
+* **Đề xuất Refactor:**
+  * Chuyển đổi toàn bộ client HTTP giao tiếp với Ryu sang thư viện bất đồng bộ chuẩn (`httpx.AsyncClient` hoặc `aiohttp.ClientSession`).
+  * Cấu hình tường minh connection pool: `httpx.Limits(max_connections=32, max_keepalive_connections=20)` để tối ưu hóa hiệu năng không chặn (Non-blocking I/O) của `asyncio`.
+
+---
+
+### 2.11. Vấn đề 13: Lạm Dụng `print()` Mộc & Thiếu Structured Logging Đồng Bộ
+* **Hiện trạng bất hợp lý:**
+  * Trong khi `main.py` và `websocket.py` đã chuẩn hóa logging theo tiêu chuẩn dự án, nhiều tệp cốt lõi như `backend_ai/api/routes.py`, `backend_ai/ai/predictor.py`, `controller/ryu_app.py` vẫn dùng hàng chục câu lệnh `print(...)` mộc.
+  * Hậu quả: Thông điệp log ra stdout không có timestamp chuẩn, không phân loại được log level (DEBUG, INFO, WARNING, ERROR), vi phạm Principle VIII.7 và gây khó khăn khi thu thập log vào các hệ thống giám sát tập trung (ELK, Grafana Loki).
+* **Đề xuất Refactor:**
+  * Thay thế toàn bộ `print()` bằng `logger.info()`, `logger.warning()`, `logger.error()` với format thống nhất đã được thiết lập tại `backend_ai/main.py#setup_logging`.
+
+---
+
+## 3. RỦI RO NẾU REFACTOR "NÓNG VỘI" (BIG-BANG REFACTOR)
+
+* **Phá vỡ các bài test hiện có (Contract Breakage):** Hệ thống đang có hơn **207 bài test** regression. Rất nhiều bài test đang mock trực tiếp vào `system_state`, `routes.py`, `ControllerMonitor`, hoặc test kịch bản bằng cách gọi `POST /api/network/telemetry`. Nếu thay đổi cấu trúc thư mục hoặc thay đổi API contract một cách đột ngột, hàng loạt test sẽ fail.
+* **Nguyên tắc vàng của Kỹ thuật phần mềm:** *Không bao giờ refactor lớn khi chưa đóng băng logic và chưa vượt qua toàn bộ các ca kiểm thử nghiệp vụ cốt lõi.*
+
+---
+
+## 4. KHUYẾN NGHỊ LỘ TRÌNH THỰC THI: "NÊN LÀM CÁI GÌ TRƯỚC, CÁI GÌ SAU?"
+
+Nên chia toàn bộ 13 vấn đề này thành **3 nhóm ưu tiên** để thực hiện an toàn mà không làm gãy hệ thống:
 
 ```
-[Giai đoạn 1: Chuẩn hóa API trên Ryu]
-  - Thêm endpoint tính toán metrics sạch tại ryu_app.py (/v1.0/telemetry/summary).
-  - Kiểm thử trực tiếp endpoint mới bằng curl và pytest.
+[NHÓM 1: LÀM NGAY ĐƯỢC (Quick Wins, Rủi ro = 0)]
+  │ 
+  ├──> Vấn đề 08: Xóa hàm trùng lặp invert_match_fields trong routes.py (Chỉ dùng hàm import từ flow_manager).
+  └──> Vấn đề 13: Chuẩn hóa toàn bộ print() sang logging có cấu trúc (routes.py, predictor.py).
 
-[Giai đoạn 2: Xóa bỏ mã thừa & Thống nhất luồng]
-  - Khai tử controller/client.py.
-  - Chuyển monitor.py và flow_manager.py vào backend_ai/adapters/sdn/.
-  - Thống nhất 100% việc nạp telemetry qua mô hình PULL.
+[NHÓM 2: ƯU TIÊN CAO TRONG BACKEND (Rủi ro trung bình, Giá trị kiến trúc rất lớn)]
+  │ 
+  ├──> Vấn đề 06 & 05: Tạo TelemetryService, di chuyển system_state & ryu_polling_loop từ routes.py sang.
+  ├──> Vấn đề 07: Thêm asyncio.Lock bảo vệ system_state, đổi các sync endpoint sang async def.
+  ├──> Vấn đề 10: Quy tụ nạp metadata và parse DPID về TopologyService (Xóa bỏ cache riêng ở monitor.py).
+  └──> Vấn đề 11: Áp dụng Lazy Initialization / App State cho policy_engine và predictor.
 
-[Giai đoạn 3: Bóc tách TelemetryService & Tinh gọn Router]
-  - Tạo backend_ai/services/telemetry_service.py.
-  - Tinh gọn routes.py và websocket.py thành các controller mỏng (Thin Controllers).
-  - Chạy lại toàn bộ regression test suite 113+ bài test để nghiệm thu.
+[NHÓM 3: REFACTOR TẦNG GIAO TIẾP VỚI CONTROLLER (Cần test thực tế với Mininet & Ryu)]
+  │ 
+  ├──> Vấn đề 02, 03 & 09: Khai tử controller/client.py, chuyển 100% sang mô hình PULL qua TelemetryService.
+  ├──> Vấn đề 12: Chuyển requests.Session sang httpx.AsyncClient trong monitor và flow_manager.
+  ├──> Vấn đề 01: Bổ sung background timer và API /v1.0/telemetry/summary trên ryu_app.py.
+  └──> Vấn đề 04: Đổi đường dẫn controller/monitor.py -> backend_ai/adapters/sdn/ (làm sau cùng).
 ```
+
+Sau khi hoàn tất mỗi nhóm, chạy lại toàn bộ regression test suite **207+ bài test** để nghiệm thu chất lượng hệ thống.
