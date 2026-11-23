@@ -511,16 +511,12 @@ class ControllerClient:
                 effective_bw = 0.0
                 bottleneck_dpid = None
             else:
-                # Tuyến đang hoạt động (path_id động):
-                # Thu thập các cổng thuộc tuyến từ path_links (hoặc từ profile tương ứng)
+                # Tuyến đang hoạt động: Gọi hàm đo băng thông tuyến chuẩn mực từ monitor
+                effective_bw = self.monitor.calculate_path_bandwidth(path_links)
+
+                # Xác định Nút cổ chai (Bottleneck Switch) từ % utilization của các cổng trên tuyến
                 target_ports = self._get_ports_for_active_path(active_path, path_links)
-
-                # Lọc lấy thông lượng và độ chiếm dụng (% utilization) của các cổng trên tuyến
-                path_port_bw = {p: port_bw_map.get(p, 0.0) for p in target_ports if p in port_bw_map}
                 path_port_util = {p: port_util_map.get(p, 0.0) for p in target_ports if p in port_util_map}
-
-                # Băng thông tức thời của tuyến là thông lượng lớn nhất đo được trên các liên kết thuộc tuyến
-                effective_bw = max(path_port_bw.values()) if path_port_bw else 0.0
 
                 # 3. Nút cổ chai (Bottleneck Switch): Cổng đạt % UTILIZATION CAO NHẤT trên tuyến
                 if path_port_util:

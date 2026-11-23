@@ -19,6 +19,7 @@ _DPID_BY_INT: Dict[str, tuple] = {}
 _DPID_BY_NAME: Dict[str, tuple] = {}
 _PORT_CAPACITY_MAP: Dict[str, float] = {}
 _LINK_DELAY_MAP: Dict[str, float] = {}
+_LINK_PORTS_MAP: Dict[str, List[str]] = {}
 _METADATA_LOADED: bool = False
 _LOADING_METADATA: bool = False
 
@@ -155,7 +156,7 @@ def _parse_delay_str(val: Any) -> float:
 
 def _load_dpid_metadata() -> None:
     """Tải và khởi tạo bảng tra cứu DPID, Port Capacity và Link Delay từ topology_metadata.json (chỉ tải 1 lần)."""
-    global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME, _PORT_CAPACITY_MAP, _LINK_DELAY_MAP, _METADATA_LOADED, _LOADING_METADATA
+    global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME, _PORT_CAPACITY_MAP, _LINK_DELAY_MAP, _LINK_PORTS_MAP, _METADATA_LOADED, _LOADING_METADATA
     if _METADATA_LOADED or _LOADING_METADATA:
         return
 
@@ -255,6 +256,22 @@ def _load_dpid_metadata() -> None:
                             _PORT_CAPACITY_MAP[f"{prefix}_{v_port}"] = bw
 
                         raw_delay = lk.get("delay")
+                        link_port_keys = [f"{name_u_clean}_{u_port}", f"{name_v_clean}_{v_port}"]
+                        if int_u > 0:
+                            link_port_keys.extend([f"{int_u}_{u_port}", f"s{int_u}_{u_port}"])
+                        if int_v > 0:
+                            link_port_keys.extend([f"{int_v}_{v_port}", f"s{int_v}_{v_port}"])
+
+                        for up in u_prefixes:
+                            for vp in v_prefixes:
+                                _LINK_PORTS_MAP[f"{up}-{vp}"] = link_port_keys
+                                _LINK_PORTS_MAP[f"{vp}-{up}"] = link_port_keys
+                                _LINK_PORTS_MAP[f"{up}:{u_port}-{vp}:{v_port}"] = link_port_keys
+                                _LINK_PORTS_MAP[f"{vp}:{v_port}-{up}:{u_port}"] = link_port_keys
+                        if int_u > 0 and int_v > 0:
+                            _LINK_PORTS_MAP[f"{min(int_u, int_v)}-{max(int_u, int_v)}"] = link_port_keys
+                            _LINK_PORTS_MAP[f"{max(int_u, int_v)}-{min(int_u, int_v)}"] = link_port_keys
+
                         if raw_delay is not None:
                             delay_ms = _parse_delay_str(raw_delay)
                             for up in u_prefixes:
@@ -1102,6 +1119,63 @@ class ControllerMonitor:
             if c and c in self.port_bandwidth_map:
                 return self.port_bandwidth_map[c]
         return 0.0
+
+    def calculate_path_bandwidth(self, path_links: Optional[List[str]]) -> float:
+        """
+        Tính toán lưu lượng (Mbps) thực tế đo được trên các liên kết thuộc một tuyến cụ thể (Path-Scoped Bandwidth).
+        Tuân thủ nghiêm ngặt:
+        - Principle VI (Scoped Bottleneck Measurement): Băng thông tuyến là thông lượng cực đại
+          giữa các cổng switch tham gia vào tuyến đó.
+        - Principle VIII (No Silent Fallbacks & No Mock Data): Trích xuất trực tiếp từ port_bandwidth_map thực tế.
+        - Principle XI (Topology-Agnostic): Tra cứu liên kết linh hoạt qua SSOT _LINK_PORTS_MAP.
+        Nếu không có path_links (mạng IDLE hoặc chưa có luồng), trả về 0.0 Mbps.
+        """
+        if not path_links:
+            return 0.0
+
+        _load_dpid_metadata()
+        target_ports: Set[str] = set()
+
+        for lk in path_links:
+            lk_str = str(lk).strip()
+            if lk_str.startswith("link_"):
+                lk_str = lk_str[5:].strip()
+
+            if lk_str in _LINK_PORTS_MAP:
+                target_ports.update(_LINK_PORTS_MAP[lk_str])
+                continue
+
+            u_raw, v_raw = "", ""
+            if "-" in lk_str:
+                parts = lk_str.split("-", 1)
+                u_raw = parts[0].split(":", 1)[0].strip()
+                v_raw = parts[1].split(":", 1)[0].strip()
+            elif "_" in lk_str:
+                parts = lk_str.split("_")
+                if len(parts) >= 2:
+                    u_raw = parts[0].split(":", 1)[0].strip()
+                    v_raw = parts[1].split(":", 1)[0].strip()
+
+            if u_raw and v_raw:
+                try:
+                    _, u_int, u_name = self._parse_dpid(u_raw)
+                    _, v_int, v_name = self._parse_dpid(v_raw)
+                    for ck in (
+                        f"{u_int}-{v_int}",
+                        f"{min(u_int, v_int)}-{max(u_int, v_int)}",
+                        f"{u_name.lower()}-{v_name.lower()}",
+                    ):
+                        if ck in _LINK_PORTS_MAP:
+                            target_ports.update(_LINK_PORTS_MAP[ck])
+                            break
+                except ValueError as e:
+                    logger.warning(f"[Telemetry Bandwidth Warning] Không thể phân giải DPID trong link '{lk}': {e}")
+
+        if not target_ports:
+            return 0.0
+
+        path_bws = [self.port_bandwidth_map[p] for p in target_ports if p in self.port_bandwidth_map]
+        return max(path_bws) if path_bws else 0.0
 
     def calculate_throughput_mbps(self, current_bytes: int) -> float:
         """Tính toán băng thông tức thời Throughput (Mbps)."""

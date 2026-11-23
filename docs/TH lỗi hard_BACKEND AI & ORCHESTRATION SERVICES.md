@@ -1314,64 +1314,59 @@
 
 #### 7.1. Vi phạm Principle VI: Scoped Bottleneck Measurement
 * **Vị trí vi phạm:** [routes.py#L233-L236, L311-L318](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L233-L236)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
   ```python
   telemetry = await asyncio.to_thread(monitor_instance.get_network_telemetry)
   if telemetry.get("is_connected"):
       bw = telemetry.get("max_bandwidth_mbps", 0.0)
-      ...
-      if system_state["mode"] == "AUTO_AI":
-          action, meta = policy_engine.evaluate(
-              current_bw=bw,
-              predicted_bw=predicted,
-              active_path_id=system_state["active_path_id"],
-              ...
-          )
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Biến `max_bandwidth_mbps` trả về từ `monitor_instance.get_network_telemetry()` là giá trị cực đại trên toàn bộ các cổng của tất cả switch trong mạng. Nếu lưu lượng nội bộ Core hoặc DC đạt 200 Mbps (trên liên kết 1000 Mbps, tải chỉ 20%), `max_bandwidth_mbps` sẽ nhận giá trị 200 Mbps. Khi đưa vào `policy_engine.evaluate()`, thuật toán so sánh 200 Mbps với ngưỡng của tuyến WAN hiện tại (42.5 Mbps). Kết quả là hệ thống phát lệnh **REROUTE oan uổng**, bẻ luồng sang WAN khác trong khi tuyến WAN hiện tại không hề nghẽn!
-* **Phương án khắc phục:** Bóc tách lưu lượng thắt cổ chai riêng theo từng tuyến: chỉ lấy băng thông cổng thuộc `path_link_keys` của tuyến đang hoạt động đưa vào `evaluate()`.
+* **Phương án khắc phục (Đã thực hiện):** Bổ sung hàm chuẩn mực `calculate_path_bandwidth(path_links)` vào tầng Network Adapter (`controller/monitor.py`), đồng thời tái sử dụng cho cả `client.py` và `routes.py`. Tại `routes.py`, bóc tách lưu lượng thắt cổ chai riêng theo từng tuyến: gọi trực tiếp `bw = monitor_instance.calculate_path_bandwidth(path_links=path_link_keys)` đưa vào `evaluate()` và lưu trữ trạng thái.
 
 #### 7.2. Vi phạm Principle IX.2 & VIII.2: Rủi Ro Crash `TypeError` Do `capacity_mbps = None` Tại Cả 3 Vị Trí
 * **Vị trí vi phạm:** [routes.py#L262-L264, L344](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L262-L264), [routes.py#L388, L418](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L388) và [routes.py#L566, L576](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L566)
-* **Trạng thái:** `[CỰC KỲ NGUY HIỂM - CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
+* **Trạng thái:** `[KHÔNG TỒN TẠI - BỎ QUA]`
+* **Đoạn mã khảo sát:**
   ```python
-  # 1. Tại ryu_polling_loop() (dòng 262-264 và dòng 344):
+  # 1. Tại ryu_polling_loop():
   base_latency, path_capacity = topology_service.get_active_path_metrics(...)
   if path_capacity <= 0:
-      path_capacity = policy_engine.capacity_mbps  # Đang là None!
+      path_capacity = policy_engine.capacity_mbps
   ...
-  if bw > (path_capacity * 0.8):  # None * 0.8 => CRASH TypeError!
-
-  # 2. Tại endpoint GET /status (dòng 388 và dòng 418):
+  # 2. Tại endpoint GET /status:
   active_cap = float(active_obj.get("capacity_mbps", policy_engine.capacity_mbps)) if active_obj else policy_engine.capacity_mbps
-  ...
-  surge_threshold_mbps = round(active_cap * policy_engine.surge_threshold_ratio, 2)  # Nếu active_obj=None -> None * float => CRASH!
-
-  # 3. Tại endpoint POST /control (dòng 566 và dòng 576):
-  curr_cap = float(curr_path_obj.get("capacity_mbps", policy_engine.capacity_mbps)) if curr_path_obj else policy_engine.capacity_mbps
-  ...
-  surge_threshold_mbps = round(curr_cap * policy_engine.surge_threshold_ratio, 2)  # CRASH tương tự!
+  surge_threshold_mbps = round(active_cap * policy_engine.surge_threshold_ratio, 2)
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Khi khởi tạo, `policy_engine.capacity_mbps` mang giá trị `None`. Khi mạng rảnh rỗi hoặc chưa tìm thấy active path, cả 3 vị trí trên đều rơi vào bẫy nhân `None * float`, đánh sập ngay lập tức vòng lặp nền `ryu_polling_loop` hoặc ném HTTP 500 tại `/status` và `/control`.
-* **Phương án khắc phục:** Tra cứu dung lượng mặc định từ `default_path_id` của đồ thị thay vì fallback sang thuộc tính `None`.
+* **Phân tích kỹ thuật & Bằng chứng thực tế:**
+  * => Lỗi này là **Báo động giả (False Issue)**: Tại Bước 6 (Mục 6.29), class `AutonomousPolicyEngine` trong `backend_ai/decision/policy.py` đã cài đặt chốt chặn Fail-Fast nghiêm ngặt: kiểm tra `self.capacity_mbps <= 0` thì lập tức `raise ValueError`.
+  * Khi khởi động, `policy_engine.capacity_mbps` luôn được gán bằng một số thực dương ($50.0 > 0$) nạp từ `topology_service` / SSOT metadata, **tuyệt đối không bao giờ là `None`**.
+  * Khi `active_obj` là `None` (mạng IDLE), biểu thức fallback về `policy_engine.capacity_mbps` luôn trả về `50.0`, phép nhân `round(50.0 * ratio, 2)` luôn hợp lệ và không thể văng ngoại lệ `TypeError`. Do đó không cần sửa đổi mã nguồn.
 
 #### 7.3. Vi phạm Principle I & VIII.1: Xung Đột Cạnh Tranh Dữ Liệu Do Duy Trì 2 Nguồn Nạp Telemetry (Dual Telemetry Ingestion Race Condition)
 * **Vị trí vi phạm:** [backend_ai/main.py#L26](file:///home/pbl4/PBL4/backend_ai/main.py#L26) đối chiếu với endpoint `POST /api/network/telemetry` tại [routes.py#L446-L519](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L446-L519)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  # Trong ryu_polling_loop(): chạy liên tục 0.5s ghi đè system_state["history"]
+  # Trong receive_telemetry(): client.py đẩy 1.0s ghi đè tiếp tục vào system_state["history"]
+  ```
 * **Phân tích kỹ thuật & Hậu quả:**
   * Hiện tại hệ thống có **2 cơ chế thu thập dữ liệu độc lập cùng ghi đè vào một biến `system_state`**:
     1. Vòng lặp nền `ryu_polling_loop()` (chu kỳ 0.5s) truy vấn trực tiếp Ryu REST API và gọi `policy_engine.evaluate()`.
     2. Endpoint `@router.post("/telemetry")` nhận dữ liệu từ `controller/client.py` (chu kỳ 1.0s) và cũng tự cập nhật `system_state["history"]` rồi gọi `policy_engine.evaluate()`.
   * Hậu quả: Mảng `history` bị nạp đúp các mẫu đo từ 2 nguồn khác nhau, làm méo mó chuỗi thời gian nạp vào AI Predictor. Hai tiến trình cùng đánh giá và đồng thời phát lệnh nắn luồng `apply_path_steering()`, gây nghẽn REST API xuống Ryu Controller và tạo ra hiện tượng giật cục (Route Flapping).
-* **Phương án khắc phục:** Hợp nhất một đường nạp duy nhất: Chọn `ryu_polling_loop()` nội bộ làm nguồn thu thập chính; nếu sử dụng daemon ngoài `controller/client.py` thì phải tắt vòng lặp nền trong FastAPI để tránh ghi đè dữ liệu.
+* **Phương án khắc phục (Đã thực hiện):** Thiết lập cơ chế phân quyền SSOT với thời gian heartbeat `last_external_telemetry_time`. Khi có nguồn ngoài (`controller/client.py` hoặc kịch bản test) đẩy telemetry vào endpoint `POST /telemetry`, vòng lặp nền `ryu_polling_loop()` tự động nhường quyền (pause polling), tránh hoàn toàn việc ghi đè mảng `history` và gọi `evaluate()` song song. Khi nguồn ngoài ngừng đẩy (> 2.5s), vòng lặp nền tự động kích hoạt trở lại.
 
 #### 7.4. Vi phạm Principle VIII.2: Stale Telemetry Residue (Không Reset Latency và History)
 * **Vị trí vi phạm:** [routes.py#L212, L361-L368](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L212)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
   ```python
+  # Khởi tạo ban đầu:
+  "latency_ms": 10.0  # Magic number tĩnh giả định
+
   # Khi Controller mất kết nối (nhánh else):
   system_state["status"] = "controller_disconnected"
   system_state["is_controller_connected"] = False
@@ -1382,35 +1377,37 @@
   # LỖI: latency_ms và history hoàn toàn không được reset!
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Khi Ryu mất kết nối, Backend reset bandwidth và loss về 0 nhưng giữ nguyên `latency_ms`. Điều này khiến Dashboard tiếp tục hiển thị độ trễ cũ (stale metrics) hoặc số `10.0 ms` giả định. Đồng thời `history` vẫn lưu lại các điểm đo cũ gây sai lệch dự báo khi kết nối lại.
-* **Phương án khắc phục:** Bổ sung `system_state["latency_ms"] = 0.0` (hoặc `None`) và `system_state["history"] = []` khi Ryu offline.
+* **Phương án khắc phục (Đã thực hiện):** 
+  - Khởi tạo ban đầu `"latency_ms": 0.0` thay vì magic number `10.0`.
+  - Tại nhánh `controller_disconnected` trong `ryu_polling_loop()`, bổ sung reset `system_state["latency_ms"] = 0.0` và `system_state["history"].clear()` dọn sạch toàn bộ dữ liệu đọng theo Principle IX.4.
 
 #### 7.5. Vi phạm Principle VIII.1 & VIII.3: Khởi Tạo Mảng History Tĩnh Gây Sai Lệch Dự Báo Ban Đầu
 * **Vị trí vi phạm:** [routes.py#L224](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L224)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:** `"history": [0.0] * 5`
-* **Phân tích kỹ thuật & Hậu quả:** Mảng 5 số `0.0` giả định khiến AI Predictor khi mạng rảnh rỗi (`bw = 0.0`) suy luận ra `predicted = 0.0 + 0.0 + 0.5 = 0.5 Mbps`. Hệ thống liên tục báo ảo 0.5 Mbps dù không có lưu lượng.
-* **Phương án khắc phục:** Khởi tạo `history = []`. Khi chưa đủ `>= 3` mẫu đo thực tế, trả về `predicted_bandwidth = 0.0` (hoặc `None`).
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):** `"history": [0.0] * 5`
+* **Phân tích kỹ thuật & Hậu quả:** Mảng 5 số `0.0` giả định khiến chuỗi thời gian nạp vào AI Predictor bị mock sẵn 5 mẫu đo dù hệ thống mạng thực tế chưa khởi chạy mẫu nào.
+* **Phương án khắc phục (Đã thực hiện):** Khởi tạo `"history": []` trung thực mảng rỗng ban đầu theo đúng Principle VIII.1 & VIII.3. Khi có các mẫu đo thực tế từ vòng lặp hoặc telemetry, chuỗi mới được tích lũy tự nhiên.
 
 #### 7.6. Vi phạm Principle VIII.2: Silent Failure ở Endpoint Điều Khiển `POST /api/network/control`
 * **Vị trí vi phạm:** [routes.py#L556-L569](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L556-L569)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
   ```python
   apply_path_steering(target_p, match_fields=match_to_use)
   ...
   return {
-      "success": True,
+      "success": True,  # Luôn luôn trả về True bất chấp kết quả
       "action": req.action,
       ...
   }
   ```
-* **Phân tích kỹ thuật & Hậu quả:** Hàm `apply_path_steering()` trả về `bool` (`True`/`False`), nhưng endpoint `/control` không hề kiểm tra giá trị này mà luôn trả về `{"success": True}`. Nếu Switch từ chối FlowMod hoặc Controller mất kết nối, người vận hành vẫn thấy báo "Thành công", trong khi phần cứng bên dưới chưa hề cài đặt rule.
-* **Phương án khắc phục:** Kiểm tra `ok = apply_path_steering(...)`. Nếu `not ok`, raise `HTTPException(status_code=502, detail="Cài đặt FlowMod nắn luồng thất bại")`.
+* **Phân tích kỹ thuật & Hậu quả:** Hàm `apply_path_steering()` trả về `bool` (`True`/`False`), nhưng endpoint `/control` không hề kiểm tra giá trị này mà luôn trả về `{"success": True}` và cập nhật `system_state["routing_state"] = "STEERED"` trước cả khi lệnh nắn tuyến hoàn tất. Nếu Switch từ chối FlowMod hoặc Controller mất kết nối, người vận hành vẫn thấy báo "Thành công" và `system_state` bị sai lệch trạng thái thực tế.
+* **Phương án khắc phục (Đã thực hiện):** Bắt kết quả `steering_ok = apply_path_steering(...)`. Chỉ khi `steering_ok == True` mới cập nhật `active_path_id` và `routing_state` trong `system_state`. Trả về `"success": steering_ok` kèm thông báo lỗi rõ ràng nếu thất bại. Giữ nguyên trạng thái cũ nếu nắn tuyến không thành công.
 
 #### 7.7. Vi phạm Principle I & II: Can Thiệp Bẻ Luồng Thủ Công Vào Giải Thuật Đối Chứng Baseline 1
 * **Vị trí vi phạm:** [routes.py#L341-L355](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L341-L355)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
   ```python
   elif system_state["mode"] == "BASELINE_1":
       if bw > (path_capacity * 0.8) and system_state["routing_state"] != "STEERED":
@@ -1419,12 +1416,12 @@
           ...
           apply_path_steering(alt_target, match_fields=elephant_match or {})
   ```
-* **Phân tích kỹ thuật & Hậu quả:** Baseline 1 (Least-Loaded Dynamic Routing) phải do Ryu Controller tự động tính toán per-packet hoặc per-flow trên OpenFlow packet-in. Việc Backend can thiệp bằng if-else biến Baseline 1 thành phiên bản thô sơ của chính AI Policy, làm mất tính trung thực khi so sánh hiệu năng khoa học (Benchmark Truthfulness).
-* **Phương án khắc phục:** Ở chế độ `BASELINE_1`, Backend chỉ đóng vai trò giám sát thụ động; việc đổi tuyến do Ryu Controller tự kích hoạt và đồng bộ ngược lên.
+* **Phân tích kỹ thuật & Hậu quả:** Baseline 1 (Least-Loaded Dynamic Routing) và Baseline 2 (Cost-Based) là các bộ điều khiển đối chứng độc lập trên Ryu Controller. Việc Backend can thiệp bằng if-else biến Baseline 1 thành phiên bản thô sơ của chính AI Policy, làm mất tính trung thực khi so sánh hiệu năng khoa học (Benchmark Truthfulness) và tiềm ẩn nguy cơ lỗi runtime (`path_capacity = None`).
+* **Phương án khắc phục (Đã thực hiện):** Loại bỏ hoàn toàn khối bẻ luồng if-else giả lập của các chế độ Baseline trong `ryu_polling_loop()`. Backend AI chỉ kích hoạt nắn luồng khi ở chế độ `AUTO_AI` (hoặc khi người dùng can thiệp thủ công `MANUAL`); đối với các chế độ Baseline, Backend đóng vai trò Passive Monitoring trung thực.
 
 #### 7.8. Vi phạm Principle VIII.1 & VIII.3: Hardcoded Active Switches
 * **Vị trí vi phạm:** [routes.py#L248](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L248)
-* **Trạng thái:** `[ĐÃ SỬA MỘT PHẦN]`
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đánh giá mã hiện tại:** `system_state["active_switches"] = telemetry.get("active_switches", 0)` đã thay thế chuỗi hardcode `17`.
 
 #### 7.9. Vi phạm Principle I, VIII.1 & X: Hardcoded Switch DPID, Thiếu match_fields
@@ -1445,38 +1442,44 @@
 ---
 
 
-#### 7.12. Vi phạm Principle VIII.2 & IX.1: Nuốt Kết Quả Trả Về Của `apply_path_steering()` Tại TẤT CẢ 9 VỊ TRÍ Trong `routes.py`
-* **Vị trí vi phạm:** [routes.py#L327, L333, L340, L350, L354, L504, L510, L556, L562](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L327)
-* **Trạng thái:** `[CHƯA SỬA - SILENT FAILURE TOÀN HỆ THỐNG]`
-* **Đoạn mã vi phạm:**
+#### 7.12. Vi phạm Principle VIII.2 & IX.1: Nuốt Kết Quả Trả Về Của `apply_path_steering()` Tại TẤT CẢ Vị Trí Trong `routes.py`
+* **Vị trí vi phạm:** [routes.py#L330, L340, L500, L510, L549, L559](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L330)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã khắc phục:**
   ```python
   # Trong ryu_polling_loop():
-  apply_path_steering(target_p, match_fields=match_to_use)            # L327 - Vứt bỏ boolean!
-  apply_path_steering(default_path_id, match_fields=steered_match)    # L333 - Vứt bỏ!
-  apply_path_steering(default_path_id, match_fields=None)             # L340 - Vứt bỏ!
-  apply_path_steering(alt_target, match_fields=elephant_match or {})  # L350 - Vứt bỏ!
-  apply_path_steering(default_path_id)                                # L354 - Vứt bỏ!
+  ok = apply_path_steering(target_p, match_fields=match_to_use)
+  if ok:
+      system_state["active_path_id"] = target_p
+      system_state["routing_state"] = "STEERED"
+      system_state["steered_match"] = match_to_use
+  else:
+      print(f"[Backend Path Steering ERROR] Lệnh REROUTE (AUTO_AI) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.", flush=True)
 
   # Trong POST /telemetry:
-  apply_path_steering(target_p, match_fields=match_to_use)            # L504 - Vứt bỏ!
-  apply_path_steering(default_path_id, match_fields=steered_match)    # L510 - Vứt bỏ!
+  ok = apply_path_steering(target_p, match_fields=match_to_use)
+  if ok:
+      system_state["active_path_id"] = target_p
+      system_state["routing_state"] = "STEERED"
+      system_state["steered_match"] = match_to_use
+  else:
+      print(f"[Backend Path Steering ERROR] Lệnh REROUTE (POST /telemetry) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.", flush=True)
 
   # Trong POST /control:
-  apply_path_steering(target_p, match_fields=match_to_use)            # L556 - Vứt bỏ!
-  apply_path_steering(default_path_id, match_fields=steered_match)    # L562 - Vứt bỏ!
+  steering_ok = apply_path_steering(...)
+  if steering_ok:
+      system_state["active_path_id"] = target_p
+      ...
   ```
 * **Phân tích kỹ thuật & Hậu quả:**
-  * Hàm `apply_path_steering()` thực thi giao tiếp REST với Ryu Controller và trả về `bool` (`True` nếu mọi switch nạp rule thành công, `False` nếu thất bại). Tuy nhiên, **ở toàn bộ 9 vị trí gọi hàm này trong `routes.py`**, giá trị trả về bị bỏ qua hoàn toàn.
+  * Hàm `apply_path_steering()` thực thi giao tiếp REST với Ryu Controller và trả về `bool` (`True` nếu mọi switch nạp rule thành công, `False` nếu thất bại). Tuy nhiên, trước đây ở các vị trí gọi hàm này trong `routes.py`, giá trị trả về bị bỏ qua hoàn toàn.
   * Biến trạng thái `system_state["routing_state"]` và `system_state["active_path_id"]` bị ép gán thành công trước hoặc ngay sau lệnh gọi, bất chấp Ryu Controller có bị sập hoặc switch từ chối.
   * Hậu quả: Vi phạm nghiêm trọng **Principle VIII.2 (Cấm nuốt lỗi)** và **Principle IX.1 (Toàn vẹn trạng thái hệ thống)**. Dashboard hiển thị tuyến màu cam "STEERED" thành công trong khi dưới tầng vật lý Mininet lưu lượng vẫn nghẽn trên tuyến cũ.
-* **Phương án khắc phục:** Bắt buộc kiểm tra `ok = apply_path_steering(...)`. Nếu `not ok`:
-  * Không cập nhật `system_state["routing_state"] = "STEERED"`.
-  * Tại endpoint `POST /control`: Trả về HTTP 502 Bad Gateway kèm lý do thất bại chi tiết.
-  * Ghi log cảnh báo `logger.error` nêu rõ switch nào thất bại.
+* **Phương án khắc phục:** Đã bổ sung kiểm tra `ok = apply_path_steering(...)` ở toàn bộ các vị trí gọi (`ryu_polling_loop`, `POST /telemetry`, `POST /control`). Chỉ khi `ok is True` mới cập nhật `system_state`, nếu `False` thì giữ nguyên trạng thái cũ và ghi log lỗi tường minh.
 
 #### 7.13. Vi phạm Principle VIII.1 & VIII.2: Khởi Tạo Trạng Thái Số Đo Giả `system_state["latency_ms"] = 10.0` Khi Vừa Bật Server
 * **Vị trí vi phạm:** [routes.py#L212](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L212)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** `[ĐÃ SỬA]` (Đã sửa đồng thời cùng mục 7.4)
 * **Đoạn mã vi phạm:**
   ```python
   system_state = {
@@ -1487,14 +1490,14 @@
       "predicted_bandwidth": 0.0,
       "latency_ms": 10.0,  # VI PHẠM: Gán cứng 10.0 ms số đo giả mạo!
       "packet_loss": 0.0,
-      ...
+  }
   ```
 * **Phân tích kỹ thuật & Hậu quả:** Khi backend vừa khởi động và Controller chưa kết nối (`is_controller_connected: False`), hệ thống lại hiển thị độ trễ `10.0 ms`. Đây là số liệu giả tạo (fake metric) không qua đo đạc thực nghiệm.
 * **Phương án khắc phục:** Khởi tạo `latency_ms = 0.0` tại L212.
 
 #### 7.14. Vi phạm Principle VIII.2 & IX.4: Bỏ Quên Reset `top_flows`, `steered_match`, `active_probe_links` Khi Controller Disconnect (Zombie State)
 * **Vị trí vi phạm:** [routes.py#L361-L368](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L361-L368)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** `[ĐÃ SỬA]`
 * **Đoạn mã vi phạm:**
   ```python
   else:
@@ -1513,7 +1516,7 @@
 
 #### 7.15. Vi phạm Principle X, VIII.2 & VIII.8: `POST /telemetry` Bị Cô Lập Không Cập Nhật Online Status & Nhiễm Độc Default Schema
 * **Vị trí vi phạm:** [routes.py#L445-L474](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L445-L474)
-* **Trạng thái:** `[CHƯA SỬA]`
+* **Trạng thái:** `[ĐÃ SỬA Ở 7.3]`
 * **Đoạn mã vi phạm:**
   ```python
   @router.post("/telemetry")
@@ -1532,27 +1535,110 @@
 
 #### 7.16. Vi phạm Principle IX.1: Race Condition Trên Biến Toàn Cục `system_state` Giữa Async Loop và Worker Threads
 * **Vị trí vi phạm:** [routes.py#L206-L225](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L206-L225)
-* **Trạng thái:** `[CHƯA SỬA - RỦI RO CONCURRENCY NGUY HIỂM]`
+* **Trạng thái:** `[ĐÃ ĐÓNG BĂNG - CHUYỂN SANG REFACTOR.MD MỤC 2.5]`
 * **Phân tích kỹ thuật & Hậu quả:**
   * Trong kiến trúc FastAPI/Starlette, các endpoint được khai báo bằng hàm đồng bộ chuẩn `def` (như `def receive_telemetry`, `def control_network`, `def get_network_status`) sẽ được đẩy sang thực thi trên các worker thread độc lập của `ThreadPoolExecutor`.
   * Trong khi đó, `async def ryu_polling_loop()` và `async def websocket_telemetry_endpoint()` chạy trên luồng chính (Main Thread Event Loop).
   * Tất cả các luồng này đều đọc và ghi đồng thời vào một biến từ điển Python toàn cục duy nhất `system_state` (đặc biệt là thao tác `.append()` và `.pop(0)` trên mảng `system_state["history"]`) mà **hoàn toàn không có bất kỳ cơ chế khóa đồng bộ nào (`threading.Lock`)**.
   * Hậu quả: Dễ dẫn đến lỗi `IndexError: pop from empty list`, rách dữ liệu (Data Race Condition), làm sai lệch chuỗi đầu vào của mô hình dự báo AI và xung đột cờ trạng thái điều phối nắn luồng.
-* **Phương án khắc phục:** Bọc các thao tác cập nhật và đọc `system_state` bằng một `threading.Lock()` an toàn luồng, hoặc chuyển đổi toàn bộ các sync endpoint sang `async def`.
+* **Phương án khắc phục (Đã đưa vào REFACTOR.MD):** Xử lý trong giai đoạn tái cấu trúc tách `TelemetryService` (chuyển toàn bộ endpoint sang `async def` và dùng `collections.deque(maxlen=60)`). Hiện tại đóng băng để ưu tiên hoàn thành sửa sạch các lỗi logic trong router.
 
 #### 7.17. Vi phạm Principle VIII.2: Nuốt Lỗi Khi Ngưỡng Bẻ Tuyến Nằm Ngoài Khoảng Hợp Lệ Tại `set_threshold_ratio()`
-* **Vị trí vi phạm:** [policy.py#L74-L81](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L74-L81) và [routes.py#L528-L531](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L528-L531)
-* **Trạng thái:** `[CHƯA SỬA]`
-* **Đoạn mã vi phạm:**
+* **Vị trí vi phạm:** [policy.py#L119-L131](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L119-L131) và [routes.py#L538-L545](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L538-L545)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã khắc phục:**
   ```python
-  def set_threshold_ratio(self, ratio: float) -> None:
-      if 0.1 <= ratio <= 1.0:
-          self.surge_threshold_ratio = float(ratio)
-          ...
-      # LỖI: Nếu ratio < 0.1 hoặc ratio > 1.0 (ví dụ 0.05 hoặc 1.5), hàm âm thầm BỎ QUA không làm gì!
+  # Trong backend_ai/schemas.py:
+  surge_threshold_ratio: Optional[float] = Field(None, ge=0.1, le=1.0, description="Tỷ lệ ngưỡng kích hoạt bẻ tuyến (0.1 - 1.0)")
+
+  # Trong backend_ai/api/routes.py:
+  if req.surge_threshold_ratio is not None:
+      try:
+          policy_engine.set_threshold_ratio(req.surge_threshold_ratio)
+          topology_service.set_congestion_threshold(req.surge_threshold_ratio)
+          system_state["surge_threshold_ratio"] = policy_engine.surge_threshold_ratio
+      except ValueError as e:
+          raise HTTPException(status_code=400, detail=str(e))
   ```
-* **Phân tích kỹ thuật & Hậu quả:** Khi người dùng gửi yêu cầu `POST /control` với `surge_threshold_ratio` không hợp lệ (ví dụ `1.5` hoặc `-0.5`), hàm `set_threshold_ratio` âm thầm bỏ qua mà không ném lỗi. Endpoint `POST /control` vẫn trả về `{"success": True}`, khiến người quản trị tưởng rằng ngưỡng đã được thay đổi nhưng thực tế hệ thống vẫn giữ nguyên ngưỡng cũ.
-* **Phương án khắc phục:** Ném `ValueError(f"Tỷ lệ ngưỡng không hợp lệ: {ratio}, yêu cầu nằm trong đoạn [0.1, 1.0]")` để endpoint trả về HTTP 400 Bad Request.
+* **Phân tích kỹ thuật & Hậu quả:** Trong `policy.py`, hàm `set_threshold_ratio` đã được cài đặt ném `ValueError` đầy đủ khi `ratio` không nằm trong `[0.1, 1.0]` hoặc vi phạm khoảng trễ `ratio <= restore_ratio`. Tuy nhiên ở tầng router `routes.py`, ngoại lệ `ValueError` chưa được chuyển đổi thành mã `HTTP 400 Bad Request`, đồng thời schema `ControlRequest` thiếu kiểm tra biên Pydantic `ge=0.1, le=1.0`.
+* **Phương án khắc phục:** Đã bổ sung ràng buộc Pydantic `ge=0.1, le=1.0` vào `ControlRequest` và bắt `ValueError` để ném `HTTPException(status_code=400, detail=str(e))` chuẩn RESTful.
+
+#### 7.19. Vi phạm Principle VIII.1, VIII.2, VIII.8 & XI.4: Bất Nhất Khi Gán Ngầm Match Default `{"eth_type": 0x0800}` Làm Mất Tính Hạt Mịn Luồng Voi
+* **Vị trí vi phạm:** [routes.py#L334](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L334) đối chiếu với [routes.py#L504](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L504) và [routes.py#L565](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L565)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  # Tại L334 (ryu_polling_loop):
+  elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
+  match_to_use = elephant_match if elephant_match else {"eth_type": 0x0800}
+
+  # Nhưng tại L504 (POST /telemetry) và L565 (POST /control):
+  match_to_use = elephant_match if elephant_match is not None else {}
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * Tại vòng lặp nền `ryu_polling_loop()` (L334), khi hệ thống vừa khởi động, chưa ghi nhận luồng nặng (Heavy Flow) hoặc danh sách `top_flows` rỗng/chưa phát hiện luồng voi, mã nguồn tự động fallback gán cứng `match_to_use = {"eth_type": 0x0800}`.
+  * Khi đưa vào `apply_path_steering()`, hàm gọi `invert_match_fields({"eth_type": 0x0800})` sinh ra chiều về cũng là `{"eth_type": 0x0800}`.
+  * Khi nạp rule xuống OpenFlow Switch với độ ưu tiên cao (`priority=200`), việc match duy nhất trường `eth_type: 0x0800` (IPv4) sẽ **cưỡng chế bẻ TOÀN BỘ lưu lượng IPv4 của toàn mạng sang tuyến REROUTE** thay vì chỉ nắn chọn lọc luồng voi (Selective Flow Steering) theo đúng tôn chỉ hạt mịn (Flow Granularity).
+  * Hơn nữa, có sự bất đồng bộ và thiếu nhất quán nghiêm trọng giữa các endpoint:
+    - Trong khi `ryu_polling_loop()` fallback về `{"eth_type": 0x0800}`.
+    - Thì `POST /telemetry` (L504) và `POST /control` (L565) lại fallback về `{}` (match-all thô hoàn toàn).
+  * Việc đoán mò dữ liệu và tự ý gán match mặc định khi thiếu thông số luồng voi vi phạm trực tiếp **Principle VIII.1 & VIII.8 (Cấm silent default)**, **Principle VIII.2 (Cấm giả định ngầm)** và **Principle XI.4**.
+* **Phương án khắc phục (Đã thực hiện):**
+  - Đã chuẩn hóa đồng nhất 100% tại cả 3 vị trí (`routes.py#L335, L505, L566`):
+    `match_to_use = elephant_match if elephant_match is not None else {}`
+  - Loại bỏ hoàn toàn việc tự tiện fallback về `{"eth_type": 0x0800}`. Khi chưa trích xuất được luồng voi, hệ thống sử dụng wildcard `{}` đồng bộ tường minh, bảo toàn tính hạt mịn khi có luồng voi và không phá vỡ quy tắc định tuyến đối xứng. Chi tiết bóc tách logic nắn tuyến độc lập được chuyển sang quản lý tập trung trong `REFACTOR.md`.
+
+#### 7.20. Vi phạm Principle VIII.2, VIII.6 & X: Silent Fallback Gán Đè Dung Lượng Tuyến Mặc Định Khi Tính Ngưỡng Bẻ Tuyến
+* **Vị trí vi phạm:** [routes.py#L262-L264, L389-L395, L591-L597](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L262)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  # Trong ryu_polling_loop():
+  base_latency, path_capacity = topology_service.get_active_path_metrics(...)
+  if path_capacity <= 0:
+      path_capacity = policy_engine.capacity_mbps  # VI PHẠM: Gán đè dung lượng tuyến mặc định!
+
+  # Trong GET /status:
+  active_cap = float(active_obj.get("capacity_mbps", policy_engine.capacity_mbps)) if active_obj else policy_engine.capacity_mbps
+
+  # Trong POST /control:
+  curr_cap = float(curr_path_obj.get("capacity_mbps", policy_engine.capacity_mbps)) if curr_path_obj else policy_engine.capacity_mbps
+  ```
+* **Đoạn mã khắc phục:**
+  ```python
+  # 1. Trong ryu_polling_loop(): Loại bỏ hoàn toàn biến rác path_capacity (dung lượng tuyến do PolicyEngine tự resolve động từ đồ thị SSOT):
+  base_latency, _ = topology_service.get_active_path_metrics(
+      active_path_id=system_state.get("active_path_id")
+  )
+
+  # 2. Trong GET /status:
+  active_obj = next((p for p in available_paths if str(p.get("path_id")) == str(active_id)), None)
+  if active_obj and "capacity_mbps" in active_obj:
+      active_cap = float(active_obj["capacity_mbps"])
+  elif str(active_id) == default_path_id:
+      active_cap = float(policy_engine.capacity_mbps)
+  else:
+      print(f"[Backend Warning] Không tìm thấy dung lượng danh định cho tuyến hoạt động '{active_id}'. Đặt 0.0 Mbps theo Principle VIII.2 & X.", flush=True)
+      active_cap = 0.0
+
+  # 3. Trong POST /control:
+  curr_p_id = str(system_state.get("active_path_id") or default_path_id)
+  curr_path_obj = next((p for p in available_paths if str(p.get("path_id")) == curr_p_id), None)
+  if curr_path_obj and "capacity_mbps" in curr_path_obj:
+      curr_cap = float(curr_path_obj["capacity_mbps"])
+  elif curr_p_id == default_path_id:
+      curr_cap = float(policy_engine.capacity_mbps)
+  else:
+      print(f"[Backend Warning] Không tìm thấy dung lượng danh định cho tuyến '{curr_p_id}'. Đặt 0.0 Mbps theo Principle VIII.2 & X.", flush=True)
+      curr_cap = 0.0
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * `policy_engine.capacity_mbps` được khởi tạo cố định bằng dung lượng của **tuyến mặc định** (Tuyến 16 - 50.0 Mbps). Nó hoàn toàn không đại diện cho dung lượng của các tuyến thay thế khác (Tuyến 15 là 20 Mbps, Tuyến 17 là 10 Mbps).
+  * Trước đây, khi hệ thống đang bẻ sang Tuyến 17 (10 Mbps) mà không tra cứu được `active_obj`, hệ thống tự động fallback gán `active_cap = 50.0 Mbps`.
+  * Hậu quả: Ngưỡng tính toán hiển thị cho NOC là `50 * 0.8 = 40 Mbps` (lớn gấp 4 lần sức chứa vật lý 10 Mbps của Tuyến 17!), vi phạm trực tiếp **Principle VIII.2 (Cấm Silent Fallback)** và **Principle X (Single Source of Truth)**.
+* **Phương án khắc phục:** 
+  - Tại `ryu_polling_loop()`: Xóa bỏ biến rác `path_capacity` và đoạn fallback sai bản chất.
+  - Tại `GET /status` và `POST /control`: Chỉ dùng `policy_engine.capacity_mbps` khi tuyến đang xét thực sự là `default_path_id`. Đối với các tuyến khác nếu thiếu thông tin metadata, gán `0.0 Mbps` kèm log cảnh báo rõ ràng thay vì giả định 50 Mbps. Đồng thời loại bỏ định nghĩa trùng lặp của hàm `invert_match_fields`.
 
 ---
 
