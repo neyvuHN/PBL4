@@ -68,53 +68,6 @@ def extract_elephant_flow_match(top_flows: list) -> Optional[Dict[str, Any]]:
                 print(f"[Backend Path Steering Warning] Không thể ép kiểu dst_port '{dst_port}' cho UDP: {e}")
     return match
 
-
-def invert_match_fields(match: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """
-    Đảo ngược các trường match 5-tuple (src <-> dst) phục vụ luồng chiều về (Return Traffic).
-    Đảm bảo định tuyến đối xứng hai chiều (Full Symmetric Bidirectional Routing),
-    triệt tiêu hoàn toàn rủi ro Asymmetric Routing theo Nguyên tắc XI.
-    Nếu match là None: trả về None.
-    Nếu match là {} (match-all coarse steering): chiều về cũng là {} tương ứng.
-    """
-    if match is None:
-        return None
-    if not match:
-        return {}
-    rev = dict(match)
-    if "ipv4_src" in match and "ipv4_dst" in match:
-        rev["ipv4_src"] = match["ipv4_dst"]
-        rev["ipv4_dst"] = match["ipv4_src"]
-    elif "ipv4_src" in match:
-        rev["ipv4_dst"] = match["ipv4_src"]
-        del rev["ipv4_src"]
-    elif "ipv4_dst" in match:
-        rev["ipv4_src"] = match["ipv4_dst"]
-        del rev["ipv4_dst"]
-
-    if "tcp_src" in match and "tcp_dst" in match:
-        rev["tcp_src"] = match["tcp_dst"]
-        rev["tcp_dst"] = match["tcp_src"]
-    elif "tcp_dst" in match:
-        rev["tcp_src"] = match["tcp_dst"]
-        del rev["tcp_dst"]
-    elif "tcp_src" in match:
-        rev["tcp_dst"] = match["tcp_src"]
-        del rev["tcp_src"]
-
-    if "udp_src" in match and "udp_dst" in match:
-        rev["udp_src"] = match["udp_dst"]
-        rev["udp_dst"] = match["udp_src"]
-    elif "udp_dst" in match:
-        rev["udp_src"] = match["udp_dst"]
-        del rev["udp_dst"]
-    elif "udp_src" in match:
-        rev["udp_dst"] = match["udp_src"]
-        del rev["udp_src"]
-
-    return rev
-
-
 def apply_path_steering(
     target_path_id: str,
     match_fields: Optional[Dict[str, Any]] = None,
