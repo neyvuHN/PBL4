@@ -20,9 +20,9 @@ from backend_ai.schemas import (
 from backend_ai.ai.predictor import predictor_instance
 from backend_ai.decision.policy import policy_engine
 from backend_ai.services.topology_service import topology_service
-from controller.monitor import ControllerMonitor
+from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
 from typing import Optional, Dict, Any, List
-from controller.flow_manager import FlowManager, invert_match_fields
+from backend_ai.adapters.sdn.flow_manager import FlowManager, invert_match_fields
 from network.config import TELEMETRY_POLL_INTERVAL_SEC
 
 router = APIRouter(prefix="/api/network", tags=["Network Telemetry & Control"])

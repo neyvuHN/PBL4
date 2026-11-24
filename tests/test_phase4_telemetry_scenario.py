@@ -19,7 +19,7 @@ parent_dir = os.path.abspath(os.path.join(current_dir, ".."))
 if parent_dir not in sys.path:
     sys.path.insert(0, parent_dir)
 
-from controller.monitor import ControllerMonitor
+from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
 from backend_ai.services.topology_service import TopologyService, topology_service
 from backend_ai.api.routes import receive_telemetry, system_state
 from backend_ai.schemas import TelemetryData

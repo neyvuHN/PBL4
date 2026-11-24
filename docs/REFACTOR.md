@@ -142,7 +142,7 @@ flowchart TD
 | **BƯỚC 1** | **Trùng lặp định nghĩa hàm `invert_match_fields` (Code Duplication)** | DƯ THỪA MÃ | `backend_ai/api/routes.py`, `controller/flow_manager.py` | Người 2 |
 | **BƯỚC 2** | **Xung đột 2 nguồn nạp Telemetry & Khai tử `client.py` thừa** (DONE) | RỦI RO CAO | `backend_ai/api/routes.py`, `controller/client.py` | Người 1 & Người 2 |
 | **BƯỚC 3** | **Bất đồng nhất thuật toán Cost-Based giữa Backend và Controller** | CRITICAL (MATH) | `backend_ai/decision/policy.py`, `controller/routing/cost_based.py` | Người 1 & Người 2 |
-| **BƯỚC 4** | **Nhập nhằng ranh giới thư mục `controller/` & Thêm Retry** | PHÂN TẦNG | `controller/monitor.py`, `flow_manager.py` | Người 1 |
+| **BƯỚC 4** | **Nhập nhằng ranh giới thư mục `controller/` & Thêm Retry** (DONE) | PHÂN TẦNG | `controller/monitor.py`, `flow_manager.py` | Người 1 |
 | **BƯỚC 5** | **Thiếu `TelemetryService` tập trung & Data Race trên `system_state`** | CONCURRENCY | `backend_ai/services/`, `backend_ai/api/routes.py` | Người 2 |
 | **BƯỚC 6** | **Tầng API Router (`routes.py`) ôm đồm quá nhiều trách nhiệm (Fat Router)** | VI PHẠM SRP | `backend_ai/api/routes.py`, `backend_ai/main.py` | Người 2 |
 | **BƯỚC 7** | **Thiếu API đo đạc bậc cao giữa Ryu Controller & Backend AI** | KIẾN TRÚC CAO | `controller/ryu_app.py`, `controller/monitor.py` | Người 1 |
@@ -234,7 +234,7 @@ flowchart TD
 
 ---
 
-### BƯỚC 4: Chuẩn Hóa Ranh Giới Thư Mục `controller/` & Thêm Cơ Chế Retry cho Adapters
+### BƯỚC 4: Chuẩn Hóa Ranh Giới Thư Mục `controller/` & Thêm Cơ Chế Retry cho Adapters (DONE)
 * **Vị trí ảnh hưởng:** `controller/monitor.py`, `controller/flow_manager.py`.
 * **Hiện trạng bất hợp lý:**
   * Thư mục `controller/` hiện đang chứa lẫn lộn mã của 2 tiến trình chạy độc lập:
@@ -264,6 +264,9 @@ flowchart TD
        __all__ = ["FlowManager", "invert_match_fields"]
        ```
   5. Thư mục `controller/` chỉ giữ lại duy nhất mã nguồn của ứng dụng Ryu Controller (`ryu_app.py`, `routing/`).
+  > [!NOTE] **Lý do giữ Shim tạm thời & Lịch trình xóa vĩnh viễn:**
+  > - Hai tệp Shim này đóng vai trò là "cầu nối chuyển tiếp an toàn" (Strangler Fig Pattern) để tiến trình Ryu Controller (`ryu_app.py`, `routing/base.py` cần `_parse_dpid`) và 207 Unit Tests không bị gãy chéo `ImportError`.
+  > - **Lịch trình xóa bỏ triệt để:** Hai tệp Shim này sẽ được **xóa sổ vĩnh viễn tại BƯỚC 8**, sau khi `_parse_dpid` và metadata cache được quy tụ về một nơi duy nhất.
 * **Thứ tự thực hiện:** **BƯỚC 4**.
 * **Phụ thuộc & Ảnh hưởng tới bên nào:**
   * *Phụ thuộc trước:* Sau Bước 2 và 3.
@@ -374,6 +377,10 @@ flowchart TD
 * **Cần làm gì cụ thể:**
   1. Triệt tiêu toàn bộ các hàm load metadata và dict cache module tự chế trong `monitor.py` và `client.py`.
   2. Toàn bộ việc parse, chuẩn hóa DPID và tra cứu thuộc tính cổng/liên kết đều ủy quyền trực tiếp cho `TopologyService` hoặc một module SSOT cấu hình duy nhất.
+  3. **Khai tử và xóa vĩnh viễn 2 tệp Shim tại `controller/` (Hoàn tất dọn dẹp Bước 4):**
+     - Đưa hàm `_parse_dpid` thành module tiện ích mạng chung (hoặc nằm tại `network/` / `controller/utils.py` để Ryu Controller không bị phụ thuộc ngược vào `backend_ai`).
+     - Cập nhật dứt điểm các câu lệnh import và target `@patch` trong toàn bộ test suite.
+     - **Xóa sổ hoàn toàn** 2 tệp Shim: `controller/monitor.py` và `controller/flow_manager.py`. Trả lại thư mục `controller/` 100% tinh khiết chỉ chứa mã nguồn của Ryu Control Plane.
 * **Thứ tự thực hiện:** **BƯỚC 8** (Làm song hành hoặc ngay sau khi dọn luồng client).
 * **Phụ thuộc & Ảnh hưởng tới bên nào:**
   * *Phụ thuộc trước:* Bước 2 (Khai tử client.py), Bước 4 (Chuyển adapter).

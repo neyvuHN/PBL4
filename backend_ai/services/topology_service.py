@@ -8,7 +8,7 @@ import os
 import json
 import time
 from typing import Dict, Any, List, Optional, Tuple
-from controller.monitor import ControllerMonitor
+from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
 from backend_ai.utils.topology_validator import parse_switch_dpid
 
 
