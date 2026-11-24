@@ -18,6 +18,7 @@ Tuân thủ nghiêm ngặt Hiến pháp dự án (.specify/memory/constitution.m
 
 from typing import List, Optional, Any, Tuple, Dict
 from controller.routing.base import BaseRoutingStrategy
+from backend_ai.decision.cost_math import compute_multi_objective_cost
 
 
 class CostBasedRoutingStrategy(BaseRoutingStrategy):
@@ -139,18 +140,19 @@ class CostBasedRoutingStrategy(BaseRoutingStrategy):
 
         accumulated_loss = 1.0 - success_prob
 
-        # Chuẩn hóa các đại lượng về miền [0.0, 1.0]
-        # Băng thông U_p: nếu vượt 100%, util > 1.0 sẽ bị phạt chi phí rất cao
-        norm_u = max_util
-
-        # Độ trễ D_p: chuẩn hóa theo ref_delay toàn mạng (Topology-Agnostic)
+        # Chuẩn hóa độ trễ theo tham chiếu SLA (Topology-Agnostic SSOT)
         denom_delay = ref_delay if (ref_delay is not None and ref_delay > 0) else self.get_topology_ref_delay(context)
-        norm_d = (total_delay_ms / denom_delay) if denom_delay > 0 else 0.0
 
-        # Tỷ lệ rớt gói L_p: đã nằm trong [0.0, 1.0]
-        norm_l = accumulated_loss
-
-        total_cost = (self.alpha * norm_u) + (self.beta * norm_d) + (self.gamma * norm_l)
+        # Tính tổng chi phí liên hợp qua Core Math SSOT
+        total_cost = compute_multi_objective_cost(
+            utilization=max_util,
+            delay_ms=total_delay_ms,
+            loss_ratio=accumulated_loss,
+            alpha=self.alpha,
+            beta=self.beta,
+            gamma=self.gamma,
+            sla_max_delay_ms=denom_delay
+        )
         return total_cost, max_util, total_delay_ms, accumulated_loss
 
     def calculate_path(self, src_dpid: int, dst_dpid: int, context: Any) -> Optional[List[int]]:

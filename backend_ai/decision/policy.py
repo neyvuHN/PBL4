@@ -26,6 +26,7 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from backend_ai.services.topology_service import topology_service
+from backend_ai.decision.cost_math import compute_multi_objective_cost
 
 logger = logging.getLogger("backend_ai.decision.policy")
 
@@ -150,11 +151,8 @@ class AutonomousPolicyEngine:
 
         # 1. Thành phần tải U_p (Utilization ước tính khi dồn luồng sang tuyến này)
         raw_util = max(0.0, traffic_demand_mbps / cap)
-        # Áp dụng hệ số phạt quá tải (Overload Penalty Factor) khi traffic_demand > cap:
-        # Không dùng min(1.0) làm phẳng để tránh chọn nhầm tuyến dung lượng thấp gây nghẽn nghiêm trọng (khắc phục Mục 6.11)
-        utilization = raw_util if raw_util <= 1.0 else (1.0 + (raw_util - 1.0) * 5.0)
 
-        # 2. Thành phần trễ chuẩn hóa D'_p (ưu tiên latency_ms từ live_metrics nếu có, ngược lại dùng base_delay_ms)
+        # 2. Thành phần trễ (ưu tiên latency_ms từ live_metrics nếu có, ngược lại dùng base_delay_ms)
         if "path_id" not in candidate or not str(candidate["path_id"]).strip():
             raise KeyError(
                 "[PolicyEngine ERROR] Candidate path thiếu trường bắt buộc 'path_id' hoặc 'path_id' rỗng! (Principle X.2 & VIII.8)"
@@ -178,18 +176,22 @@ class AutonomousPolicyEngine:
             if live_latency > 0:
                 effective_delay = live_latency
 
-        raw_norm_delay = max(0.0, effective_delay / self.sla_max_delay_ms)
-        # Áp dụng hệ số phạt khi vượt trần SLA (khắc phục Mục 6.30: không dùng min(1.0) làm phẳng để phân biệt độ suy thoái trễ)
-        norm_delay = raw_norm_delay if raw_norm_delay <= 1.0 else (1.0 + (raw_norm_delay - 1.0) * 2.0)
-
-        # 3. Thành phần mất gói L_p (từ live probe telemetry nếu có, hỗ trợ đa hình kiểu key)
+        # 3. Thành phần mất gói L_p (từ live probe telemetry nếu có, quy đổi về [0.0, 1.0])
         loss_pct = 0.0
         if metric_entry:
             loss_pct = float(metric_entry.get("loss_pct", 0.0))
-        norm_loss = min(1.0, max(0.0, loss_pct / 100.0))
+        loss_ratio = max(0.0, min(1.0, loss_pct / 100.0))
 
-        cost = (self.alpha * utilization) + (self.beta * norm_delay) + (self.gamma * norm_loss)
-        return round(cost, 4)
+        # Tính toán chi phí liên hợp qua Core Math SSOT (ITU-T G.114 D_SLA)
+        return compute_multi_objective_cost(
+            utilization=raw_util,
+            delay_ms=effective_delay,
+            loss_ratio=loss_ratio,
+            alpha=self.alpha,
+            beta=self.beta,
+            gamma=self.gamma,
+            sla_max_delay_ms=self.sla_max_delay_ms
+        )
 
     def evaluate(
         self,

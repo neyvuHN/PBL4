@@ -80,14 +80,14 @@
     "baseline2_cost_based": {
       "path": [
         12,
-        17,
+        15,
         7
       ],
-      "bottleneck_util_pct": 0.0,
-      "effective_throughput_mbps": 10.0,
-      "loss_pct": 33.33,
-      "rtt_ms": 60.0,
-      "ospf_cost": 200,
+      "bottleneck_util_pct": 10.0,
+      "effective_throughput_mbps": 15.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 44.44,
+      "ospf_cost": 100,
       "cost_p": 0.12
     }
   },
@@ -172,14 +172,14 @@
     "baseline2_cost_based": {
       "path": [
         12,
-        17,
+        15,
         7
       ],
-      "bottleneck_util_pct": 0.0,
+      "bottleneck_util_pct": 10.0,
       "effective_throughput_mbps": 10.0,
       "loss_pct": 0.0,
-      "rtt_ms": 60.0,
-      "ospf_cost": 200,
+      "rtt_ms": 44.44,
+      "ospf_cost": 100,
       "cost_p": 0.12
     }
   },

@@ -67,11 +67,11 @@ Các chỉ số kỹ thuật trong báo cáo được trích xuất trực tiế
 
 | Chỉ Số Đánh Giá | Baseline 0 (Static Dijkstra) | Baseline 1 (Least-Loaded) | Baseline Cost-Based (Proposed) |
 | :--- | :---: | :---: | :---: |
-| **Tuyến được chọn** | `[12, 16, 7]` | `[12, 17, 7]` | `[12, 17, 7]` |
-| **Tải nút thắt nền** | `96.0%` | `0.0%` | `0.0%` |
-| **Tỷ lệ mất gói (Loss)** | **`20.63%`** | **`33.33%`** | **`33.33%`** |
-| **Độ trễ RTT (Queueing)** | `500.0 ms` | `60.0 ms` | `60.0 ms` |
-| **Thông lượng hữu ích** | `11.91 Mbps` | `10.0 Mbps` | `10.0 Mbps` |
+| **Tuyến được chọn** | `[12, 16, 7]` | `[12, 17, 7]` | `[12, 15, 7]` |
+| **Tải nút thắt nền** | `96.0%` | `0.0%` | `10.0%` |
+| **Tỷ lệ mất gói (Loss)** | **`20.63%`** | **`33.33%`** | **`0.0%`** |
+| **Độ trễ RTT (Queueing)** | `500.0 ms` | `60.0 ms` | `44.44 ms` |
+| **Thông lượng hữu ích** | `11.91 Mbps` | `10.0 Mbps` | `15.0 Mbps` |
 | **Hàm chi phí Cost(p)** | `0.424` | `0.12` | `0.12` |
 
 > #### 💡 Nhận Xét Chi Tiết & Cơ Chế Khắc Phục:
@@ -113,10 +113,10 @@ Các chỉ số kỹ thuật trong báo cáo được trích xuất trực tiế
 
 | Chỉ Số Đánh Giá | Baseline 0 (Static Dijkstra) | Baseline 1 (Least-Loaded) | Baseline Cost-Based (Proposed) |
 | :--- | :---: | :---: | :---: |
-| **Tuyến được chọn** | `[12, 16, 7]` | `[12, 17, 7]` | `[12, 17, 7]` |
-| **Tải nút thắt nền** | `20.0%` | `0.0%` | `0.0%` |
+| **Tuyến được chọn** | `[12, 16, 7]` | `[12, 17, 7]` | `[12, 15, 7]` |
+| **Tải nút thắt nền** | `20.0%` | `0.0%` | `10.0%` |
 | **Tỷ lệ mất gói (Loss)** | **`15.0%`** | **`0.0%`** | **`0.0%`** |
-| **Độ trễ RTT (Queueing)** | `25.0 ms` | `60.0 ms` | `60.0 ms` |
+| **Độ trễ RTT (Queueing)** | `25.0 ms` | `60.0 ms` | `44.44 ms` |
 | **Thông lượng hữu ích** | `8.5 Mbps` | `10.0 Mbps` | `10.0 Mbps` |
 | **Hàm chi phí Cost(p)** | `0.18` | `0.12` | `0.12` |
 

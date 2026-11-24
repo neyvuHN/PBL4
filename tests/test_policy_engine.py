@@ -460,15 +460,22 @@ class TestAutonomousPolicyEngine(unittest.TestCase):
             AutonomousPolicyEngine(capacity_mbps=-20.0)
 
     def test_30_norm_delay_over_sla_penalty(self):
-        """Độ trễ vượt trần SLA không bị cắt cụt min(1.0) mà áp dụng hệ số phạt phân biệt suy thoái (Mục 6.30)."""
-        cand_mild = {"path_id": "15", "capacity_mbps": 50.0, "base_delay_ms": 120.0}  # 120ms vượt nhẹ SLA 100ms
-        cand_severe = {"path_id": "17", "capacity_mbps": 50.0, "base_delay_ms": 500.0}  # 500ms nghẽn bufferbloat sâu
+        """Độ trễ chuẩn hóa D_p tuân thủ chuẩn ITU-T G.114: min(1.0, Delay / D_SLA)."""
+        # Với engine.sla_max_delay_ms = 100.0, alpha=0.5, beta=0.3, gamma=0.2
+        # cand_within: delay 50ms <= SLA 100ms -> D_p = 0.5 -> cost = 0.5*(10/50) + 0.3*(0.5) = 0.1 + 0.15 = 0.25
+        # cand_at_sla: delay 100ms == SLA 100ms -> D_p = 1.0 -> cost = 0.1 + 0.3 = 0.40
+        # cand_over_sla: delay 150ms > SLA 100ms -> D_p = min(1.0, 1.5) = 1.0 -> cost = 0.40
+        cand_within = {"path_id": "12", "capacity_mbps": 50.0, "base_delay_ms": 50.0}
+        cand_at_sla = {"path_id": "15", "capacity_mbps": 50.0, "base_delay_ms": 100.0}
+        cand_over_sla = {"path_id": "17", "capacity_mbps": 50.0, "base_delay_ms": 150.0}
 
-        cost_mild = self.engine.calculate_path_cost(cand_mild, traffic_demand_mbps=10.0)
-        cost_severe = self.engine.calculate_path_cost(cand_severe, traffic_demand_mbps=10.0)
+        cost_within = self.engine.calculate_path_cost(cand_within, traffic_demand_mbps=10.0)
+        cost_at_sla = self.engine.calculate_path_cost(cand_at_sla, traffic_demand_mbps=10.0)
+        cost_over_sla = self.engine.calculate_path_cost(cand_over_sla, traffic_demand_mbps=10.0)
 
-        # Tuyến 500ms phải có cost lớn hơn rõ rệt so với tuyến 120ms (thay vì bị cào bằng nếu dùng min(1.0))
-        self.assertGreater(cost_severe, cost_mild)
+        self.assertLess(cost_within, cost_at_sla)
+        self.assertEqual(cost_at_sla, 0.40)
+        self.assertEqual(cost_over_sla, 0.40)
 
     def test_31_evaluate_rejects_negative_bandwidth(self):
         """evaluate() phải ném ValueError khi current_bw hoặc predicted_bw âm (Mục 6.31)."""
