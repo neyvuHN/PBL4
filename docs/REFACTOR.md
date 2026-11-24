@@ -361,7 +361,7 @@ flowchart TD
 
 ---
 
-### BƯỚC 7: Nâng Cấp API Đo Đạc Bậc Cao Tại Ryu Controller (High-Level Telemetry API Gap)
+### BƯỚC 7: Nâng Cấp API Đo Đạc Bậc Cao Tại Ryu Controller (High-Level Telemetry API Gap) (DONE)
 * **Vị trí ảnh hưởng:** `controller/ryu_app.py`, `backend_ai/adapters/sdn/controller_monitor.py`.
 * **Hiện trạng bất hợp lý:**
   * Ryu Controller (`ryu_app.py`) hiện chỉ cung cấp các API OpenFlow chuẩn trả về bytes thô tích lũy từ lúc bật switch (`rx_bytes`, `tx_bytes` qua `/stats/port/<dpid>`).
@@ -407,7 +407,7 @@ flowchart TD
 
 ---
 
-### BƯỚC 9: Trì Hoãn Khởi Tạo Singleton (Lazy Initialization) & App State
+### BƯỚC 9: Trì Hoãn Khởi Tạo Singleton (Lazy Initialization) & App State (DONE)
 * **Vị trí ảnh hưởng:** `backend_ai/api/routes.py`, `backend_ai/decision/policy.py`, `backend_ai/ai/predictor.py`, `backend_ai/main.py`.
 * **Hiện trạng bất hợp lý (Vấn đề 11):**
   * Trong `routes.py`, `policy.py`, `predictor.py`, các biến singleton cốt lõi được khởi tạo ngay lúc module được nạp (`import` time):

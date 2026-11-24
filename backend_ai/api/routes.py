@@ -28,9 +28,35 @@ from network.config import TELEMETRY_POLL_INTERVAL_SEC
 
 router = APIRouter(prefix="/api/network", tags=["Network Telemetry & Control"])
 
-monitor_instance = ControllerMonitor()
-flow_manager_instance = FlowManager()
-topology_service.monitor = monitor_instance
+
+def get_monitor_instance() -> ControllerMonitor:
+    """Truy xuất dynamic singleton ControllerMonitor qua TelemetryService (Bước 9)."""
+    return telemetry_service.monitor
+
+
+def get_flow_manager_instance() -> FlowManager:
+    """Truy xuất dynamic singleton FlowManager qua TelemetryService (Bước 9)."""
+    return telemetry_service.flow_manager
+
+
+# Proxy tương thích ngược phục vụ các import cũ
+class _LazyShimProxy:
+    def __init__(self, getter):
+        self._getter = getter
+
+    def __getattr__(self, name):
+        return getattr(self._getter(), name)
+
+    def __setattr__(self, name, value):
+        if name == "_getter":
+            super().__setattr__(name, value)
+        else:
+            setattr(self._getter(), name, value)
+
+
+monitor_instance = _LazyShimProxy(get_monitor_instance)
+flow_manager_instance = _LazyShimProxy(get_flow_manager_instance)
+topology_service.monitor = telemetry_service.monitor
 
 
 def extract_elephant_flow_match(top_flows: list) -> Optional[Dict[str, Any]]:
@@ -109,7 +135,7 @@ def apply_path_steering(
 
         all_ok = True
         for dp in all_dpids:
-            ok = flow_manager_instance.delete_reroute_path(
+            ok = get_flow_manager_instance().delete_reroute_path(
                 dpid=dp,
                 match_fields=None,
                 priority=200
@@ -137,7 +163,7 @@ def apply_path_steering(
 
         fwd_match = match_fields if match_fields is not None else {}
         rev_match = invert_match_fields(fwd_match)
-        all_ok = flow_manager_instance.reroute_symmetric_path(
+        all_ok = get_flow_manager_instance().reroute_symmetric_path(
             forward_rules=forward_rules,
             reverse_rules=reverse_rules,
             match_fields=fwd_match,
@@ -418,11 +444,11 @@ async def control_network(req: ControlRequest):
 @router.get("/port-events", response_model=list[PortStatusEvent])
 async def get_port_status_events():
     """Lấy danh sách các sự kiện thay đổi trạng thái cổng và đứt cáp (OFPT_PORT_STATUS)."""
-    return await asyncio.to_thread(monitor_instance.get_port_events)
+    return await asyncio.to_thread(get_monitor_instance().get_port_events)
 
 
 @router.get("/probe/metrics", response_model=ActiveProbeReport)
 async def get_active_probe_metrics():
     """Lấy dữ liệu giám sát chủ động RTT và Packet Loss trên từng liên kết (Active Probing Engine)."""
-    return await asyncio.to_thread(monitor_instance.get_active_probe_metrics)
+    return await asyncio.to_thread(get_monitor_instance().get_active_probe_metrics)
 

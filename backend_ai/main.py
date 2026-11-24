@@ -16,6 +16,7 @@ from backend_ai.api.routes import router as telemetry_router, ryu_polling_loop
 from backend_ai.api.websocket import router as ws_router
 from backend_ai.services.topology_service import topology_service
 from backend_ai.services.telemetry_service import telemetry_service
+from backend_ai.ai.predictor import predictor_instance
 from backend_ai.decision.policy import policy_engine
 from backend_ai.utils.topology_validator import validate_topology_metadata
 from network.config import (
@@ -146,7 +147,13 @@ async def lifespan(app: FastAPI):
         logger.error(error_msg)
         raise RuntimeError(error_msg)
 
-    # Tái thiết lập Policy Engine để loại bỏ stale threshold / capacity cache nếu đã bị eager access lúc import (Principle IX.1 & X)
+    # Khởi tạo App State container (Bước 9: Dependency Injection & State Management)
+    app.state.topology_service = topology_service
+    app.state.telemetry_service = telemetry_service
+    app.state.policy_engine = policy_engine
+    app.state.predictor_instance = predictor_instance
+
+    # Tái thiết lập Policy Engine để đảm bảo nạp đúng metadata vừa được thẩm định (Principle IX.1 & X)
     policy_engine.reload()
 
     logger.info(f"Topology metadata đã được thẩm định và đồng bộ thành công vào TopologyService & PolicyEngine từ {metadata_path}")

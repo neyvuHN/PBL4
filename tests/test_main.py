@@ -259,6 +259,23 @@ class TestMainLifespan(unittest.IsolatedAsyncioTestCase):
         sig = inspect.signature(root)
         self.assertNotEqual(sig.return_annotation, inspect.Signature.empty)
 
+    async def test_app_state_and_lazy_singletons_initialization(self):
+        """Bước 9: Kiểm tra lifespan gán đúng các core services vào app.state và lazy proxies hoạt động trơn tru."""
+        with patch("backend_ai.main.ryu_polling_loop") as mock_loop:
+            async def dummy_polling(shutdown_event=None):
+                pass
+            mock_loop.side_effect = dummy_polling
+
+            async with lifespan(app):
+                self.assertTrue(hasattr(app.state, "topology_service"))
+                self.assertTrue(hasattr(app.state, "telemetry_service"))
+                self.assertTrue(hasattr(app.state, "policy_engine"))
+                self.assertTrue(hasattr(app.state, "predictor_instance"))
+                # Kiểm tra lazy proxy của predictor_instance
+                from backend_ai.ai.predictor import predictor_instance, get_prediction_service
+                self.assertIsNotNone(predictor_instance.predict([10.0, 20.0]))
+                self.assertIsNotNone(get_prediction_service())
+
 
 if __name__ == "__main__":
     unittest.main()

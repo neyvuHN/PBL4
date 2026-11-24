@@ -12,6 +12,7 @@ import os
 import sys
 import time
 import logging
+import threading
 from typing import List, Dict, Any, Optional
 
 logger = logging.getLogger("backend_ai.ai.predictor")
@@ -115,8 +116,53 @@ class TrafficPredictor:
         }
 
 
-# Singleton predictor instance
-predictor_instance = TrafficPredictor()
+class _LazyPredictorProxy:
+    """Proxy lười (Lazy Singleton Proxy) trì hoãn khởi tạo TrafficPredictor cho tới khi được truy cập thực tế (Bước 9)."""
+
+    def __init__(self) -> None:
+        self.__dict__["_instance"] = None
+        self.__dict__["_lock"] = threading.Lock()
+
+    def _get_instance(self) -> TrafficPredictor:
+        if self.__dict__["_instance"] is None:
+            with self.__dict__["_lock"]:
+                if self.__dict__["_instance"] is None:
+                    self.__dict__["_instance"] = TrafficPredictor()
+        return self.__dict__["_instance"]
+
+    def reload(self) -> TrafficPredictor:
+        """Tái thiết lập instance TrafficPredictor khi cần reset state."""
+        with self.__dict__["_lock"]:
+            self.__dict__["_instance"] = TrafficPredictor()
+            return self.__dict__["_instance"]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._get_instance(), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in ("_instance", "_lock") or name in dir(self.__class__):
+            self.__dict__[name] = value
+        else:
+            setattr(self._get_instance(), name, value)
+
+    def __delattr__(self, name: str) -> None:
+        if name in self.__dict__:
+            del self.__dict__[name]
+        else:
+            delattr(self._get_instance(), name)
+
+    def __repr__(self) -> str:
+        return f"<LazyPredictorProxy(initialized={self.__dict__['_instance'] is not None})>"
+
+
+# Lazy Singleton predictor instance
+predictor_instance = _LazyPredictorProxy()
+
+
+def get_prediction_service() -> TrafficPredictor:
+    """Hàm lấy singleton TrafficPredictor theo cơ chế Lazy Initialization."""
+    return predictor_instance._get_instance()
+
 
 # Architectural Aliases theo chuẩn REFACTOR.md (L294)
 PredictionService = TrafficPredictor
