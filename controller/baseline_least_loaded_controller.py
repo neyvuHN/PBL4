@@ -34,7 +34,7 @@ from ryu.lib import hub
 
 from controller.routing.least_loaded import LeastLoadedRoutingStrategy
 from controller.ryu_app import AutonomousSdnController, _normalize_dpid
-from controller.monitor import _parse_dpid
+from network.dpid_utils import parse_dpid as _parse_dpid
 
 logger = logging.getLogger("Baseline1LeastLoadedController")
 

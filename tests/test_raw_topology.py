@@ -5,7 +5,7 @@ Tests both fallback mode and mock live Ryu REST responses.
 
 import unittest
 from unittest.mock import patch, MagicMock
-from controller.monitor import ControllerMonitor
+from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
 
 
 class TestRawTopology(unittest.TestCase):

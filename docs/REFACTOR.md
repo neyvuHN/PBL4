@@ -201,7 +201,7 @@ flowchart TD
 
 ---
 
-### BƯỚC 3: Đồng Nhất Hóa Thuật Toán Cost-Based Giữa Backend và Controller (Math Divergence)
+### BƯỚC 3: Đồng Nhất Hóa Thuật Toán Cost-Based Giữa Backend và Controller (Math Divergence) (DONE)
 * **Vị trí ảnh hưởng:** `backend_ai/decision/policy.py#L133-L200` và `controller/routing/cost_based.py#L120-L160`.
 * **Hiện trạng bất hợp lý:**
   * Cả Backend (`policy.py`) và Controller (`cost_based.py`) đều triển khai thuật toán tính chi phí đường truyền đa mục tiêu:
@@ -380,7 +380,7 @@ flowchart TD
 
 ---
 
-### BƯỚC 8: Quy Tụ Nạp Metadata & Chuẩn Hóa DPID về `TopologyService` (SSOT/DRY)
+### BƯỚC 8: Quy Tụ Nạp Metadata & Chuẩn Hóa DPID về `TopologyService` / `network.dpid_utils` (SSOT/DRY) (DONE)
 * **Vị trí ảnh hưởng:** `controller/monitor.py#_load_dpid_metadata`, `backend_ai/services/topology_service.py`, `controller/client.py`.
 * **Hiện trạng bất hợp lý (Vấn đề 10):**
   * `topology_metadata.json` là Nguồn chân lý duy nhất (SSOT), nhưng hiện tại đang bị nạp và parse độc lập ở nhiều nơi khác nhau:
@@ -395,7 +395,12 @@ flowchart TD
      - Đưa hàm `_parse_dpid` thành module tiện ích mạng chung (hoặc nằm tại `network/` / `controller/utils.py` để Ryu Controller không bị phụ thuộc ngược vào `backend_ai`).
      - Cập nhật dứt điểm các câu lệnh import và target `@patch` trong toàn bộ test suite.
      - **Xóa sổ hoàn toàn** 2 tệp Shim: `controller/monitor.py` và `controller/flow_manager.py`. Trả lại thư mục `controller/` 100% tinh khiết chỉ chứa mã nguồn của Ryu Control Plane.
-* **Thứ tự thực hiện:** **BƯỚC 8** (Làm song hành hoặc ngay sau khi dọn luồng client).
+* **Kết quả đã xử lý thực tế:**
+  1. Tạo module trung lập `network/dpid_utils.py` làm SSOT chuẩn hóa DPID đa hình (`hex_16`, `int`, `short_name`) cho cả Ryu Control Plane và Backend AI, giải quyết triệt để nguy cơ phụ thuộc chéo.
+  2. Toàn bộ Ryu controllers (`ryu_app.py`, `baseline_least_loaded_controller.py`, `routing/base.py`) và backend adapters (`controller_monitor.py`) chuyển sang ủy quyền cho `network.dpid_utils.parse_dpid`.
+  3. Xóa sổ vĩnh viễn 2 tệp Shim tại `controller/` (`controller/monitor.py` và `controller/flow_manager.py`), trả lại thư mục `controller/` 100% tinh khiết cho Ryu Controller.
+  4. Cập nhật dứt điểm các import và target `@patch` trong test suite (`tests/test_flow_manager.py`, `tests/test_passive_monitoring.py`, `tests/test_raw_topology.py`, `tests/test_live_mininet_layer1.py`). Toàn bộ 207 test cases vượt qua thành công.
+* **Thứ tự thực hiện:** **BƯỚC 8** (DONE).
 * **Phụ thuộc & Ảnh hưởng tới bên nào:**
   * *Phụ thuộc trước:* Bước 2 (Khai tử client.py), Bước 4 (Chuyển adapter).
   * *Ảnh hưởng sau:* Đảm bảo tính nhất quán dữ liệu runtime 100%, xóa sạch stale cache.

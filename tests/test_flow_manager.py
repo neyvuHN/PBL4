@@ -9,7 +9,7 @@ Kiểm tra tính tuân thủ của FlowManager (Principle VIII.2, Principle IX, 
 
 import unittest
 from unittest.mock import patch, MagicMock
-from controller.flow_manager import FlowManager
+from backend_ai.adapters.sdn.flow_manager import FlowManager
 from backend_ai.api.routes import apply_path_steering, extract_elephant_flow_match
 
 TEST_DPID_A = "s12"
@@ -28,7 +28,7 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         self.assertFalse(success)
         self.assertIn("Thiếu match_fields", self.fm.last_status.get("error", ""))
 
-    @patch("controller.flow_manager.FlowManager.reroute_path")
+    @patch("backend_ai.adapters.sdn.flow_manager.FlowManager.reroute_path")
     def test_02b_reroute_symmetric_path(self, mock_reroute):
         """Principle XI.3 & Tiêu chí 4: Nắn tuyến đối xứng 2 chiều tự động đảo 5-tuple."""
         mock_reroute.return_value = True
@@ -102,7 +102,7 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         self.assertEqual(payload["cookie"], 100)
         self.assertEqual(payload["cookie_mask"], 0xFFFFFFFFFFFFFFFF)
 
-    @patch("controller.flow_manager.FlowManager.delete_reroute_path")
+    @patch("backend_ai.adapters.sdn.flow_manager.FlowManager.delete_reroute_path")
     def test_04_clear_all_reroute_flows(self, mock_delete):
         """Principle IX: Dọn sạch zombie state trên toàn bộ switch biên."""
         mock_delete.return_value = True
@@ -110,7 +110,7 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         self.assertTrue(success)
         self.assertEqual(mock_delete.call_count, 2)
 
-    @patch("controller.flow_manager.FlowManager.get_all_switches")
+    @patch("backend_ai.adapters.sdn.flow_manager.FlowManager.get_all_switches")
     def test_04b_clear_all_reroute_flows_fails_when_ryu_offline(self, mock_switches):
         """Principle IX.2: Không được trả về True khi Ryu Controller offline / không tìm thấy switch."""
         mock_switches.return_value = []
@@ -143,8 +143,8 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         self.assertEqual(match["ip_proto"], 6)
         self.assertEqual(match["tcp_dst"], 5001)
 
-    @patch("controller.flow_manager.FlowManager.reroute_path")
-    @patch("controller.flow_manager.FlowManager.delete_reroute_path")
+    @patch("backend_ai.adapters.sdn.flow_manager.FlowManager.reroute_path")
+    @patch("backend_ai.adapters.sdn.flow_manager.FlowManager.delete_reroute_path")
     def test_06_apply_path_steering_backup_and_primary(self, mock_delete, mock_reroute):
         """Kiểm tra điều phối đối xứng hai chiều REROUTE (tuyến ứng viên '17') và RESTORE (tuyến mặc định '16') trong routes.py."""
         mock_reroute.return_value = True

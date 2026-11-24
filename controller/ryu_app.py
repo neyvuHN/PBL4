@@ -36,7 +36,7 @@ from ryu.app.wsgi import ControllerBase, WSGIApplication, route, Response
 WSGI_AVAILABLE = True
 
 from controller.routing.dijkstra import DijkstraRoutingStrategy
-from controller.monitor import _parse_dpid
+from network.dpid_utils import parse_dpid as _parse_dpid
 
 def _normalize_dpid(dpid) -> int:
     """

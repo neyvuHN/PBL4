@@ -9,7 +9,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
 from typing import Dict, Any, Optional, List
-from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
+from network.dpid_utils import parse_dpid
 from network.config import RYU_REST_URL
 
 logger = logging.getLogger("FlowManager")
@@ -94,7 +94,7 @@ class FlowManager:
         if dpid is None:
             raise ValueError("DPID không được phép là None.")
 
-        _, dpid_int, sw_name = ControllerMonitor._parse_dpid(dpid)
+        _, dpid_int, sw_name = parse_dpid(dpid)
         if dpid_int <= 0:
             msg = f"DPID '{dpid}' không hợp lệ hoặc không tồn tại trong topology metadata (phân giải ra: {dpid_int})."
             logger.error(msg)

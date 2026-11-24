@@ -112,7 +112,7 @@ class TestLiveMininetLayer1(unittest.TestCase):
         if not self._is_ryu_running():
             self.skipTest("[SKIP] Cần Ryu Controller đang chạy để kiểm tra Flow Table.")
 
-        from controller.flow_manager import FlowManager
+        from backend_ai.adapters.sdn.flow_manager import FlowManager
         fm = FlowManager(ryu_base_url=RYU_REST_BASE)
 
         r = requests.get(f"{RYU_REST_BASE}/stats/switches", timeout=2.0)

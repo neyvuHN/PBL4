@@ -121,7 +121,7 @@ class BaseRoutingStrategy(ABC):
             val = metric_map.get(f"s{dpid}_{port_no}")
         if val is None:
             try:
-                from controller.monitor import _parse_dpid
+                from network.dpid_utils import parse_dpid as _parse_dpid
                 _, _, sw_name = _parse_dpid(dpid)
                 val = metric_map.get(f"{sw_name}_{port_no}")
             except Exception as e:

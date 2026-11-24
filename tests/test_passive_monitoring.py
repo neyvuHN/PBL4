@@ -7,7 +7,7 @@ và tính toán tỷ lệ mất gói tức thời không cumulative bias.
 import time
 import unittest
 from unittest.mock import MagicMock, patch
-from controller.monitor import ControllerMonitor
+from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
 
 
 class TestPassiveMonitoring(unittest.TestCase):
@@ -304,7 +304,7 @@ class TestPassiveMonitoring(unittest.TestCase):
         """Kiểm tra Principle IX.3 & XI: Tải metadata với định danh switch dạng chuỗi ('leaf1', 'spineA') không bị crash ValueError."""
         import json
         from unittest.mock import mock_open
-        import controller.monitor as mon
+        import network.dpid_utils as du
 
         mock_topo = {
             "devices": {
@@ -319,8 +319,8 @@ class TestPassiveMonitoring(unittest.TestCase):
 
         with patch("builtins.open", mock_open(read_data=json.dumps(mock_topo))):
             with patch("os.path.exists", return_value=True):
-                mon._METADATA_LOADED = False
-                mon._load_dpid_metadata()
+                du._METADATA_LOADED = False
+                du.load_dpid_metadata()
 
                 # Kiểm tra phân giải dung lượng cho switch dạng chuỗi
                 cap_link = self.monitor.get_port_capacity("leaf1", 2)
@@ -334,8 +334,8 @@ class TestPassiveMonitoring(unittest.TestCase):
                 self.assertEqual(cap_host, 1000.0)
 
                 # Reset lại metadata gốc của hệ thống để không làm ảnh hưởng các test khác
-                mon._METADATA_LOADED = False
-                mon._load_dpid_metadata()
+                du._METADATA_LOADED = False
+                du.load_dpid_metadata()
 
 
 if __name__ == "__main__":
