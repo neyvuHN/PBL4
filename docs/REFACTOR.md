@@ -140,7 +140,7 @@ flowchart TD
 | Thứ Tự Bước | Vấn Đề Giải Quyết | Mức Độ | Vị Trí Ảnh Hưởng | Người Phụ Trách (Nếu 2 người) |
 | :---: | :--- | :---: | :--- | :---: |
 | **BƯỚC 1** | **Trùng lặp định nghĩa hàm `invert_match_fields` (Code Duplication)** | DƯ THỪA MÃ | `backend_ai/api/routes.py`, `controller/flow_manager.py` | Người 2 |
-| **BƯỚC 2** | **Xung đột 2 nguồn nạp Telemetry & Khai tử `client.py` thừa** | RỦI RO CAO | `backend_ai/api/routes.py`, `controller/client.py` | Người 1 & Người 2 |
+| **BƯỚC 2** | **Xung đột 2 nguồn nạp Telemetry & Khai tử `client.py` thừa** (DONE) | RỦI RO CAO | `backend_ai/api/routes.py`, `controller/client.py` | Người 1 & Người 2 |
 | **BƯỚC 3** | **Bất đồng nhất thuật toán Cost-Based giữa Backend và Controller** | CRITICAL (MATH) | `backend_ai/decision/policy.py`, `controller/routing/cost_based.py` | Người 1 & Người 2 |
 | **BƯỚC 4** | **Nhập nhằng ranh giới thư mục `controller/` & Thêm Retry** | PHÂN TẦNG | `controller/monitor.py`, `flow_manager.py` | Người 1 |
 | **BƯỚC 5** | **Thiếu `TelemetryService` tập trung & Data Race trên `system_state`** | CONCURRENCY | `backend_ai/services/`, `backend_ai/api/routes.py` | Người 2 |
@@ -174,7 +174,7 @@ flowchart TD
 
 ---
 
-### BƯỚC 2: Thống Nhất Luồng Nạp PULL, Khai Tử `client.py` & Chuẩn Hóa `POST /telemetry`
+### BƯỚC 2: Thống Nhất Luồng Nạp PULL, Khai Tử `client.py` & Chuẩn Hóa `POST /telemetry` (DONE)
 * **Vị trí ảnh hưởng:** `controller/client.py`, `backend_ai/api/routes.py#L240-L245`, `backend_ai/api/routes.py#L489-L520`, `Makefile#L31,#L84`, `tests/test_phase4_telemetry_scenario.py`.
 * **Hiện trạng bất hợp lý:**
   * Có 2 cơ chế thu thập dữ liệu độc lập cùng ghi đè vào một biến toàn cục `system_state`:
@@ -187,9 +187,9 @@ flowchart TD
   1. **Hấp thụ 2 logic khác biệt hữu ích của `client.py` (Không tạo file riêng thừa thãi):**
      - **Logic xác định Switch cổ chai (`bottleneck_dpid`):** Đẩy vào `ControllerMonitor` (`monitor.py`). Thêm hàm `get_bottleneck_switch(path_links)` quét cổng có `% util` cao nhất trên tuyến từ `port_utilization_map` đã có sẵn.
      - **Logic nhận diện mạng rảnh rỗi (`IDLE`):** Đẩy vào `TelemetryService` (`telemetry_service.py`). Khi không có active routes hoặc `current_bandwidth == 0.0`, tự động gán `active_path_id = "IDLE"`.
-  2. **Xóa bỏ hoàn toàn tiến trình `controller/client.py`**: Di chuyển vào `backup/client.py` (hoặc lưu trữ kiểm thử) và cập nhật `tests/test_phase4_telemetry_scenario.py` sang kiểm thử trực tiếp `TelemetryService` hoặc mock endpoint; loại bỏ target `make client` trong `Makefile`.
+  2. **Xóa bỏ hoàn toàn tiến trình `controller/client.py`**: Di chuyển vào `backup/client.py` (hoặc lưu trữ kiểm thử) và cập nhật `tests/test_phase4_telemetry_scenario.py` sang kiểm thử trực tiếp logic tính toán của `TopologyService` và `ControllerMonitor` trên cấu hình đồ thị mạng thật (Tuyệt đối không dùng mock data, tuân thủ nghiêm ngặt Principle VIII); loại bỏ target `make client` trong `Makefile`.
   3. **Thống nhất 100% mô hình PULL duy nhất**: Trong `routes.py#L240-L245`, xóa bỏ biến `last_external_telemetry_time` và đoạn rẽ nhánh `await asyncio.sleep(0.5); continue`. Vòng lặp `ryu_polling_loop` chạy liên tục, nhịp nhàng 0.5s.
-  4. **Chuẩn hóa endpoint `POST /telemetry`**: Giữ lại endpoint này cho mục đích chạy Mock Unit Test trong môi trường CI/CD (khi không bật Mininet/Ryu). Khi nhận dữ liệu test hợp lệ, tự động cập nhật:
+  4. **Chuẩn hóa endpoint `POST /telemetry`**: Đóng vai trò là cổng tiếp nhận telemetry chuẩn hóa từ các agent/probe đo đạc ngoại vi (External Telemetry Probe Ingestion). Khi tiếp nhận dữ liệu telemetry hợp lệ từ bên ngoài, tự động cập nhật:
      ```python
      system_state["status"] = "online"
      system_state["is_controller_connected"] = True

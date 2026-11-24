@@ -28,7 +28,6 @@ help:
 	@echo "   make ryu-stp      : Chạy Ryu Controller (kèm STP chống loop)"
 	@echo "   make topo         : Khởi chạy Mininet Topology cơ bản (sudo)"
 	@echo "   make backend      : Khởi chạy FastAPI Backend Server"
-	@echo "   make client       : Khởi chạy Telemetry Client đọc số liệu Ryu"
 	@echo "   make frontend     : Khởi chạy Next.js Web NOC Dashboard"
 	@echo "   make clean-all    : Dọn dẹp toàn bộ Mininet, Ryu, iPerf & giải phóng cổng"
 	@echo "=================================================================="
@@ -98,9 +97,6 @@ topo:
 
 backend:
 	uv run $(PYTHON) -m backend_ai.main
-
-client:
-	uv run $(PYTHON) -m controller.client
 
 frontend:
 	cd frontend && npm run dev

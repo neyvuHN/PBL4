@@ -1120,18 +1120,13 @@ class ControllerMonitor:
                 return self.port_bandwidth_map[c]
         return 0.0
 
-    def calculate_path_bandwidth(self, path_links: Optional[List[str]]) -> float:
+    def _resolve_ports_for_path_links(self, path_links: Optional[List[str]]) -> Set[str]:
         """
-        Tính toán lưu lượng (Mbps) thực tế đo được trên các liên kết thuộc một tuyến cụ thể (Path-Scoped Bandwidth).
-        Tuân thủ nghiêm ngặt:
-        - Principle VI (Scoped Bottleneck Measurement): Băng thông tuyến là thông lượng cực đại
-          giữa các cổng switch tham gia vào tuyến đó.
-        - Principle VIII (No Silent Fallbacks & No Mock Data): Trích xuất trực tiếp từ port_bandwidth_map thực tế.
-        - Principle XI (Topology-Agnostic): Tra cứu liên kết linh hoạt qua SSOT _LINK_PORTS_MAP.
-        Nếu không có path_links (mạng IDLE hoặc chưa có luồng), trả về 0.0 Mbps.
+        Trích xuất tập hợp các định danh cổng switch (port keys) thuộc danh sách liên kết.
+        Tra cứu hoàn toàn từ Single Source of Truth _LINK_PORTS_MAP (Zero Hardcoding).
         """
         if not path_links:
-            return 0.0
+            return set()
 
         _load_dpid_metadata()
         target_ports: Set[str] = set()
@@ -1169,13 +1164,57 @@ class ControllerMonitor:
                             target_ports.update(_LINK_PORTS_MAP[ck])
                             break
                 except ValueError as e:
-                    logger.warning(f"[Telemetry Bandwidth Warning] Không thể phân giải DPID trong link '{lk}': {e}")
+                    logger.warning(f"[Telemetry Port Warning] Không thể phân giải DPID trong link '{lk}': {e}")
 
+        return target_ports
+
+    def calculate_path_bandwidth(self, path_links: Optional[List[str]]) -> float:
+        """
+        Tính toán lưu lượng (Mbps) thực tế đo được trên các liên kết thuộc một tuyến cụ thể (Path-Scoped Bandwidth).
+        Tuân thủ nghiêm ngặt:
+        - Principle VI (Scoped Bottleneck Measurement): Băng thông tuyến là thông lượng cực đại
+          giữa các cổng switch tham gia vào tuyến đó.
+        - Principle VIII (No Silent Fallbacks & No Mock Data): Trích xuất trực tiếp từ port_bandwidth_map thực tế.
+        - Principle XI (Topology-Agnostic): Tra cứu liên kết linh hoạt qua SSOT _LINK_PORTS_MAP.
+        Nếu không có path_links (mạng IDLE hoặc chưa có luồng), trả về 0.0 Mbps.
+        """
+        target_ports = self._resolve_ports_for_path_links(path_links)
         if not target_ports:
             return 0.0
 
         path_bws = [self.port_bandwidth_map[p] for p in target_ports if p in self.port_bandwidth_map]
         return max(path_bws) if path_bws else 0.0
+
+    def get_bottleneck_switch(self, path_links: Optional[List[str]]) -> Optional[str]:
+        """
+        Xác định Switch cổ chai (Bottleneck Switch DPID) trên tuyến đường hoạt động.
+        Tìm cổng có % utilization cao nhất trên các liên kết thuộc tuyến từ port_utilization_map.
+        Chỉ ghi nhận bottleneck switch khi % utilization > 0.0%.
+        Nếu mạng rảnh rỗi hoặc không có cổng nào có tải > 0.0%, trả về None.
+        Tuân thủ Nguyên tắc II, VI & VIII: Zero Mock, Zero Silent Fallback, Scoped Bottleneck Measurement.
+        """
+        target_ports = self._resolve_ports_for_path_links(path_links)
+        if not target_ports:
+            return None
+
+        path_port_util = {
+            p: self.port_utilization_map[p]
+            for p in target_ports
+            if p in self.port_utilization_map
+        }
+        if not path_port_util:
+            return None
+
+        highest_util_port, highest_util_val = max(path_port_util.items(), key=lambda x: x[1])
+        if highest_util_val <= 0.0:
+            return None
+
+        raw_sw = str(highest_util_port).split("_")[0]
+        try:
+            _, int_dp, _ = self._parse_dpid(raw_sw)
+            return str(int_dp)
+        except ValueError:
+            return str(raw_sw).lstrip("s") if str(raw_sw).startswith("s") else str(raw_sw)
 
     def calculate_throughput_mbps(self, current_bytes: int) -> float:
         """Tính toán băng thông tức thời Throughput (Mbps)."""

@@ -170,13 +170,13 @@ system_state = {
     "routing_state": "DEFAULT",      # 'DEFAULT' | 'STEERED' | 'IDLE'
     "available_paths": [],           # List[PathInfo]
     "steered_match": None,
+    "bottleneck_dpid": None,         # Scoped Bottleneck Switch DPID (e.g. '12')
     "mode": "AUTO_AI",
     "surge_active": False,
     "surge_threshold_ratio": policy_engine.surge_threshold_ratio,
     "top_flows": [],
     "active_flows": [],
     "down_links": [],
-    "last_external_telemetry_time": 0.0,
     "history": []
 }
 
@@ -189,14 +189,6 @@ async def ryu_polling_loop():
     log_counter = 0
     while True:
         try:
-            # Principle I & VIII.1: Tránh xung đột cạnh tranh 2 nguồn nạp telemetry (Dual Telemetry Ingestion Race Condition)
-            # Nếu daemon ngoài (controller/client.py hoặc kịch bản test) đang đẩy telemetry liên tục,
-            # tự động nhường quyền (pause polling) để tránh ghi đè history và đánh giá policy lặp lại.
-            now = time.time()
-            if now - system_state.get("last_external_telemetry_time", 0.0) < 2.5:
-                await asyncio.sleep(0.5)
-                continue
-
             telemetry = await asyncio.to_thread(monitor_instance.get_network_telemetry)
             if telemetry.get("is_connected"):
                 # Fail-safe cleanup (Principle IX - Zombie State Cleanup & Crash Recovery):
@@ -227,6 +219,9 @@ async def ryu_polling_loop():
                 # Lấy lưu lượng thắt cổ chai trực tiếp trên tuyến hoạt động từ tầng Network Monitor Adapter
                 bw = monitor_instance.calculate_path_bandwidth(path_links=path_link_keys)
                 system_state["current_bandwidth"] = bw
+
+                # Principle VI: Scoped Bottleneck Switch DPID
+                system_state["bottleneck_dpid"] = monitor_instance.get_bottleneck_switch(path_links=path_link_keys)
 
                 system_state["history"].append(bw)
                 if len(system_state["history"]) > 20:
@@ -272,16 +267,28 @@ async def ryu_polling_loop():
                 default_path_id = str(transit_disc.get("default_path_id", ""))
                 system_state["available_paths"] = available_paths
 
-                if not system_state.get("active_path_id"):
-                    system_state["active_path_id"] = default_path_id
-                    system_state["routing_state"] = "DEFAULT"
+                # Logic nhận diện mạng rảnh rỗi (IDLE) theo Step 2 & Principle II, VIII
+                # Khi không có tải thực tế (bw == 0.0) và không ở trạng thái STEERED, đánh dấu IDLE
+                if bw == 0.0:
+                    if system_state.get("routing_state") != "STEERED":
+                        system_state["active_path_id"] = "IDLE"
+                        system_state["routing_state"] = "IDLE"
+                        system_state["bottleneck_dpid"] = None
+                else:
+                    if system_state.get("active_path_id") in (None, "IDLE"):
+                        system_state["active_path_id"] = default_path_id
+                        system_state["routing_state"] = "DEFAULT"
 
                 # Đánh giá Policy tự động nếu ở chế độ AUTO_AI
                 if system_state["mode"] == "AUTO_AI":
+                    eval_path_id = system_state.get("active_path_id")
+                    if eval_path_id in (None, "IDLE"):
+                        eval_path_id = default_path_id
+
                     action, meta = policy_engine.evaluate(
                         current_bw=bw,
                         predicted_bw=predicted,
-                        active_path_id=system_state["active_path_id"],
+                        active_path_id=eval_path_id,
                         candidate_paths=available_paths,
                         default_path_id=default_path_id
                     )
@@ -323,6 +330,7 @@ async def ryu_polling_loop():
                 system_state["predicted_bandwidth"] = 0.0
                 system_state["latency_ms"] = 0.0
                 system_state["packet_loss"] = 0.0
+                system_state["bottleneck_dpid"] = None
                 system_state["active_flows"] = []
                 system_state["down_links"] = []
                 system_state["history"].clear()
@@ -354,6 +362,8 @@ def get_network_status():
         active_cap = float(active_obj["capacity_mbps"])
     elif str(active_id) == default_path_id:
         active_cap = float(policy_engine.capacity_mbps)
+    elif str(active_id) == "IDLE":
+        active_cap = 0.0
     else:
         print(f"[Backend Warning] Không tìm thấy dung lượng danh định cho tuyến hoạt động '{active_id}'. Đặt 0.0 Mbps theo Principle VIII.2 & X.", flush=True)
         active_cap = 0.0
@@ -441,8 +451,11 @@ def get_network_topology(force_refresh: bool = False):
 @router.post("/telemetry")
 def receive_telemetry(telemetry: TelemetryData):
     """Tiếp nhận dữ liệu đo đạc telemetry từ Controller hoặc Client."""
-    system_state["last_external_telemetry_time"] = time.time()
+    system_state["status"] = "online"
+    system_state["is_controller_connected"] = True
     system_state["current_bandwidth"] = telemetry.bandwidth_mbps
+    if telemetry.dpid:
+        system_state["bottleneck_dpid"] = telemetry.dpid
     if telemetry.latency_ms is not None:
         system_state["latency_ms"] = telemetry.latency_ms
     if telemetry.packet_loss is not None:
@@ -484,6 +497,8 @@ def receive_telemetry(telemetry: TelemetryData):
     action, decision_meta = "NONE", {}
     if system_state["mode"] == "AUTO_AI":
         curr_path_id = system_state.get("active_path_id") or default_path_id
+        if curr_path_id == "IDLE":
+            curr_path_id = default_path_id
 
         action, decision_meta = policy_engine.evaluate(
             current_bw=telemetry.bandwidth_mbps,
