@@ -78,9 +78,9 @@ class FlowManager:
         # Nguyên tắc X (SSOT): Sử dụng RYU_REST_URL từ network.config làm nguồn chân lý mặc định
         self.base_url = (ryu_base_url or RYU_REST_URL).rstrip("/")
         self.session = requests.Session()
-        # Cấu hình HTTPAdapter có retry backoff cho các lỗi transient (502, 503, 504) theo Refactor Bước 4
+        # Cấu hình HTTPAdapter có retry backoff và mở rộng connection pool
         retries = Retry(total=2, connect=0, backoff_factor=0.1, status_forcelist=[502, 503, 504])
-        adapter = HTTPAdapter(max_retries=retries)
+        adapter = HTTPAdapter(max_retries=retries, pool_connections=32, pool_maxsize=32)
         self.session.mount("http://", adapter)
         self.session.mount("https://", adapter)
         self.last_status: Dict[str, Any] = {"success": True, "message": "Initialized"}

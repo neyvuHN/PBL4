@@ -29,9 +29,9 @@ class ControllerMonitor:
     def __init__(self, ryu_base_url: str = "http://localhost:8080"):
         self.base_url = ryu_base_url
         self.session = requests.Session()
-        # Cấu hình HTTPAdapter có retry backoff cho các lỗi transient (502, 503, 504) theo Refactor Bước 4
+        # Cấu hình HTTPAdapter có retry backoff và connection pool 32/32 (triệt tiêu tràn pool khi 16 workers quét switch)
         retries = Retry(total=2, connect=0, backoff_factor=0.1, status_forcelist=[502, 503, 504])
-        adapter = HTTPAdapter(max_retries=retries)
+        adapter = HTTPAdapter(max_retries=retries, pool_connections=32, pool_maxsize=32)
         self.session.mount("http://", adapter)
         self.session.mount("https://", adapter)
         self.prev_port_map: Dict[str, tuple] = {}  # key: "dpid_port", val: (rx_bytes, tx_bytes, time, ...)

@@ -426,7 +426,7 @@ flowchart TD
 
 ---
 
-### BƯỚC 10: Chuyển Đổi Sang Non-blocking Async HTTP Client (`httpx`) & Mở Rộng Connection Pool
+### BƯỚC 10: Chuyển Đổi Sang Non-blocking Async HTTP Client (`httpx`) & Mở Rộng Connection Pool (DONE)
 * **Vị trí ảnh hưởng:** `controller/monitor.py`, `controller/flow_manager.py`.
 * **Hiện trạng bất hợp lý (Vấn đề 12):**
   * `ControllerMonitor` và `FlowManager` sử dụng thư viện đồng bộ `requests.Session()`.
