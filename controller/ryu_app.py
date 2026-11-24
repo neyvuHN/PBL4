@@ -163,7 +163,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     wsgi.register(SdnHostRestController, {'controller_app': self})
                 except Exception as e:
                     self.logger.error(f"[Ryu SDN Controller] Lỗi đăng ký SdnHostRestController: {e}", exc_info=True)
-        print("[Ryu SDN Controller] Khởi tạo Bộ Điều Khiển SDN Tự Trị (Strict Zero-Flood Mode & Multi-Switch Routing)...")
+        self.logger.info("[Ryu SDN Controller] Khởi tạo Bộ Điều Khiển SDN Tự Trị (Strict Zero-Flood Mode & Multi-Switch Routing)...")
 
         # Bảng Datapath kết nối: {dpid: datapath}
         self.datapaths = {}
@@ -271,7 +271,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 f"Đã quét các đường dẫn: {candidates}. "
                 "Hệ thống TỪ CHỐI silent fallback để đảm bảo tính minh bạch dữ liệu."
             )
-            print(err_msg)
+            self.logger.critical(err_msg)
             raise FileNotFoundError(err_msg)
 
         devices = metadata.get("devices", {})
@@ -347,7 +347,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     f"[Ryu SDN Controller CRITICAL ERROR] Liên kết {lk.get('src')}-{lk.get('dst')} "
                     f"thiếu thông số 'capacity'/'bandwidth' trong metadata (Principle VIII.1 & X.3)!"
                 )
-                print(err_msg)
+                self.logger.critical(err_msg)
                 raise KeyError(err_msg)
 
             if isinstance(raw_bw, str):
@@ -463,16 +463,16 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 f"Số host nạp được: {len(self.ip_to_mac)}, số links: {len(self.links)}. "
                 "Không thể khởi động mạng thiếu sơ đồ liên kết."
             )
-            print(err_msg)
+            self.logger.critical(err_msg)
             raise ValueError(err_msg)
 
         # Nạp các ngưỡng chính sách điều phối từ metadata (SSOT Principle X)
         self.policy_thresholds = dict(metadata.get("policy_thresholds", {}))
 
-        print(f"[Ryu SDN Controller] ✅ Tải THÀNH CÔNG cấu hình mạng từ: {loaded_path}")
-        print(f"[Ryu SDN Controller] -> Đã nạp {len(self.ip_to_mac)} host (ARP Proxy & Host Locations)")
-        print(f"[Ryu SDN Controller] -> Reference Bandwidth tự động phát hiện: {self.reference_bandwidth_mbps} Mbps")
-        print(f"[Ryu SDN Controller] -> Đã nạp {len(self.links) // 2} links vật lý hai chiều (Dijkstra Weighted Graph)")
+        self.logger.info(f"[Ryu SDN Controller] ✅ Tải THÀNH CÔNG cấu hình mạng từ: {loaded_path}")
+        self.logger.info(f"[Ryu SDN Controller] -> Đã nạp {len(self.ip_to_mac)} host (ARP Proxy & Host Locations)")
+        self.logger.info(f"[Ryu SDN Controller] -> Reference Bandwidth tự động phát hiện: {self.reference_bandwidth_mbps} Mbps")
+        self.logger.info(f"[Ryu SDN Controller] -> Đã nạp {len(self.links) // 2} links vật lý hai chiều (Dijkstra Weighted Graph)")
 
     def set_routing_strategy(self, strategy):
         """Thay đổi chiến lược định tuyến linh hoạt trong runtime (Strategy Pattern)."""
@@ -480,7 +480,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             raise ValueError("[Ryu SDN Controller ERROR] Routing Strategy không được phép là None!")
         old_name = getattr(self.routing_strategy, "name", "None")
         self.routing_strategy = strategy
-        print(f"[Ryu SDN Controller] Đã chuyển đổi Routing Strategy: '{old_name}' -> '{strategy.name}'")
+        self.logger.info(f"[Ryu SDN Controller] Đã chuyển đổi Routing Strategy: '{old_name}' -> '{strategy.name}'")
 
     def find_path(self, src_dpid, dst_dpid):
         """
@@ -517,7 +517,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         """Cài đặt Flow Rules trên toàn bộ các Switch thuộc tuyến đường nối giữa 2 host."""
         path = self.find_path(src_dpid, dst_dpid)
         if not path:
-            print(f"[SDN Controller] KHÔNG tìm thấy tuyến đường giữa DPID {src_dpid} -> {dst_dpid}")
+            self.logger.warning(f"[SDN Controller] KHÔNG tìm thấy tuyến đường giữa DPID {src_dpid} -> {dst_dpid}")
             return
 
         # 1. Cài đặt đường đi từ src -> dst
@@ -565,7 +565,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             'src_info': (src_dpid, src_port),
             'dst_info': (dst_dpid, dst_port)
         }
-        print(f"[SDN Controller] Đã thiết lập thành công tuyến SDN: {src_mac} -> {dst_mac} qua đường đi {path}")
+        self.logger.info(f"[SDN Controller] Đã thiết lập thành công tuyến SDN: {src_mac} -> {dst_mac} qua đường đi {path}")
 
     def delete_flows_for_link(self, u_dpid, v_dpid):
         """Xóa toàn bộ các Flow Entries đi qua cặp switch bị đứt cáp (u <-> v)."""
@@ -607,7 +607,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             # Thực hiện định tuyến lại tức thời (Instant Failover Reroute)
             src_dpid, src_port = info['src_info']
             dst_dpid, dst_port = info['dst_info']
-            print(f"[SDN Failover] Đang tái định tuyến lại cho cặp {src_mac} <-> {dst_mac}...")
+            self.logger.info(f"[SDN Failover] Đang tái định tuyến lại cho cặp {src_mac} <-> {dst_mac}...")
             self.install_path_flows(src_mac, dst_mac, src_dpid, src_port, dst_dpid, dst_port)
 
     # --------------------------------------------------------------------------
@@ -637,7 +637,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
     def _active_probe_loop(self):
         """Luồng thăm dò liên tục gửi các gói probe qua từng liên kết vật lý (Chu kỳ 3 giây)."""
-        print("[Active Probe] Luồng giám sát chủ động RTT & Loss đã khởi chạy (Chu kỳ: 3s)...")
+        self.logger.info("[Active Probe] Luồng giám sát chủ động RTT & Loss đã khởi chạy (Chu kỳ: 3s)...")
         while True:
             try:
                 hub.sleep(3)
@@ -752,7 +752,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         Định kỳ gửi OFPPortStatsRequest tới các Switch đã kết nối để tự động tính toán
         chu kỳ delta d_bytes / dt trực tiếp tại Controller, loại bỏ việc Backend phải tự polling 17 lần.
         """
-        print("[Telemetry Monitor] Luồng giám sát Port Throughput Control Plane đã khởi chạy (Chu kỳ: 1s)...")
+        self.logger.info("[Telemetry Monitor] Luồng giám sát Port Throughput Control Plane đã khởi chạy (Chu kỳ: 1s)...")
         while True:
             try:
                 hub.sleep(1.0)
@@ -804,7 +804,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             match = parser.OFPMatch()
             actions = [parser.OFPActionOutput(ofproto.OFPP_CONTROLLER, ofproto.OFPCML_NO_BUFFER)]
             self.add_flow(datapath, priority=0, match=match, actions=actions)
-            print(f"[SDN Controller] Switch dpid={dpid} (norm={norm_dpid}) đã gia nhập mạng thành công.")
+            self.logger.info(f"[SDN Controller] Switch dpid={dpid} (norm={norm_dpid}) đã gia nhập mạng thành công.")
 
         @set_ev_cls(ofp_event.EventOFPPacketIn, MAIN_DISPATCHER)
         def _packet_in_handler(self, ev):
@@ -1019,10 +1019,10 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             if len(self.port_events_log) > 100:
                 self.port_events_log.pop(0)
 
-            print(f"\n=======================================================")
-            print(f"[SDN ALERT] OFPT_PORT_STATUS Event: Switch s{dpid} Port {port_no} ({event_record['port_name']})")
-            print(f"            Reason: {reason_str} | Trạng thái: {link_status}")
-            print(f"=======================================================")
+            self.logger.warning(
+                f"[SDN ALERT] OFPT_PORT_STATUS Event: Switch s{dpid} Port {port_no} ({event_record['port_name']}) "
+                f"Reason: {reason_str} | Trạng thái: {link_status}"
+            )
 
             # Xác định các liên kết bị ảnh hưởng nối với cổng (dpid, port_no)
             affected_links = []
@@ -1033,7 +1033,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             if link_status == "DOWN":
                 # ĐỨT CÁP: Gỡ liên kết khỏi self.links, self.link_costs, self.link_capacities, self.link_delays
                 for (u, v) in affected_links:
-                    print(f"[SDN Topology Alert] Phát hiện ĐỨT CÁP giữa Switch s{u} và Switch s{v}!")
+                    self.logger.warning(f"[SDN Topology Alert] Phát hiện ĐỨT CÁP giữa Switch s{u} và Switch s{v}!")
                     # Xóa cả 2 chiều liên kết khỏi đồ thị định tuyến
                     self.links.pop((u, v), None)
                     self.links.pop((v, u), None)
@@ -1049,7 +1049,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             elif link_status == "UP":
                 # KHÔI PHỤC CÁP: Phục hồi lại liên kết vào self.links, self.link_costs, self.link_capacities, self.link_delays
                 for (u, v) in affected_links:
-                    print(f"[SDN Topology Recovery] Cáp giữa Switch s{u} và Switch s{v} đã KHÔI PHỤC thành công!")
+                    self.logger.info(f"[SDN Topology Recovery] Cáp giữa Switch s{u} và Switch s{v} đã KHÔI PHỤC thành công!")
                     if (u, v) in self.original_links:
                         self.links[(u, v)] = self.original_links[(u, v)]
                     if (v, u) in self.original_links:
@@ -1075,7 +1075,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     optimal_path = self.find_path(src_dpid, dst_dpid)
                     current_path = info.get('path', [])
                     if optimal_path != current_path:
-                        print(f"[SDN Revertive Failover] Tuyến tối ưu đã phục hồi! Đang chuyển luồng {src_mac} <-> {dst_mac} từ {current_path} -> {optimal_path}...")
+                        self.logger.info(f"[SDN Revertive Failover] Tuyến tối ưu đã phục hồi! Đang chuyển luồng {src_mac} <-> {dst_mac} từ {current_path} -> {optimal_path}...")
                         for dpid in current_path:
                             if dpid in self.datapaths:
                                 dp = self.datapaths[dpid]
@@ -1195,4 +1195,4 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
 
 if __name__ == "__main__":
-    print("[Ryu Controller Main] Script này được khởi chạy qua lệnh: ryu-manager controller/ryu_app.py ryu.app.ofctl_rest ryu.app.rest_topology")
+    logger.info("[Ryu Controller Main] Script này được khởi chạy qua lệnh: ryu-manager controller/ryu_app.py ryu.app.ofctl_rest ryu.app.rest_topology")

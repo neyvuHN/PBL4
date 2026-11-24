@@ -5,6 +5,7 @@ Cung cấp RESTful APIs phục vụ SDN Controller và Web Dashboard Frontend Ne
 
 import asyncio
 import time
+import logging
 from fastapi import APIRouter, HTTPException
 from backend_ai.schemas import (
     TelemetryData,
@@ -27,6 +28,7 @@ from backend_ai.adapters.sdn.flow_manager import FlowManager, invert_match_field
 from network.config import TELEMETRY_POLL_INTERVAL_SEC
 
 router = APIRouter(prefix="/api/network", tags=["Network Telemetry & Control"])
+logger = logging.getLogger("backend_ai.api.routes")
 
 
 def get_monitor_instance() -> ControllerMonitor:
@@ -85,14 +87,14 @@ def extract_elephant_flow_match(top_flows: list) -> Optional[Dict[str, Any]]:
             try:
                 match["tcp_dst"] = int(dst_port)
             except (ValueError, TypeError) as e:
-                print(f"[Backend Path Steering Warning] Không thể ép kiểu dst_port '{dst_port}' cho TCP: {e}")
+                logger.warning(f"[Backend Path Steering Warning] Không thể ép kiểu dst_port '{dst_port}' cho TCP: {e}")
     elif proto == "UDP":
         match["ip_proto"] = 17
         if dst_port is not None and dst_port != 0:
             try:
                 match["udp_dst"] = int(dst_port)
             except (ValueError, TypeError) as e:
-                print(f"[Backend Path Steering Warning] Không thể ép kiểu dst_port '{dst_port}' cho UDP: {e}")
+                logger.warning(f"[Backend Path Steering Warning] Không thể ép kiểu dst_port '{dst_port}' cho UDP: {e}")
     return match
 
 def apply_path_steering(
@@ -143,9 +145,9 @@ def apply_path_steering(
             if not ok:
                 all_ok = False
         if all_ok:
-            print(f"[Backend Path Steering] RESTORE thành công đối xứng: Đã gỡ flow bẻ tuyến trên {len(all_dpids)} switch ({list(all_dpids)}).")
+            logger.info(f"[Backend Path Steering] RESTORE thành công đối xứng: Đã gỡ flow bẻ tuyến trên {len(all_dpids)} switch ({list(all_dpids)}).")
         else:
-            print(f"[Backend Warning] RESTORE chưa hoàn tất trên một số switch.")
+            logger.warning("[Backend Warning] RESTORE chưa hoàn tất trên một số switch.")
         return all_ok
     else:
         # REROUTE: Cài đặt cặp đôi luật đối xứng (Forward & Reverse)
@@ -158,7 +160,7 @@ def apply_path_steering(
         reverse_rules = plan.get("reverse_rules", [])
 
         if not forward_rules and not reverse_rules:
-            print(f"[Backend Path Steering ERROR] Không tìm thấy quy tắc nắn luồng cho tuyến '{target_str}'.")
+            logger.error(f"[Backend Path Steering ERROR] Không tìm thấy quy tắc nắn luồng cho tuyến '{target_str}'.")
             return False
 
         fwd_match = match_fields if match_fields is not None else {}
@@ -175,12 +177,12 @@ def apply_path_steering(
         if all_ok:
             fwd_names = [f"{r['switch_name']}(p{r['target_port']})" for r in forward_rules]
             rev_names = [f"{r['switch_name']}(p{r['target_port']})" for r in reverse_rules]
-            print(f"[Backend Path Steering] Nắn tuyến {target_str} THÀNH CÔNG ĐỐI XỨNG:")
-            print(f"  -> Chiều đi (Forward): {', '.join(fwd_names)}")
+            logger.info(f"[Backend Path Steering] Nắn tuyến {target_str} THÀNH CÔNG ĐỐI XỨNG:")
+            logger.info(f"  -> Chiều đi (Forward): {', '.join(fwd_names)}")
             if rev_names and rev_match is not None:
-                print(f"  -> Chiều về (Reverse): {', '.join(rev_names)}")
+                logger.info(f"  -> Chiều về (Reverse): {', '.join(rev_names)}")
         else:
-            print(f"[Backend Warning] Nắn luồng sang {target_str} chưa thành công hoàn toàn.")
+            logger.warning(f"[Backend Warning] Nắn luồng sang {target_str} chưa thành công hoàn toàn.")
         return all_ok
 
 
@@ -228,7 +230,7 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
                     if ok:
                         telemetry_service.update_routing_state(target_p, "STEERED", match_to_use)
                     else:
-                        print(f"[Backend Path Steering ERROR] Lệnh REROUTE (AUTO_AI) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.", flush=True)
+                        logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE (AUTO_AI) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
             elif action == "RESTORE":
                 if system_state.get("routing_state") == "STEERED" or system_state.get("active_path_id") != default_path_id:
                     steered_match = system_state.get("steered_match")
@@ -236,9 +238,9 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
                     if ok:
                         telemetry_service.update_routing_state(default_path_id, "DEFAULT", None)
                     else:
-                        print(f"[Backend Path Steering ERROR] Lệnh RESTORE (AUTO_AI) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.", flush=True)
+                        logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE (AUTO_AI) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
     except Exception as e:
-        print(f"[Backend AI Policy Cycle Error] {e}", flush=True)
+        logger.error(f"[Backend AI Policy Cycle Error] {e}", exc_info=e)
 
 
 # Đăng ký hook điều phối tự trị vào TelemetryService
@@ -332,7 +334,7 @@ async def receive_telemetry(telemetry: TelemetryData):
                     system_state["steered_match"] = match_to_use
                     telemetry_service.update_routing_state(target_p, "STEERED", match_to_use)
                 else:
-                    print(f"[Backend Path Steering ERROR] Lệnh REROUTE (POST /telemetry) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.", flush=True)
+                    logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE (POST /telemetry) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
         elif action == "RESTORE":
             if system_state.get("routing_state") == "STEERED" or system_state.get("active_path_id") != default_path_id:
                 steered_match = system_state.get("steered_match")
@@ -343,7 +345,7 @@ async def receive_telemetry(telemetry: TelemetryData):
                     system_state["steered_match"] = None
                     telemetry_service.update_routing_state(default_path_id, "DEFAULT", None)
                 else:
-                    print(f"[Backend Path Steering ERROR] Lệnh RESTORE (POST /telemetry) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.", flush=True)
+                    logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE (POST /telemetry) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
 
     return {
         "success": True,
@@ -399,7 +401,7 @@ async def control_network(req: ControlRequest):
                 match_to_use
             )
         else:
-            print(f"[Backend Path Steering ERROR] Lệnh REROUTE sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.", flush=True)
+            logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
 
     elif req.action == "RESTORE":
         steered_match = system_state.get("steered_match")
@@ -410,7 +412,7 @@ async def control_network(req: ControlRequest):
             system_state["steered_match"] = None
             telemetry_service.update_routing_state(default_path_id, "DEFAULT", None)
         else:
-            print(f"[Backend Path Steering ERROR] Lệnh RESTORE về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.", flush=True)
+            logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
 
     curr_p_id = str(system_state.get("active_path_id") or default_path_id)
     curr_path_obj = next((p for p in available_paths if str(p.get("path_id")) == curr_p_id), None)
@@ -419,7 +421,7 @@ async def control_network(req: ControlRequest):
     elif curr_p_id == default_path_id:
         curr_cap = float(policy_engine.capacity_mbps)
     else:
-        print(f"[Backend Warning] Không tìm thấy dung lượng danh định cho tuyến '{curr_p_id}'. Đặt 0.0 Mbps theo Principle VIII.2 & X.", flush=True)
+        logger.warning(f"[Backend Warning] Không tìm thấy dung lượng danh định cho tuyến '{curr_p_id}'. Đặt 0.0 Mbps theo Principle VIII.2 & X.")
         curr_cap = 0.0
 
     msg = (

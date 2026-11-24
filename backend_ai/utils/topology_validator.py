@@ -8,7 +8,10 @@ import json
 import os
 import re
 import ipaddress
-from typing import Dict, List, Tuple, Any, Union, Optional, Optional
+import logging
+from typing import Dict, List, Tuple, Any, Union, Optional
+
+logger = logging.getLogger("backend_ai.utils.topology_validator")
 
 
 # Biểu thức chính quy cho các định dạng chuẩn
@@ -222,7 +225,7 @@ def parse_switch_dpid(
                 try:
                     return int(str(dev_entry["dpid"]), 16)
                 except (ValueError, TypeError) as e:
-                    print(f"[TopologyValidator WARNING] Lỗi parse hex dpid '{dev_entry.get('dpid')}' của thiết bị '{s}': {e}")
+                    logger.warning(f"[TopologyValidator WARNING] Lỗi parse hex dpid '{dev_entry.get('dpid')}' của thiết bị '{s}': {e}")
 
         # Tra cứu xem s có phải là chuỗi dpid của một switch nào đó trong metadata
         for dev_k, dev_info in devices_metadata.items():
@@ -232,7 +235,7 @@ def parse_switch_dpid(
                 try:
                     return int(str(dev_info["dpid"]), 16)
                 except (ValueError, TypeError) as e:
-                    print(f"[TopologyValidator WARNING] Lỗi parse hex dpid '{dev_info.get('dpid')}' của '{dev_k}': {e}")
+                    logger.warning(f"[TopologyValidator WARNING] Lỗi parse hex dpid '{dev_info.get('dpid')}' của '{dev_k}': {e}")
 
     # 2. Xử lý các định dạng định danh thông thường của Mininet: 's12', '12', 12, '0x0c', '000000000000000c'
     if s_lower.startswith("host_") or (s_lower.startswith("h") and len(s_lower) > 1 and s_lower[1:].isdigit()):
@@ -279,7 +282,7 @@ def parse_switch_dpid(
                 try:
                     return int(str(dev_entry["dpid"]), 16)
                 except (ValueError, TypeError) as e:
-                    print(f"[TopologyValidator WARNING] Lỗi parse hex dpid '{dev_entry.get('dpid')}' của thiết bị '{s}': {e}")
+                    logger.warning(f"[TopologyValidator WARNING] Lỗi parse hex dpid '{dev_entry.get('dpid')}' của thiết bị '{s}': {e}")
 
         # Tra cứu xem s có phải là chuỗi dpid của một switch nào đó trong metadata
         for dev_k, dev_info in devices_metadata.items():
@@ -289,7 +292,7 @@ def parse_switch_dpid(
                 try:
                     return int(str(dev_info["dpid"]), 16)
                 except (ValueError, TypeError) as e:
-                    print(f"[TopologyValidator WARNING] Lỗi parse hex dpid '{dev_info.get('dpid')}' của '{dev_k}': {e}")
+                    logger.warning(f"[TopologyValidator WARNING] Lỗi parse hex dpid '{dev_info.get('dpid')}' của '{dev_k}': {e}")
 
     # 2. Xử lý các định dạng định danh thông thường của Mininet: 's12', '12', 12, '0x0c', '000000000000000c'
     if s_lower.startswith("host_") or (s_lower.startswith("h") and len(s_lower) > 1 and s_lower[1:].isdigit()):

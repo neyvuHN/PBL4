@@ -19,10 +19,13 @@ Bộ điều khiển đề xuất điều phối lưu lượng đa mục tiêu (
 ================================================================================
 """
 
+import logging
 from typing import Dict, Tuple, List, Optional, Any
 
 from controller.routing.cost_based import CostBasedRoutingStrategy
 from controller.ryu_app import AutonomousSdnController
+
+logger = logging.getLogger("BaselineCostBasedController")
 
 
 class BaselineCostBasedController(AutonomousSdnController):
@@ -52,7 +55,7 @@ class BaselineCostBasedController(AutonomousSdnController):
         )
         kwargs['routing_strategy'] = self.strategy_instance
         super(BaselineCostBasedController, self).__init__(*args, **kwargs)
-        print(
+        self.logger.info(
             f"[Baseline Cost-Based Controller] Khởi tạo Bộ điều khiển Đề xuất: Cost-Based Dynamic Routing "
             f"(alpha={self.strategy_instance.alpha:.2f}, beta={self.strategy_instance.beta:.2f}, "
             f"gamma={self.strategy_instance.gamma:.2f}, max_extra_hops={max_extra_hops})..."
@@ -88,7 +91,7 @@ class BaselineCostBasedController(AutonomousSdnController):
         if best_path:
             cost, u_p, d_p, l_p = self.evaluate_path_metrics(best_path)
             candidates = self.get_candidate_paths(src_dpid, dst_dpid, max_extra_hops=self.strategy_instance.max_extra_hops)
-            print(
+            self.logger.info(
                 f"[Proposed Cost-Based] Tuyến s{src_dpid} -> s{dst_dpid}: Chọn {best_path} "
                 f"| Cost: {cost:.4f} "
                 f"| Tải thắt cổ chai: {u_p * 100.0:.1f}% "
@@ -97,10 +100,10 @@ class BaselineCostBasedController(AutonomousSdnController):
                 f"(từ {len(candidates)} ứng viên)"
             )
         else:
-            print(f"[Proposed Cost-Based ERROR] Không tìm thấy tuyến đường giữa s{src_dpid} và s{dst_dpid}")
+            self.logger.error(f"[Proposed Cost-Based ERROR] Không tìm thấy tuyến đường giữa s{src_dpid} và s{dst_dpid}")
         return best_path
 
 
 if __name__ == "__main__":
-    print("[Baseline Cost-Based Main] Khởi chạy Ryu Controller Cost-Based qua lệnh:")
-    print("ryu-manager controller/baseline_cost_based_controller.py ryu.app.ofctl_rest ryu.app.rest_topology")
+    logger.info("[Baseline Cost-Based Main] Khởi chạy Ryu Controller Cost-Based qua lệnh:")
+    logger.info("ryu-manager controller/baseline_cost_based_controller.py ryu.app.ofctl_rest ryu.app.rest_topology")

@@ -442,7 +442,7 @@ flowchart TD
 
 ---
 
-### BƯỚC 11: Chuẩn Hóa Structured Logging Toàn Diện (Thay Thế `print()`)
+### BƯỚC 11: Chuẩn Hóa Structured Logging Toàn Diện (Thay Thế `print()`) (DONE)
 * **Vị trí ảnh hưởng:** `backend_ai/api/routes.py`, `backend_ai/ai/predictor.py`, `controller/ryu_app.py`.
 * **Hiện trạng bất hợp lý (Vấn đề 13):**
   * Trong khi `main.py` và `websocket.py` đã chuẩn hóa logging theo tiêu chuẩn dự án, nhiều tệp cốt lõi như `backend_ai/api/routes.py`, `backend_ai/ai/predictor.py`, `controller/ryu_app.py` vẫn dùng hàng chục câu lệnh `print(...)` mộc.

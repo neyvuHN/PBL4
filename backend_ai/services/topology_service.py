@@ -7,9 +7,12 @@ Hợp nhất đồ thị vật lý thô từ Ryu Controller (LLDP, ARP) với c�
 import os
 import json
 import time
+import logging
 from typing import Dict, Any, List, Optional, Tuple
 from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
 from backend_ai.utils.topology_validator import parse_switch_dpid
+
+logger = logging.getLogger("backend_ai.services.topology")
 
 
 class TopologyService:
@@ -46,12 +49,12 @@ class TopologyService:
         """Cập nhật tỷ lệ ngưỡng cảnh báo nghẽn mạng trong runtime (Hot-Reloading)."""
         if 0.1 <= threshold <= 1.0:
             self.congestion_threshold = float(threshold)
-            print(f"[TopologyService] Đã cập nhật ngưỡng cảnh báo nghẽn link: {self.congestion_threshold * 100:.1f}%", flush=True)
+            logger.info(f"[TopologyService] Đã cập nhật ngưỡng cảnh báo nghẽn link: {self.congestion_threshold * 100:.1f}%")
 
     def load_metadata(self) -> bool:
         """Đọc và lập chỉ mục nhanh (O(1)) cho tệp topology_metadata.json."""
         if not os.path.exists(self.metadata_path):
-            print(f"[Topology Service Warning] Không tìm thấy tệp metadata tại: {self.metadata_path}")
+            logger.warning(f"[Topology Service Warning] Không tìm thấy tệp metadata tại: {self.metadata_path}")
             return False
 
         try:
@@ -111,7 +114,7 @@ class TopologyService:
                         self.devices_by_dpid[f"{int_hex:016x}"] = dev_entry
                         self.devices_by_dpid[str(int_hex)] = dev_entry
                     except Exception as e:
-                        print(f"[Topology Service Warning] Không thể parse hex DPID '{d_raw}' cho thiết bị '{dev_key}': {e}")
+                        logger.warning(f"[Topology Service Warning] Không thể parse hex DPID '{d_raw}' cho thiết bị '{dev_key}': {e}")
                 elif dev_key.isdigit():
                     int_val = int(dev_key)
                     self.devices_by_dpid[f"{int_val:016x}"] = dev_entry
@@ -139,7 +142,7 @@ class TopologyService:
             self.last_metadata_load = time.time()
             return True
         except Exception as e:
-            print(f"[Topology Service Error] Lỗi đọc topology_metadata.json: {e}")
+            logger.error(f"[Topology Service Error] Lỗi đọc topology_metadata.json: {e}", exc_info=True)
             return False
 
     def get_zone(self, node_or_ip: Any) -> str:
@@ -189,7 +192,7 @@ class TopologyService:
                 return float(num) / 1000.0
             return float(s)
         except ValueError as e:
-            print(f"[Topology Service Warning] Lỗi parse capacity '{raw_val}': {e}. Trả về 0.0.")
+            logger.warning(f"[Topology Service Warning] Lỗi parse capacity '{raw_val}': {e}. Trả về 0.0.")
             return 0.0
 
     @staticmethod
@@ -207,7 +210,7 @@ class TopologyService:
                 return float(s[:-1].strip()) * 1000.0
             return float(s)
         except ValueError as e:
-            print(f"[Topology Service Warning] Lỗi parse delay '{raw_val}': {e}. Trả về 0.0.")
+            logger.warning(f"[Topology Service Warning] Lỗi parse delay '{raw_val}': {e}. Trả về 0.0.")
             return 0.0
 
     def _resolve_device_metadata(
@@ -233,7 +236,7 @@ class TopologyService:
                 if f"s{int_dp}" in self.devices_by_id:
                     return self.devices_by_id[f"s{int_dp}"]
             except ValueError as e:
-                print(f"[Topology Service Warning] Lỗi parse hex DPID '{d_clean}': {e}")
+                logger.warning(f"[Topology Service Warning] Lỗi parse hex DPID '{d_clean}': {e}")
 
         # 2. Tra cứu theo node_id chuẩn (vd: 's1', 's10', 's17', 'h_web1')
         nid = node_id.lower().strip() if node_id else ""
@@ -344,7 +347,7 @@ class TopologyService:
                 # Kích hoạt Quy tắc Zero-Config Fallback & Cảnh báo chủ động (Decision 3)
                 warn_msg = f"Thiết bị mới phát hiện '{sw_name}' (DPID: {sw_dpid}) chưa có cấu hình trong topology_metadata.json. Đang áp dụng thiết lập mặc định."
                 warnings.append(warn_msg)
-                print(f"[WARN] Phát hiện thiết bị mới chưa định danh (DPID: {sw_dpid}). Tự động fallback và yêu cầu bổ sung metadata.")
+                logger.warning(f"[WARN] Phát hiện thiết bị mới chưa định danh (DPID: {sw_dpid}). Tự động fallback và yêu cầu bổ sung metadata.")
 
                 node_entry = {
                     "id": sw_name,
@@ -374,7 +377,7 @@ class TopologyService:
                 "(hoặc chưa kết nối). Hệ thống TỪ CHỐI nạp host giả lập theo Principle VIII."
             )
             warnings.append(warn_msg)
-            print(f"[TopologyService WARNING] {warn_msg}")
+            logger.warning(f"[TopologyService WARNING] {warn_msg}")
 
         host_to_switch_links = []
         for h in raw_hosts:
@@ -449,7 +452,7 @@ class TopologyService:
                     try:
                         host_traffic = float(raw_host_traffic)
                     except (ValueError, TypeError) as e:
-                        print(f"[Topology Service Warning] Giá trị host_traffic không hợp lệ ({raw_host_traffic}) cho host '{host_id}': {e}. Gán tạm 0.0.")
+                        logger.warning(f"[Topology Service Warning] Giá trị host_traffic không hợp lệ ({raw_host_traffic}) cho host '{host_id}': {e}. Gán tạm 0.0.")
                         host_traffic = 0.0
 
                 is_host_unconf = node_entry.get("is_unconfigured", False)
@@ -509,7 +512,7 @@ class TopologyService:
                 "(hoặc chưa nạp module rest_topology). Hệ thống TỪ CHỐI nạp liên kết giả lập theo Principle VIII."
             )
             warnings.append(warn_msg)
-            print(f"[TopologyService WARNING] {warn_msg}")
+            logger.warning(f"[TopologyService WARNING] {warn_msg}")
 
         seen_pairs = set()
         for lk in raw_links:
@@ -564,7 +567,7 @@ class TopologyService:
                     f"Liên kết '{src_name}' <-> '{dst_name}' (khóa: {pair_key}) chưa có trong topology_metadata.json."
                 )
                 warnings.append(link_warning_msg)
-                print(f"[TopologyService] [WARN] {link_warning_msg}")
+                logger.warning(f"[TopologyService] [WARN] {link_warning_msg}")
 
             raw_cap = profile.get("capacity") or profile.get("bandwidth")
             raw_del = profile.get("delay")
@@ -586,7 +589,7 @@ class TopologyService:
                 try:
                     measured_bw = float(max(float(port_bw_src or 0.0), float(port_bw_dst or 0.0)))
                 except (ValueError, TypeError) as e:
-                    print(f"[Topology Service Warning] Giá trị băng thông đo được không hợp lệ (src={port_bw_src}, dst={port_bw_dst}) cho link '{pair_key}': {e}. Gán tạm 0.0.")
+                    logger.warning(f"[Topology Service Warning] Giá trị băng thông đo được không hợp lệ (src={port_bw_src}, dst={port_bw_dst}) cho link '{pair_key}': {e}. Gán tạm 0.0.")
                     measured_bw = 0.0
 
             # Đọc chỉ số đo đạc thực tế RTT và Loss từ Active Probing Engine
@@ -604,7 +607,7 @@ class TopologyService:
                 try:
                     measured_util = float(max(float(port_util_src or 0.0), float(port_util_dst or 0.0)))
                 except (ValueError, TypeError) as e:
-                    print(f"[Topology Service Warning] Giá trị độ sử dụng không hợp lệ (src={port_util_src}, dst={port_util_dst}) cho link '{pair_key}': {e}. Gán tạm 0.0.")
+                    logger.warning(f"[Topology Service Warning] Giá trị độ sử dụng không hợp lệ (src={port_util_src}, dst={port_util_dst}) cho link '{pair_key}': {e}. Gán tạm 0.0.")
                     measured_util = 0.0
             is_congested_link = measured_util >= (self.congestion_threshold * 100.0)
 
@@ -705,7 +708,7 @@ class TopologyService:
                     "Hệ thống không thể lấy danh sách tuyến chuyển tiếp luồng thời gian thực."
                 )
                 warnings.append(err_msg)
-                print(f"[TopologyService ERROR] {err_msg}")
+                logger.error(f"[TopologyService ERROR] {err_msg}")
 
         # Ánh xạ lưu lượng luồng hoạt động lên các liên kết tương ứng trên đường đi
         active_pair_keys = set()
@@ -766,7 +769,7 @@ class TopologyService:
                 try:
                     cur_traffic = float(raw_cur_traffic)
                 except (ValueError, TypeError) as e:
-                    print(f"[Topology Service Warning] Giá trị current_traffic_mbps không hợp lệ ({raw_cur_traffic}) trên link '{pair}': {e}. Gán tạm 0.0.")
+                    logger.warning(f"[Topology Service Warning] Giá trị current_traffic_mbps không hợp lệ ({raw_cur_traffic}) trên link '{pair}': {e}. Gán tạm 0.0.")
                     cur_traffic = 0.0
             is_bw_congested = (cur_traffic >= cap_numeric * self.congestion_threshold) if cap_numeric > 0 else False
             lk_entry["is_congested"] = is_bw_congested or lk_entry.get("is_congested", False)
@@ -786,7 +789,7 @@ class TopologyService:
                 try:
                     bw_val = float(raw_bw_val)
                 except (ValueError, TypeError) as e:
-                    print(f"[Topology Service Warning] Giá trị bw_val không hợp lệ ({raw_bw_val}) cho node '{s_name}'->'{t_name}': {e}. Gán tạm 0.0.")
+                    logger.warning(f"[Topology Service Warning] Giá trị bw_val không hợp lệ ({raw_bw_val}) cho node '{s_name}'->'{t_name}': {e}. Gán tạm 0.0.")
                     bw_val = 0.0
             cap_val = self.parse_capacity_mbps(lk_entry.get("capacity"))
 
@@ -925,7 +928,7 @@ class TopologyService:
             f"[TopologyService ERROR] Không tìm thấy tuyến đường '{target_p_id}' "
             f"khả dụng giữa source='{src}' và target='{tgt}' trong đồ thị topology: {list(paths.keys())}."
         )
-        print(err_msg, flush=True)
+        logger.error(err_msg)
         return 0.0, 0.0
 
     def get_active_path_link_keys(
@@ -1294,10 +1297,9 @@ class TopologyService:
 
             # Partition Guard: Nếu không tìm thấy đường đi nào giữa src và dst
             if not sorted_paths:
-                print(
+                logger.error(
                     f"[TopologyService ERROR] Network Partition: Không tìm thấy bất kỳ đường đi khả dụng nào "
-                    f"giữa switch {src_sw} và switch {dst_sw}.",
-                    flush=True
+                    f"giữa switch {src_sw} và switch {dst_sw}."
                 )
                 default_path_id = None
             else:
@@ -1431,7 +1433,7 @@ class TopologyService:
                     res_src = res_src or r0.get("src_ip") or r0.get("src_mac")
                     res_dst = res_dst or r0.get("dst_ip") or r0.get("dst_mac")
             except Exception as e:
-                print(f"[TopologyService WARNING] Không thể đọc active route: {e}", flush=True)
+                logger.warning(f"[TopologyService WARNING] Không thể đọc active route: {e}")
 
         # Nếu endpoint không thuộc topology, hủy giá trị để discover_transit_paths chạy chế độ Fabric Discovery
         if res_src and not self._resolve_switch_for_endpoint(res_src):
@@ -1443,7 +1445,7 @@ class TopologyService:
         paths = transit_discovery.get("paths", {})
 
         if not paths:
-            print(f"[TopologyService ERROR] Không thể sinh kế hoạch nắn luồng: không có đường đi khả dụng.", flush=True)
+            logger.error("[TopologyService ERROR] Không thể sinh kế hoạch nắn luồng: không có đường đi khả dụng.")
             return {
                 "forward_rules": [],
                 "reverse_rules": [],
@@ -1463,10 +1465,9 @@ class TopologyService:
         # Khi không tìm thấy target_path_id, ghi log ERROR chi tiết và trả về plan rỗng (forward_rules = [], reverse_rules = [])
         # để caller (routes.py) từ chối lệnh nắn luồng (return False) một cách an toàn mà không làm sập tiến trình backend.
         if not chosen_path:
-            print(
+            logger.error(
                 f"[TopologyService ERROR] Không tìm thấy path_id tương ứng với '{raw_target}' "
-                f"trong các tuyến khả dụng: {list(paths.keys())}.",
-                flush=True
+                f"trong các tuyến khả dụng: {list(paths.keys())}."
             )
             return {
                 "forward_rules": [],
