@@ -274,7 +274,21 @@ flowchart TD
 
 ---
 
-### BƯỚC 5: Xây Dựng `TelemetryService` Tập Trung & Triệt Tiêu Data Race Trên `system_state`
+### BƯỚC 5: Xây Dựng `TelemetryService` Tập Trung & Triệt Tiêu Data Race Trên `system_state` (DONE)
+* **Trạng thái:** ĐÃ HOÀN THÀNH TRIỆT ĐỂ (DONE).
+* **Kết quả thực hiện:**
+  - Đã xây dựng `TelemetryService` tại `backend_ai/services/telemetry_service.py` tách bạch 100% ranh giới Quan sát thực tế (Telemetry Observer) khỏi Dự báo AI và Điều phối chính sách:
+    1. **Strict Sequential Execution & Overlapping Protection:** Bảo vệ bằng cờ `_is_polling`. Khi một chu kỳ PULL chưa hoàn tất (do I/O chậm hoặc timeout), tick tiếp theo sẽ tự động skip để ngăn chặn tích lũy hay nghẽn event loop/threads.
+    2. **Deque History:** Lưu lịch sử đo đạc bằng `collections.deque(maxlen=20)` an toàn luồng tự nhiên.
+    3. **Zero Stale Data on Disconnect:** Khi mất kết nối Ryu, lập tức gán `current_bandwidth = 0.0`, `latency_ms = None`, `packet_loss = None`, `bottleneck_dpid = None`, xóa sạch history bị gián đoạn.
+    4. **Clean State Recovery on Reconnect:** Khi Ryu kết nối lại, tự động gọi `flow_manager.clear_all_reroute_flows()` gỡ bỏ toàn bộ flow rule mồ côi và đưa về default path.
+    5. **Clean Atomic Snapshot:** Cung cấp `get_latest_snapshot()` có khóa `_state_lock`, phục vụ REST Router và WebSocket streamer không tính lặp đồ thị Dijkstra.
+    6. **Decoupled AI Hook:** Kết nối với AI Predictor và Autonomous Policy Engine qua cơ chế hook tự trị (`set_update_hook`).
+    7. **PredictionService Contract:** Đã nâng cấp `backend_ai/ai/predictor.py` cung cấp `predict_detailed()` trả về đầy đủ metadata chuỗi thời gian (`timestamp`, `horizon_seconds=5`, `confidence_score` không mock), alias `PredictionService`, và chuẩn hóa Structured Logging.
+  - Đã xuất bản `TelemetryService` và `telemetry_service` trong `backend_ai/services/__init__.py`.
+  - Đã xuất bản `PredictionService` và `prediction_service` trong `backend_ai/ai/__init__.py`.
+  - Đã chuyển giao vòng lặp PULL trong `backend_ai/api/routes.py` và `main.py` sang `telemetry_service`.
+  - Toàn bộ 220 tests unit test pass 100% (`tests/test_telemetry_service.py`, `tests/test_predictor.py`).
 * **Vị trí ảnh hưởng:** `backend_ai/services/`, `backend_ai/api/routes.py#L208-L370`.
 * **Hiện trạng bất hợp lý & Ranh giới trách nhiệm:**
   * Hiện tại `routes.py` đang ôm đồm toàn bộ vòng lặp nạp, tự lưu mảng `history`, tự gọi `predictor_instance.predict`, tự so sánh `policy_engine.evaluate` và tự gọi FlowMod.
