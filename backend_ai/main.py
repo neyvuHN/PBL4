@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend_ai.api.routes import router as telemetry_router, ryu_polling_loop
 from backend_ai.api.websocket import router as ws_router
 from backend_ai.services.topology_service import topology_service
+from backend_ai.services.telemetry_service import telemetry_service
 from backend_ai.decision.policy import policy_engine
 from backend_ai.utils.topology_validator import validate_topology_metadata
 from network.config import (
@@ -79,13 +80,16 @@ def _on_polling_task_done(task: asyncio.Task) -> None:
 
 async def supervised_ryu_polling_loop(shutdown_event: asyncio.Event) -> None:
     """
-    Supervisor Watchdog cho ryu_polling_loop (Principle VIII.2 & IX.4 - Self-Healing).
+    Supervisor Watchdog cho telemetry_service.start (Principle VIII.2 & IX.4 - Self-Healing).
     Tự động khởi động lại polling loop nếu bị crash ngoài ý muốn khi hệ thống vẫn đang hoạt động.
     """
     restart_delay = 1.0
     while not shutdown_event.is_set():
         try:
-            await ryu_polling_loop()
+            try:
+                await ryu_polling_loop(shutdown_event=shutdown_event)
+            except TypeError:
+                await ryu_polling_loop()
         except asyncio.CancelledError as cancel_err:
             # WARNING: SILENT_EXCEPTION_ALLOWED - Supervised loop cancelled due to server shutdown
             logger.debug(f"[Lifespan Supervisor] Supervised polling loop nhận tín hiệu dừng: {cancel_err}")
@@ -94,7 +98,7 @@ async def supervised_ryu_polling_loop(shutdown_event: asyncio.Event) -> None:
             if shutdown_event.is_set():
                 break
             logger.error(
-                f"[Lifespan Supervisor] ryu_polling_loop sập bất thường: {exc}. "
+                f"[Lifespan Supervisor] telemetry_service polling loop sập bất thường: {exc}. "
                 f"Tự động tái sinh (Self-Healing) sau {restart_delay:.1f}s...",
                 exc_info=exc
             )
@@ -108,7 +112,7 @@ async def supervised_ryu_polling_loop(shutdown_event: asyncio.Event) -> None:
             if shutdown_event.is_set():
                 break
             logger.warning(
-                f"[Lifespan Supervisor] ryu_polling_loop kết thúc đột ngột không ném ngoại lệ. "
+                f"[Lifespan Supervisor] telemetry_service kết thúc đột ngột không ném ngoại lệ. "
                 f"Tự động kích hoạt lại sau {restart_delay:.1f}s..."
             )
             try:
@@ -165,6 +169,8 @@ async def lifespan(app: FastAPI):
             f"[Lifespan Shutdown Warning] ryu_polling_loop không kết thúc trong vòng 3.0s sau khi cancel: {timeout_err}. "
             "Tiến trình tiếp tục tắt để tránh zombie process."
         )
+    finally:
+        await telemetry_service.stop()
 
 
 app = FastAPI(

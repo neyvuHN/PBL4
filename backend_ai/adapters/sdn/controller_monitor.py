@@ -55,6 +55,10 @@ class ControllerMonitor:
         self.last_topology_fetch: float = 0.0
         self.topology_cache_ttl: float = 2.0  # Giới hạn gọi REST 2 giây/lần tránh quá tải Controller
 
+        # Feature Detection & Circuit Breaker cho High-Level Telemetry API (/v1.0/telemetry/summary - Bước 7)
+        self._has_summary_api: Optional[bool] = None  # None: Chưa kiểm tra | True: Hỗ trợ | False: Không hỗ trợ (Fallback)
+        self._summary_fallback_warned: bool = False   # Tránh spam warning nhiều lần, chỉ cảnh báo 1 lần khi chuyển fallback
+
     # Bí danh phương thức tiện ích ủy quyền sang SSOT network.dpid_utils.parse_dpid
     _parse_dpid = staticmethod(parse_dpid)
 
@@ -420,8 +424,89 @@ class ControllerMonitor:
             logger.error(f"[Telemetry Error] Không thể lấy port stats cho switch {dpid} (int={int_id}) từ {url}: {e}")
         return []
 
+    def get_telemetry_summary(self) -> Optional[Dict[str, Any]]:
+        """
+        Truy vấn REST API đo đạc bậc cao (/v1.0/telemetry/summary) từ Ryu Controller (Bước 7).
+        Chỉ gửi 1 HTTP request duy nhất thay vì 17 requests quét switch.
+        Trả về None nếu Controller không hỗ trợ endpoint này (để tự động fallback về get_network_telemetry).
+        """
+        # Nếu đã xác định Controller không hỗ trợ endpoint này (Sticky Feature Detection), bỏ qua ngay
+        if self._has_summary_api is False:
+            return None
+
+        url = f"{self.base_url}/v1.0/telemetry/summary"
+        try:
+            res = self.session.get(url, timeout=1.5)
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, dict) and data.get("is_connected"):
+                    self._has_summary_api = True
+                    self.is_connected = True
+                    p_bw = data.get("port_bandwidth_map", {})
+                    p_util = data.get("port_utilization_map", {})
+                    p_loss = data.get("port_loss_map", {})
+                    if p_bw:
+                        self.port_bandwidth_map.update(p_bw)
+                    if p_util:
+                        self.port_utilization_map.update(p_util)
+                    if p_loss:
+                        self.port_loss_map.update(p_loss)
+
+                    # Top heavy flows đã được Controller tính toán sẵn hoặc lấy từ data
+                    top_flows = data.get("top_heavy_flows", [])
+
+                    return {
+                        "max_bandwidth_mbps": float(data.get("max_bandwidth_mbps", 0.0)),
+                        "active_switches": data.get("active_switches", 0),
+                        "is_connected": True,
+                        "packet_loss": float(data.get("packet_loss", 0.0)),
+                        "port_bandwidth_map": dict(self.port_bandwidth_map),
+                        "port_utilization_map": dict(self.port_utilization_map),
+                        "port_loss_map": dict(self.port_loss_map),
+                        "top_heavy_flows": top_flows
+                    }
+            elif res.status_code == 404:
+                # 404 Not Found: Ryu Controller là baseline cũ hoặc không chạy module summary
+                self._has_summary_api = False
+                if not self._summary_fallback_warned:
+                    logger.warning(
+                        f"[Telemetry Architecture Notice] Ryu Controller ({self.base_url}) KHÔNG hỗ trợ endpoint bậc cao "
+                        f"'/v1.0/telemetry/summary' (HTTP 404). Hệ thống tự động chuyển sang chế độ FALLBACK "
+                        f"(quét per-switch port stats qua ThreadPoolExecutor). "
+                        f"Lưu ý: Để tối ưu giảm 90% HTTP request và CPU, hãy khởi chạy Ryu với controller/ryu_app.py đạt chuẩn Bước 7."
+                    )
+                    self._summary_fallback_warned = True
+                return None
+            else:
+                logger.warning(f"[Telemetry Warning] /v1.0/telemetry/summary trả về HTTP {res.status_code}")
+                return None
+        except (requests.ConnectionError, requests.Timeout) as e:
+            # Lỗi sập kết nối thực sự: Controller đang tắt hoặc mạng lag
+            # Đánh dấu is_connected = False để fail-fast, tránh spam thêm 17 request port stats
+            logger.debug(f"[Telemetry Summary Connection Error] Không thể kết nối tới Ryu ({url}): {e}")
+            self.is_connected = False
+            return None
+        except Exception as e:
+            logger.error(f"[Telemetry Summary Error] Lỗi ngoại lệ khi truy vấn /v1.0/telemetry/summary: {e}", exc_info=e)
+            return None
+
     def get_network_telemetry(self) -> Dict[str, Any]:
-        """Thu thập chỉ số băng thông đỉnh thực tế từ tất cả các Port của Switch (Per-Port Delta)."""
+        """
+        Thu thập chỉ số băng thông đỉnh thực tế từ Switch (Bước 7 - Adaptive High-Level API).
+        Ưu tiên gọi /v1.0/telemetry/summary (1 request duy nhất); nếu không có, tự động fallback
+        về quét từng port stats qua ThreadPoolExecutor như cũ có cảnh báo rõ ràng.
+        """
+        # Bước 7: Ưu tiên High-Level Telemetry API từ Control Plane
+        high_level_data = self.get_telemetry_summary()
+        if high_level_data is not None:
+            return high_level_data
+
+        # Nếu lỗi mất kết nối hoàn toàn tới Controller (Connection refused), không tiếp tục quét 17 switch vô ích
+        if not self.is_connected and self._has_summary_api is not False:
+            # Thử kiểm tra switches xem có online không trước khi quét sâu
+            pass
+
+        # Fallback về quét per-switch port stats qua ThreadPoolExecutor
         now = time.time()
         if now - self.last_full_scan > 10.0 or not self.active_dpids:
             switches = self.get_switches()

@@ -485,7 +485,7 @@ class TestAutonomousPolicyEngine(unittest.TestCase):
             self.engine.evaluate(current_bw=10.0, predicted_bw=-1.0)
 
 
-class TestApiRoutesIntegration(unittest.TestCase):
+class TestApiRoutesIntegration(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         # Reset system state to clean baseline
         system_state["active_path_id"] = "16"
@@ -496,9 +496,9 @@ class TestApiRoutesIntegration(unittest.TestCase):
         system_state["predicted_bandwidth"] = 12.0
         system_state["top_flows"] = []
 
-    def test_01_get_network_status_contains_dynamic_paths(self):
+    async def test_01_get_network_status_contains_dynamic_paths(self):
         """Endpoint /api/network/status phải trả về active_path_id, routing_state, available_paths."""
-        status = get_network_status()
+        status = await get_network_status()
         self.assertIsInstance(status, NetworkStatusResponse)
         self.assertIsNotNone(status.active_path_id)
         self.assertIn(status.routing_state, ["DEFAULT", "STEERED", "IDLE"])
@@ -506,11 +506,11 @@ class TestApiRoutesIntegration(unittest.TestCase):
         self.assertTrue(len(status.available_paths) > 0)
 
     @patch("backend_ai.api.routes.apply_path_steering")
-    def test_02_control_network_reroute_with_target_path_id(self, mock_steer):
+    async def test_02_control_network_reroute_with_target_path_id(self, mock_steer):
         """Gửi POST /api/network/control với REROUTE và target_path_id cụ thể."""
         mock_steer.return_value = True
         req = ControlRequest(action="REROUTE", target_path_id="17")
-        res = control_network(req)
+        res = await control_network(req)
         self.assertTrue(res["success"])
         self.assertEqual(system_state["active_path_id"], "17")
         self.assertEqual(system_state["routing_state"], "STEERED")
@@ -518,13 +518,13 @@ class TestApiRoutesIntegration(unittest.TestCase):
         self.assertEqual(mock_steer.call_args[0][0], "17")
 
     @patch("backend_ai.api.routes.apply_path_steering")
-    def test_03_control_network_restore(self, mock_steer):
+    async def test_03_control_network_restore(self, mock_steer):
         """Gửi POST /api/network/control với RESTORE phải đưa về default path."""
         mock_steer.return_value = True
         system_state["active_path_id"] = "17"
         system_state["routing_state"] = "STEERED"
         req = ControlRequest(action="RESTORE")
-        res = control_network(req)
+        res = await control_network(req)
         self.assertTrue(res["success"])
         self.assertEqual(system_state["routing_state"], "DEFAULT")
         mock_steer.assert_called_once()

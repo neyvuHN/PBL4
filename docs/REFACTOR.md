@@ -336,7 +336,7 @@ flowchart TD
 
 ---
 
-### BƯỚC 6: Tinh Gọn Tầng Router `routes.py` Thành Thin Router & Chuyển Sang Async 100%
+### BƯỚC 6: Tinh Gọn Tầng Router `routes.py` Thành Thin Router & Chuyển Sang Async 100% (DONE)
 * **Vị trí ảnh hưởng:** `backend_ai/api/routes.py`, `backend_ai/main.py`.
 * **Hiện trạng bất hợp lý:**
   * `backend_ai/api/routes.py` theo đúng kiến trúc là Router điều hướng REST API, nhưng đang bị "béo" (Fat Router), dài hơn 660 dòng code, ôm đồm:

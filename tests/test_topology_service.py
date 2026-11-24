@@ -224,9 +224,10 @@ class TestTopologyService(unittest.TestCase):
 
     def test_fastapi_route_and_schema_validation(self):
         """Kiểm tra endpoint get_network_topology() trả về payload khớp chuẩn Pydantic TopologyResponse."""
+        import asyncio
         system_state["active_path_id"] = "16"
         system_state["routing_state"] = "DEFAULT"
-        response_data = get_network_topology()
+        response_data = asyncio.run(get_network_topology())
 
         # Kiểm tra validate thành công qua Pydantic schema
         validated_response = TopologyResponse(**response_data)

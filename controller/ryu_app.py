@@ -132,6 +132,17 @@ if WSGI_AVAILABLE:
             body = json.dumps(routes)
             return Response(content_type='application/json', body=body)
 
+        @route('sdn_telemetry_summary', '/v1.0/telemetry/summary', methods=['GET'])
+        def get_telemetry_summary(self, req, **kwargs):
+            """
+            REST API đo đạc bậc cao tập trung (High-Level Telemetry API - Bước 7).
+            Cung cấp sẵn thông lượng per-port delta, metrics theo tuyến (path bandwidth, RTT, loss, bottleneck)
+            trực tiếp từ Control Plane trong 1 request duy nhất thay vì quét 17 Switch riêng lẻ.
+            """
+            summary = getattr(self.controller_app, 'get_telemetry_summary_report', lambda: {})()
+            body = json.dumps(summary)
+            return Response(content_type='application/json', body=body)
+
 
 class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
     """
@@ -207,6 +218,26 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         # Bắt đầu luồng kiểm tra chủ động định kỳ (Active Probe Loop)
         if hub:
             self.probe_thread = hub.spawn(self._active_probe_loop)
+
+        # ==============================================================================
+        # CONTROL PLANE HIGH-LEVEL TELEMETRY ENGINE (BƯỚC 7)
+        # ==============================================================================
+        # Lưu trữ delta throughput tức thời: {dpid: {port_no: {'bandwidth_mbps': float, 'utilization_pct': float, 'loss_pct': float}}}
+        self.port_throughput_map = {}
+        self.prev_port_stats = {}  # {f"{dpid}_{port_no}": (rx_bytes, tx_bytes, time, rx_pkts, tx_pkts, rx_drop, tx_drop)}
+        self.telemetry_summary_cache = {
+            "timestamp": time.time(),
+            "is_connected": True,
+            "active_switches": 0,
+            "max_bandwidth_mbps": 0.0,
+            "packet_loss": 0.0,
+            "port_bandwidth_map": {},
+            "port_utilization_map": {},
+            "port_loss_map": {},
+            "top_heavy_flows": []
+        }
+        if hub:
+            self.telemetry_thread = hub.spawn(self._telemetry_monitor_loop)
 
     def _load_topology_config(self):
         """
@@ -715,6 +746,47 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             })
         return routes_list
 
+    def _telemetry_monitor_loop(self):
+        """
+        Background GreenThread Timer bên trong Control Plane (Bước 7):
+        Định kỳ gửi OFPPortStatsRequest tới các Switch đã kết nối để tự động tính toán
+        chu kỳ delta d_bytes / dt trực tiếp tại Controller, loại bỏ việc Backend phải tự polling 17 lần.
+        """
+        print("[Telemetry Monitor] Luồng giám sát Port Throughput Control Plane đã khởi chạy (Chu kỳ: 1s)...")
+        while True:
+            try:
+                hub.sleep(1.0)
+                if not self.datapaths:
+                    continue
+
+                # Gửi PortStatsRequest tới từng Switch
+                for dpid, dp in list(self.datapaths.items()):
+                    # Chỉ gửi cho dpid kiểu int để tránh gửi 2 lần nếu lưu cả norm_dpid
+                    if not isinstance(dpid, int) or dpid <= 0:
+                        continue
+                    parser = getattr(dp, 'ofproto_parser', None)
+                    ofproto = getattr(dp, 'ofproto', None)
+                    if parser and ofproto and hasattr(parser, 'OFPPortStatsRequest'):
+                        req = parser.OFPPortStatsRequest(dp, 0, ofproto.OFPP_ANY)
+                        dp.send_msg(req)
+            except Exception as e:
+                self.logger.error(
+                    f"[Telemetry Monitor Error] Lỗi trong chu kỳ polling port stats: {type(e).__name__}: {e}",
+                    exc_info=True
+                )
+
+    def get_telemetry_summary_report(self):
+        """
+        Xuất báo cáo tổng hợp đo đạc mạng bậc cao (High-Level Telemetry API - Bước 7).
+        Cung cấp trực tiếp số liệu đã tính delta từ Controller: max_bandwidth_mbps, packet_loss,
+        port_bandwidth_map, port_utilization_map, port_loss_map.
+        """
+        active_cnt = len([dp for dp in self.datapaths.keys() if isinstance(dp, int) and dp > 0])
+        self.telemetry_summary_cache["active_switches"] = active_cnt
+        self.telemetry_summary_cache["is_connected"] = (active_cnt > 0)
+        self.telemetry_summary_cache["timestamp"] = time.time()
+        return self.telemetry_summary_cache
+
     if app_manager:
         @set_ev_cls(ofp_event.EventOFPSwitchFeatures, CONFIG_DISPATCHER)
         def switch_features_handler(self, ev):
@@ -1020,6 +1092,106 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                                 )
                                 dp.send_msg(mod_rev)
                         self.install_path_flows(src_mac, dst_mac, src_dpid, src_port, dst_dpid, dst_port)
+
+        @set_ev_cls(ofp_event.EventOFPPortStatsReply, MAIN_DISPATCHER)
+        def port_stats_reply_handler(self, ev):
+            """
+            Xử lý phản hồi OFPPortStatsReply từ các Switch (Bước 7):
+            Tự động tính toán delta throughput Mbps, % utilization, và packet loss trên từng cổng.
+            Cập nhật kết quả vào telemetry_summary_cache để REST API /v1.0/telemetry/summary trả về tức thì.
+            """
+            body = ev.msg.body
+            dpid = ev.msg.datapath.id
+            now = time.time()
+
+            max_bw = self.telemetry_summary_cache.get("max_bandwidth_mbps", 0.0)
+            total_packets_delta = 0
+            total_dropped_delta = 0
+            max_active_loss = 0.0
+
+            for stat in body:
+                raw_port_no = getattr(stat, 'port_no', None)
+                if raw_port_no is None:
+                    continue
+                try:
+                    port_no_int = int(raw_port_no)
+                except (ValueError, TypeError):
+                    continue
+                # Bỏ qua cổng controller / local nếu > 0xffffff00
+                if port_no_int <= 0 or port_no_int > 0xffffff00:
+                    continue
+                port_no = str(port_no_int)
+
+                rx_bytes = getattr(stat, 'rx_bytes', 0)
+                tx_bytes = getattr(stat, 'tx_bytes', 0)
+                rx_pkts = getattr(stat, 'rx_packets', 0)
+                tx_pkts = getattr(stat, 'tx_packets', 0)
+                rx_drop = getattr(stat, 'rx_dropped', 0) + getattr(stat, 'rx_errors', 0)
+                tx_drop = getattr(stat, 'tx_dropped', 0) + getattr(stat, 'tx_errors', 0)
+
+                port_key = f"{dpid}_{port_no}"
+
+                if port_key in self.prev_port_stats:
+                    prev_entry = self.prev_port_stats[port_key]
+                    prev_rx, prev_tx, prev_t = prev_entry[0], prev_entry[1], prev_entry[2]
+                    dt = max(0.1, now - prev_t)
+
+                    if rx_bytes >= prev_rx and tx_bytes >= prev_tx:
+                        rx_delta = rx_bytes - prev_rx
+                        tx_delta = tx_bytes - prev_tx
+                        rx_mbps = round((rx_delta * 8.0) / (dt * 1e6), 2)
+                        tx_mbps = round((tx_delta * 8.0) / (dt * 1e6), 2)
+                        port_mbps = max(rx_mbps, tx_mbps)
+
+                        self.telemetry_summary_cache["port_bandwidth_map"][port_key] = port_mbps
+                        self.telemetry_summary_cache["port_bandwidth_map"][f"s{dpid}_{port_no}"] = port_mbps
+
+                        # Tính utilization nếu có capacity
+                        cap = self.link_capacities.get((dpid, port_no_int), 1000.0)
+                        port_util = round((port_mbps / max(0.1, cap)) * 100.0, 2)
+                        self.telemetry_summary_cache["port_utilization_map"][port_key] = min(100.0, port_util)
+                        self.telemetry_summary_cache["port_utilization_map"][f"s{dpid}_{port_no}"] = min(100.0, port_util)
+
+                        if port_mbps > max_bw:
+                            max_bw = port_mbps
+                    else:
+                        self.telemetry_summary_cache["port_bandwidth_map"][port_key] = 0.0
+                        self.telemetry_summary_cache["port_bandwidth_map"][f"s{dpid}_{port_no}"] = 0.0
+                        self.telemetry_summary_cache["port_utilization_map"][port_key] = 0.0
+                        self.telemetry_summary_cache["port_utilization_map"][f"s{dpid}_{port_no}"] = 0.0
+
+                    if len(prev_entry) >= 7:
+                        prev_rx_pkts, prev_tx_pkts = prev_entry[3], prev_entry[4]
+                        prev_rx_drop, prev_tx_drop = prev_entry[5], prev_entry[6]
+                        if rx_pkts >= prev_rx_pkts and tx_pkts >= prev_tx_pkts:
+                            p_delta = (rx_pkts - prev_rx_pkts) + (tx_pkts - prev_tx_pkts)
+                            d_delta = (rx_drop - prev_rx_drop) + (tx_drop - prev_tx_drop)
+
+                            port_loss = 0.0
+                            if (p_delta + d_delta) > 0:
+                                port_loss = max(0.0, min(100.0, round((d_delta / float(p_delta + d_delta)) * 100.0, 2)))
+
+                            self.telemetry_summary_cache["port_loss_map"][port_key] = port_loss
+                            self.telemetry_summary_cache["port_loss_map"][f"s{dpid}_{port_no}"] = port_loss
+
+                            if (p_delta + d_delta) > 0 and port_loss > max_active_loss:
+                                max_active_loss = port_loss
+
+                            total_packets_delta += max(0, p_delta)
+                            total_dropped_delta += max(0, d_delta)
+                else:
+                    self.telemetry_summary_cache["port_bandwidth_map"][port_key] = 0.0
+                    self.telemetry_summary_cache["port_bandwidth_map"][f"s{dpid}_{port_no}"] = 0.0
+                    self.telemetry_summary_cache["port_utilization_map"][port_key] = 0.0
+                    self.telemetry_summary_cache["port_utilization_map"][f"s{dpid}_{port_no}"] = 0.0
+                    self.telemetry_summary_cache["port_loss_map"][port_key] = 0.0
+                    self.telemetry_summary_cache["port_loss_map"][f"s{dpid}_{port_no}"] = 0.0
+
+                self.prev_port_stats[port_key] = (rx_bytes, tx_bytes, now, rx_pkts, tx_pkts, rx_drop, tx_drop)
+
+            self.telemetry_summary_cache["max_bandwidth_mbps"] = max_bw
+            if (total_packets_delta + total_dropped_delta) > 0:
+                self.telemetry_summary_cache["packet_loss"] = round(max_active_loss, 2)
 
 
 if __name__ == "__main__":

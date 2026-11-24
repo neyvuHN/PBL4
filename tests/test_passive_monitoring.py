@@ -337,6 +337,74 @@ class TestPassiveMonitoring(unittest.TestCase):
                 du._METADATA_LOADED = False
                 du.load_dpid_metadata()
 
+    def test_09_high_level_telemetry_summary_prioritization(self):
+        """Bước 7: Kiểm tra ControllerMonitor ưu tiên gọi /v1.0/telemetry/summary từ Control Plane."""
+        mock_summary = {
+            "timestamp": 1234567.8,
+            "is_connected": True,
+            "active_switches": 17,
+            "max_bandwidth_mbps": 45.2,
+            "packet_loss": 0.05,
+            "port_bandwidth_map": {"12_3": 45.2, "s12_3": 45.2},
+            "port_utilization_map": {"12_3": 90.4, "s12_3": 90.4},
+            "port_loss_map": {"12_3": 0.05, "s12_3": 0.05}
+        }
+        with patch.object(self.monitor, "get_telemetry_summary", return_value=mock_summary) as mock_get_summary, \
+             patch.object(self.monitor, "get_port_stats") as mock_get_port_stats:
+            res = self.monitor.get_network_telemetry()
+            mock_get_summary.assert_called_once()
+            # Khi get_telemetry_summary thành công, không gọi get_port_stats (giảm từ 17 requests xuống 0)
+            mock_get_port_stats.assert_not_called()
+            self.assertEqual(res["max_bandwidth_mbps"], 45.2)
+            self.assertEqual(res["packet_loss"], 0.05)
+            self.assertTrue(res["is_connected"])
+            self.assertEqual(res["port_bandwidth_map"]["12_3"], 45.2)
+
+    def test_10_high_level_telemetry_summary_automatic_fallback(self):
+        """Bước 7: Khi Ryu không có /v1.0/telemetry/summary, tự động fallback về get_port_stats bình thường và có cảnh báo."""
+        port_stat = [{
+            "port_no": 3,
+            "rx_bytes": 10_000_000,
+            "tx_bytes": 10_000_000,
+            "rx_packets": 1000,
+            "tx_packets": 1000,
+            "rx_dropped": 0,
+            "tx_dropped": 0,
+            "rx_errors": 0,
+            "tx_errors": 0
+        }]
+        with patch.object(self.monitor, "get_telemetry_summary", return_value=None) as mock_get_summary, \
+             patch.object(self.monitor, "get_switches", return_value=["12"]), \
+             patch.object(self.monitor, "get_port_stats", return_value=port_stat) as mock_get_port_stats:
+            res = self.monitor.get_network_telemetry()
+            mock_get_summary.assert_called_once()
+            # Khi summary trả về None, fallback gọi get_port_stats
+            mock_get_port_stats.assert_called()
+            self.assertTrue(res["is_connected"])
+
+    def test_11_feature_detection_sticky_flag_and_notice(self):
+        """Bước 7: Kiểm tra Feature Detection sticky flag: 404 gán _has_summary_api=False và phát cảnh báo Notice."""
+        mock_response = unittest.mock.MagicMock()
+        mock_response.status_code = 404
+        self.monitor._has_summary_api = None
+        self.monitor._summary_fallback_warned = False
+
+        with patch.object(self.monitor.session, "get", return_value=mock_response), \
+             patch("backend_ai.adapters.sdn.controller_monitor.logger.warning") as mock_warn:
+            res = self.monitor.get_telemetry_summary()
+            self.assertIsNone(res)
+            self.assertFalse(self.monitor._has_summary_api)
+            # Kiểm tra log warning phát ra thông điệp kiến trúc rõ ràng cho developer/user
+            mock_warn.assert_called_once()
+            self.assertIn("Telemetry Architecture Notice", mock_warn.call_args[0][0])
+            self.assertIn("HTTP 404", mock_warn.call_args[0][0])
+
+            # Lần gọi tiếp theo: Không gửi HTTP request nữa (Sticky Flag), trả về None ngay lập tức
+            with patch.object(self.monitor.session, "get") as mock_http_get:
+                res2 = self.monitor.get_telemetry_summary()
+                self.assertIsNone(res2)
+                mock_http_get.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

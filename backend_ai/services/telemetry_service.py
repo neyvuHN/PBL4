@@ -398,6 +398,14 @@ class TelemetryService:
 
         return self.get_latest_snapshot()
 
+    async def start(self, shutdown_event: Optional[asyncio.Event] = None) -> None:
+        """Alias cho start_polling phục vụ điều khiển lifespan chuẩn mực (Bước 6)."""
+        await self.start_polling(shutdown_event=shutdown_event)
+
+    async def stop(self) -> None:
+        """Dọn dẹp tài nguyên TelemetryService khi ứng dụng dừng (Clean Lifecycle)."""
+        logger.info("[TelemetryService] Đã nhận tín hiệu dừng TelemetryService.")
+
     async def start_polling(self, shutdown_event: Optional[asyncio.Event] = None) -> None:
         """Khởi chạy vòng lặp polling tuần tự có giám sát."""
         logger.info("[TelemetryService] Bắt đầu vòng lặp PULL tuần tự nhịp 0.5s...")

@@ -89,6 +89,7 @@ class TestPhase4TelemetryAndMonitor(unittest.TestCase):
 
     def test_04_receive_telemetry_standardized_endpoint(self):
         """Xác thực endpoint POST /telemetry tiếp nhận dữ liệu từ external probe và cập nhật trạng thái hệ thống."""
+        import asyncio
         # 1. Gửi telemetry hợp lệ
         payload = TelemetryData(
             bandwidth_mbps=35.5,
@@ -97,7 +98,7 @@ class TestPhase4TelemetryAndMonitor(unittest.TestCase):
             active_path_id="16",
             dpid="12"
         )
-        res = receive_telemetry(payload)
+        res = asyncio.run(receive_telemetry(payload))
         self.assertTrue(res["success"])
         self.assertEqual(system_state["status"], "online")
         self.assertTrue(system_state["is_controller_connected"])
@@ -112,7 +113,7 @@ class TestPhase4TelemetryAndMonitor(unittest.TestCase):
             packet_loss=0.0,
             active_path_id="IDLE"
         )
-        res_idle = receive_telemetry(idle_payload)
+        res_idle = asyncio.run(receive_telemetry(idle_payload))
         self.assertTrue(res_idle["success"])
         self.assertEqual(system_state["active_path_id"], "IDLE")
         self.assertEqual(system_state["routing_state"], "IDLE")

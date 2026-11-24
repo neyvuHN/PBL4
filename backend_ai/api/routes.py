@@ -219,14 +219,17 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
 telemetry_service.set_update_hook(on_telemetry_cycle)
 
 
-async def ryu_polling_loop():
-    """Vòng lặp tự động đọc chỉ số từ Ryu Controller ủy quyền cho TelemetryService."""
-    await telemetry_service.start_polling()
+async def ryu_polling_loop(shutdown_event: Optional[asyncio.Event] = None):
+    """Vòng lặp tự động đọc chỉ số từ Ryu Controller ủy quyền cho TelemetryService (Bước 6: mỏng hóa router)."""
+    await telemetry_service.start(shutdown_event=shutdown_event)
 
 
 @router.get("/status", response_model=NetworkStatusResponse)
-def get_network_status():
-    """Lấy thông tin trạng thái toàn bộ mạng hiện tại từ Clean Atomic Snapshot (Producer-Consumer)."""
+async def get_network_status():
+    """
+    Lấy thông tin trạng thái toàn bộ mạng hiện tại từ Clean Atomic Snapshot (Producer-Consumer).
+    Triệt tiêu việc tính toán lặp lại đồ thị Dijkstra (Bước 6).
+    """
     snapshot = telemetry_service.get_latest_snapshot(force_refresh=True)
     snapshot["has_ai_checkpoint"] = bool(getattr(predictor_instance, "has_checkpoint", False))
     return NetworkStatusResponse(**snapshot)
@@ -243,18 +246,19 @@ def get_latest_telemetry_snapshot(force_refresh: bool = False) -> Dict[str, Any]
 
 
 @router.get("/top-flows", response_model=list[TopFlowInfo])
-def get_top_heavy_flows(top_n: int = 5):
+async def get_top_heavy_flows(top_n: int = 5):
     """Lấy danh sách các luồng chiếm nhiều băng thông nhất từ OpenFlow Flow Stats."""
     return system_state.get("top_flows", [])[:top_n]
 
 
 @router.get("/topology", response_model=TopologyResponse)
-def get_network_topology(force_refresh: bool = False):
+async def get_network_topology(force_refresh: bool = False):
     """
     Lấy bức tranh đồ thị mạng động thống nhất (Unified Dynamic Topology Graph).
     Hợp nhất đồ thị vật lý thô từ Ryu LLDP/ARP với Semantic Metadata và AI Policy Engine.
     """
-    topo = topology_service.get_unified_topology(
+    topo = await asyncio.to_thread(
+        topology_service.get_unified_topology,
         active_path=system_state.get("active_path_id", "DEFAULT"),
         current_bandwidth=system_state["current_bandwidth"],
         force_refresh=force_refresh,
@@ -265,12 +269,12 @@ def get_network_topology(force_refresh: bool = False):
 
 
 @router.post("/telemetry")
-def receive_telemetry(telemetry: TelemetryData):
+async def receive_telemetry(telemetry: TelemetryData):
     """Tiếp nhận dữ liệu đo đạc telemetry từ Controller hoặc Client (chuyển tiếp TelemetryService)."""
     telemetry_service.ingest_external_telemetry(telemetry)
 
     # Chạy AI Predictor trên chuỗi lịch sử sạch của TelemetryService
-    predicted = predictor_instance.predict(telemetry_service.get_history())
+    predicted = await asyncio.to_thread(predictor_instance.predict, telemetry_service.get_history())
     telemetry_service.set_predicted_bandwidth(predicted)
 
     # Đánh giá Policy nếu đang ở chế độ AUTO_AI
@@ -295,7 +299,7 @@ def receive_telemetry(telemetry: TelemetryData):
             if target_p and target_p != system_state.get("active_path_id"):
                 elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
                 match_to_use = elephant_match if elephant_match is not None else {}
-                ok = apply_path_steering(target_p, match_fields=match_to_use)
+                ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
                 if ok:
                     system_state["active_path_id"] = target_p
                     system_state["routing_state"] = "STEERED"
@@ -306,7 +310,7 @@ def receive_telemetry(telemetry: TelemetryData):
         elif action == "RESTORE":
             if system_state.get("routing_state") == "STEERED" or system_state.get("active_path_id") != default_path_id:
                 steered_match = system_state.get("steered_match")
-                ok = apply_path_steering(default_path_id, match_fields=steered_match)
+                ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
                 if ok:
                     system_state["active_path_id"] = default_path_id
                     system_state["routing_state"] = "DEFAULT"
@@ -325,7 +329,7 @@ def receive_telemetry(telemetry: TelemetryData):
 
 
 @router.post("/control")
-def control_network(req: ControlRequest):
+async def control_network(req: ControlRequest):
     """Tiếp nhận lệnh điều khiển thủ công từ Web NOC (Manual Override / Bật Tắt Surge / Đổi Chế Độ / Đổi Ngưỡng)."""
     if req.mode is not None:
         system_state["mode"] = req.mode
@@ -358,7 +362,7 @@ def control_network(req: ControlRequest):
 
         elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
         match_to_use = elephant_match if elephant_match is not None else {}
-        steering_ok = apply_path_steering(target_p, match_fields=match_to_use)
+        steering_ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
         if steering_ok:
             system_state["active_path_id"] = target_p
             system_state["routing_state"] = "STEERED" if target_p != default_path_id else "DEFAULT"
@@ -373,7 +377,7 @@ def control_network(req: ControlRequest):
 
     elif req.action == "RESTORE":
         steered_match = system_state.get("steered_match")
-        steering_ok = apply_path_steering(default_path_id, match_fields=steered_match)
+        steering_ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
         if steering_ok:
             system_state["active_path_id"] = default_path_id
             system_state["routing_state"] = "DEFAULT"
@@ -412,13 +416,13 @@ def control_network(req: ControlRequest):
 
 
 @router.get("/port-events", response_model=list[PortStatusEvent])
-def get_port_status_events():
+async def get_port_status_events():
     """Lấy danh sách các sự kiện thay đổi trạng thái cổng và đứt cáp (OFPT_PORT_STATUS)."""
-    return monitor_instance.get_port_events()
+    return await asyncio.to_thread(monitor_instance.get_port_events)
 
 
 @router.get("/probe/metrics", response_model=ActiveProbeReport)
-def get_active_probe_metrics():
+async def get_active_probe_metrics():
     """Lấy dữ liệu giám sát chủ động RTT và Packet Loss trên từng liên kết (Active Probing Engine)."""
-    return monitor_instance.get_active_probe_metrics()
+    return await asyncio.to_thread(monitor_instance.get_active_probe_metrics)
 
