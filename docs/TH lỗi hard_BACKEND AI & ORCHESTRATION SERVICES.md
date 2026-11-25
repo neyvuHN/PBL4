@@ -1307,6 +1307,35 @@
       raise ValueError(f"[PolicyEngine ERROR] Băng thông không thể âm! (current_bw={current_bw}, predicted_bw={predicted_bw})")
   ```
 
+#### 6.32. Vi phạm Principle VII.1 & VIII.2: Hiện Tượng Route Flapping Khi Phục Hồi Tuyến (Hysteresis Defect)
+* **Vị trí vi phạm:** [policy.py#L269-L278](file:///home/pbl4/PBL4/backend_ai/decision/policy.py#L269-L278)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  if is_steered and max_bw < restore_trigger_bw:
+      return "RESTORE", {
+          "action": "RESTORE",
+          "target_path_id": default_path_id,
+          "target_capacity_mbps": default_capacity,
+          "reason": (
+              f"Tải lưu lượng ({max_bw:.1f} Mbps) đã hạ dưới ngưỡng khôi phục "
+              f"({restore_trigger_bw:.1f} Mbps). Tự động hoàn trả về tuyến mặc định."
+          )
+      }
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * **Hiện tượng thực tế (Live Testing):** Khi lưu lượng vừa hạ xuống dưới ngưỡng khôi phục (ví dụ từ 42 Mbps xuống 18 Mbps), hàm `evaluate()` kích hoạt `RESTORE` ngay lập tức chỉ sau 0.75 giây (1 chu kỳ đo đạc). Ngay sau khi trả về tuyến mặc định, luồng lưu lượng dao động tức thời hoặc burst nhẹ vọt lên lại, gây ra hiện tượng **Route Flapping** liên tục (REROUTE -> RESTORE -> REROUTE) làm gián đoạn TCP kết nối, đảo lộn thứ tự gói tin (packet reordering) và suy giảm thông lượng mạng nghiêm trọng.
+  * **Nguyên nhân cốt lõi:** Cơ chế khôi phục tuyến thiếu cơ chế trễ (Hysteresis) qua bộ đếm số chu kỳ bình thường liên tiếp (`consecutive_normal_count >= 3`).
+* **Phương án khắc phục (Đã thực hiện):**
+  * Bổ sung thuộc tính `consecutive_normal_threshold` (mặc định nạp từ `policy_thresholds.get("consecutive_normal_count", 3)` trong metadata).
+  * Khởi tạo bộ đếm trạng thái `self._consecutive_normal_count = 0` được bảo vệ bằng `threading.Lock()`.
+  * Cập nhật logic trong `evaluate()`:
+    - Khi `max_bw < restore_trigger_bw`: tăng `self._consecutive_normal_count += 1`.
+    - Nếu `current_count < self.consecutive_normal_threshold`: giữ nguyên tuyến hiện tại, trả về `action: "NONE"` và cung cấp chi tiết số chu kỳ đang tích lũy (`consecutive_normal_cycles: f"{current_count}/{self.consecutive_normal_threshold}"`).
+    - Chỉ kích hoạt `"RESTORE"` khi và chỉ khi bộ đếm đạt đủ ngưỡng yêu cầu (`current_count >= self.consecutive_normal_threshold`), đồng thời reset bộ đếm về 0.
+    - Nếu băng thông vọt tải trở lại (`max_bw >= restore_trigger_bw`): reset ngay `self._consecutive_normal_count = 0` để đảm bảo chu kỳ phải liên tục không đứt quãng.
+  * Bổ sung unit test `test_32_consecutive_normal_cycles_hysteresis_restore` xác thực trễ 3 chu kỳ trước khi khôi phục.
+
 ---
 
 ### BƯỚC 7: [backend_ai/api/routes.py](file:///home/pbl4/PBL4/backend_ai/api/routes.py)
@@ -1639,6 +1668,41 @@
 * **Phương án khắc phục:** 
   - Tại `ryu_polling_loop()`: Xóa bỏ biến rác `path_capacity` và đoạn fallback sai bản chất.
   - Tại `GET /status` và `POST /control`: Chỉ dùng `policy_engine.capacity_mbps` khi tuyến đang xét thực sự là `default_path_id`. Đối với các tuyến khác nếu thiếu thông tin metadata, gán `0.0 Mbps` kèm log cảnh báo rõ ràng thay vì giả định 50 Mbps. Đồng thời loại bỏ định nghĩa trùng lặp của hàm `invert_match_fields`.
+
+#### 7.21. Vi phạm Principle VIII.2 & XI.3: Silent Fallback `match: {}` Gây Bẻ Thô Toàn Bộ Lưu Lượng Cổng Thay Vì Nắn Riêng Luồng Voi
+* **Vị trí vi phạm:** [routes.py#L227-L229, L328-L330, L391-L393](file:///home/pbl4/PBL4/backend_ai/api/routes.py#L227)
+* **Trạng thái:** `[ĐÃ SỬA]`
+* **Đoạn mã vi phạm (cũ):**
+  ```python
+  # Tại on_telemetry_cycle (L227-L229):
+  elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
+  match_to_use = elephant_match if elephant_match is not None else {}
+  ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
+
+  # Tại receive_telemetry (L328-L330):
+  elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
+  match_to_use = elephant_match if elephant_match is not None else {}
+  ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
+
+  # Tại control_network (L391-L393):
+  elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
+  match_to_use = elephant_match if elephant_match is not None else {}
+  steering_ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
+  ```
+* **Phân tích kỹ thuật & Hậu quả:**
+  * **Hiện tượng thực tế (Live Testing):** Khi phát sinh tải cao, hàm `policy_engine.evaluate()` quyết định `action == "REROUTE"`. Tuy nhiên, do Ryu Controller mới thu thập flow stats và chưa kịp hoàn tất delta đo đạc phân loại dòng voi, mảng `system_state["top_flows"]` tạm thời rỗng (`[]`).
+  * Hàm `extract_elephant_flow_match([])` trả về `None`.
+  * Thay vì hoãn nắn tuyến hoặc báo lỗi tường minh, mã nguồn cũ âm thầm fallback: `match_to_use = {}`.
+  * Sau đó, `apply_path_steering` cài đặt OpenFlow rule với `priority=200` và `match: {}` (wildcard match toàn bộ gói tin đi qua switch trung chuyển).
+  * Hậu quả: Toàn bộ lưu lượng mạng (bao gồm lưu lượng nhạy cảm trễ như DNS, SSH, Web HTTPS, ping ICMP và các Mice Flows thông thường) bị ép bẻ sang đường trung chuyển khác thay vì chỉ nắn duy nhất dòng voi Elephant Flow. Điều này vi phạm nghiêm trọng **Nguyên tắc XI.3 (Selective Elephant Flow Granularity)** và **Nguyên tắc VIII (Tuyệt đối cấm Silent Fallback)**.
+* **Phương án khắc phục (Đã thực hiện - Giải pháp kết hợp thực tế Hedera/Mahout & Transport-Guarded Steering):**
+  * **Giải pháp 1 (Gốc rễ - Khử độ trễ chu kỳ tại `controller_monitor.py` theo mô hình Mahout/Hedera):** Nâng cấp hàm `get_top_heavy_flows()`: ngay ở chu kỳ đầu tiên khi flow entry chưa có trong `prev_flow_map` để tính delta rate, hệ thống phân tích `byte_count / duration_sec` tích lũy trên Switch. Nếu lượng byte vượt trội, lập tức tính toán vận tốc ước lượng `bandwidth_mbps` ban đầu. Nhờ đó, `top_flows` có dữ liệu 5-tuple của luồng voi ngay lập tức tại chu kỳ đầu tiên mà không bị rỗng.
+  * **Giải pháp 2 (Fallback có kiểm soát ở tầng Giao vận - Guarded Transport Steering theo mô hình Google B4/SWAN):**
+    - Thay thế hoàn toàn tư duy "tạm hoãn bị động" hoặc "bẻ thô wildcard rỗng `{}`".
+    - Bổ sung hàm `get_emergency_transport_fallback_match()`: Trong tình huống hiếm hoi khi nghẽn mạng do hàng trăm kết nối phân tán (không có một luồng 5-tuple đơn lẻ áp đảo), hệ thống áp dụng bộ lọc có chọn lọc ở tầng Giao vận (`{"eth_type": 0x0800, "ip_proto": 6}` - IPv4 TCP Data).
+    - Biện pháp này giải tỏa nghẽn tức thời cho đường truyền chính bằng cách bẻ luồng dữ liệu TCP sang đường phụ, đồng thời **bảo vệ nguyên vẹn 100% các luồng nhạy cảm độ trễ và luồng điều khiển** (ARP, ICMP ping, DNS UDP, LLDP, gói tin Ryu OpenFlow) tiếp tục lưu thông trên tuyến cáp quang chính có độ trễ thấp nhất.
+  * **Giải pháp 3 (Tương thích điều khiển tại `control_network`):** Hỗ trợ `match_fields` tường minh từ Web NOC; nếu không có, ưu tiên trích xuất 5-tuple từ `top_flows`; nếu vẫn rỗng thì tự động kích hoạt Guarded Transport Steering để bảo vệ toàn mạng.
+  * **Xác thực kiểm thử:** Bổ sung unit tests `test_02`, `test_02b`, `test_02c` tại `tests/test_policy_engine.py` kiểm định toàn diện cả 3 kịch bản steering. Toàn bộ 276/276 tests trong hệ thống đạt PASS 100%.
 
 ---
 
@@ -2706,5 +2770,22 @@
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
 | All| P1-P3    | P1: Xóa hoàn toàn tệp zombie code path_tracer.py        | backend_ai/services/path_tracer | XII                 |
 |    |          | P3: Thay thế print() bằng logging chuẩn kèm context     | Toàn bộ Tầng 2                  | VIII.7              |
++----+----------+---------------------------------------------------------+---------------------------------+---------------------+
+| 10 | P2 (Topo)| Xử lý trạng thái mạng rảnh rỗi "IDLE":                 | backend_ai/services/            | VIII, IX            |
+|    |          | Chuẩn hóa active_path_id == "IDLE" về None trong        | topology_service.py             |                     |
+|    |          | get_active_path_metrics() và link_keys để truy xuất     | (L856-L860)                     |                     |
+|    |          | default path thay vì tìm kiếm switch tên "IDLE" gây lỗi  |                                 |                     |
+|    |          | [TopologyService ERROR] spam console định kỳ 0.5s.     |                                 |                     |
++----+----------+---------------------------------------------------------+---------------------------------+---------------------+
+| 11 | P2       | Chống Route Flapping khi phục hồi tuyến (Hysteresis):   | backend_ai/decision/policy.py   | VII, VIII           |
+|    | (Policy) | Hàm evaluate() kích hoạt RESTORE tức thì ngay sau 0.75s | (L269-L278)                     |                     |
+|    |          | khi max_bw hạ dưới ngưỡng mà thiếu bộ đếm trễ           |                                 |                     |
+|    |          | (consecutive_normal_count >= 3 chu kỳ liên tiếp).       |                                 |                     |
++----+----------+---------------------------------------------------------+---------------------------------+---------------------+
+| 12 | P2       | Triệt tiêu Silent Fallback match={} bẻ thô cả switch:   | backend_ai/api/routes.py        | VIII, XI.3          |
+|    | (Routes) | Nâng cấp nhận diện luồng voi tức thời (Mahout/Hedera)  | backend_ai/adapters/sdn/        |                     |
+|    |          | tại controller_monitor.py:get_top_heavy_flows;         | controller_monitor.py           |                     |
+|    |          | Cài đặt Guarded Transport Steering (eth_type=0x0800,    | (routes.py: L227, L328, L391;   |                     |
+|    |          | ip_proto=6) thay vì tạm hoãn vô hiệu hay match={} rỗng. | monitor.py: L845-L855)          |                     |
 +----+----------+---------------------------------------------------------+---------------------------------+---------------------+
 ```

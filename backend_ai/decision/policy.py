@@ -41,7 +41,8 @@ class AutonomousPolicyEngine:
         restore_ratio: Optional[float] = None,
         alpha: float = 0.5,
         beta: float = 0.3,
-        gamma: float = 0.2
+        gamma: float = 0.2,
+        consecutive_normal_count: Optional[int] = None
     ):
         policy_cfg = (getattr(topology_service, "metadata", None) or {}).get("policy_thresholds", {})
 
@@ -116,6 +117,25 @@ class AutonomousPolicyEngine:
         self.alpha = alpha / total_w
         self.beta = beta / total_w
         self.gamma = gamma / total_w
+
+        # Bộ đếm chu kỳ trễ Hysteresis chống Route Flapping (Principle VII & VIII)
+        # Nạp từ tham số hoặc metadata nếu có, mặc định là 3 chu kỳ liên tiếp
+        if consecutive_normal_count is not None:
+            self.consecutive_normal_threshold = int(consecutive_normal_count)
+        else:
+            self.consecutive_normal_threshold = int(policy_cfg.get("consecutive_normal_count", 3))
+
+        if self.consecutive_normal_threshold < 1:
+            raise ValueError(
+                f"[PolicyEngine ERROR] consecutive_normal_count phải >= 1, nhận: {self.consecutive_normal_threshold}"
+            )
+        self._consecutive_normal_count = 0
+        self._state_lock = threading.Lock()
+
+    def reset_state(self) -> None:
+        """Reset bộ đếm trạng thái nội bộ của PolicyEngine (Clean State)."""
+        with self._state_lock:
+            self._consecutive_normal_count = 0
 
     def set_threshold_ratio(self, ratio: float) -> None:
         """Cập nhật tỷ lệ ngưỡng kích hoạt trong runtime (Hot-Reloading)."""
@@ -265,17 +285,47 @@ class AutonomousPolicyEngine:
         max_bw = max(current_bw, predicted_bw)
 
         # 4. KỊCH BẢN RESTORE: Lưu lượng hạ nhiệt an toàn và đang ở tuyến bị bẻ (khác default_path_id)
-        # Ưu tiên khôi phục về default_path_id khi tải đã an toàn cho tuyến mặc định (khắc phục Mục 6.10, 6.19 & 6.26)
-        if default_path_id and curr_path != str(default_path_id) and max_bw < restore_trigger_bw:
-            return "RESTORE", {
-                "action": "RESTORE",
-                "target_path_id": str(default_path_id),
-                "target_capacity_mbps": default_capacity,
-                "reason": (
-                    f"Lưu lượng mạng đã hạ nhiệt an toàn ({max_bw:.1f} Mbps < {restore_trigger_bw:.1f} Mbps của tuyến mặc định {default_path_id}). "
-                    f"Tự động khôi phục về tuyến mặc định {default_path_id} (Dijkstra Shortest Path)."
-                )
-            }
+        # Yêu cầu bộ đếm chu kỳ trễ Hysteresis (ít nhất consecutive_normal_threshold chu kỳ liên tiếp)
+        # để chống Route Flapping (khắc phục Case 5, Principle VII & VIII).
+        if default_path_id and curr_path != str(default_path_id):
+            if max_bw < restore_trigger_bw:
+                with self._state_lock:
+                    self._consecutive_normal_count += 1
+                    current_count = self._consecutive_normal_count
+
+                if current_count >= self.consecutive_normal_threshold:
+                    with self._state_lock:
+                        self._consecutive_normal_count = 0  # Đã kích hoạt RESTORE, reset bộ đếm
+                    return "RESTORE", {
+                        "action": "RESTORE",
+                        "target_path_id": str(default_path_id),
+                        "target_capacity_mbps": default_capacity,
+                        "consecutive_normal_cycles": current_count,
+                        "reason": (
+                            f"Lưu lượng mạng đã hạ nhiệt an toàn liên tục {current_count} chu kỳ "
+                            f"({max_bw:.1f} Mbps < {restore_trigger_bw:.1f} Mbps của tuyến mặc định {default_path_id}). "
+                            f"Tự động khôi phục về tuyến mặc định {default_path_id} (Dijkstra Shortest Path)."
+                        )
+                    }
+                else:
+                    return "NONE", {
+                        "action": "NONE",
+                        "target_path_id": curr_path,
+                        "target_capacity_mbps": active_capacity,
+                        "consecutive_normal_cycles": current_count,
+                        "reason": (
+                            f"Lưu lượng hạ nhiệt ({max_bw:.1f} Mbps < {restore_trigger_bw:.1f} Mbps) "
+                            f"nhưng đang trong vùng đệm trễ Hysteresis: {current_count}/{self.consecutive_normal_threshold} "
+                            f"chu kỳ liên tiếp. Chưa đủ điều kiện an toàn để RESTORE."
+                        )
+                    }
+            else:
+                # Tải không còn dưới ngưỡng restore -> Reset bộ đếm chu kỳ bình thường
+                with self._state_lock:
+                    self._consecutive_normal_count = 0
+        else:
+            with self._state_lock:
+                self._consecutive_normal_count = 0
 
         # 5. KỊCH BẢN REROUTE: Tải vượt ngưỡng kích hoạt
         if max_bw >= surge_trigger_bw:

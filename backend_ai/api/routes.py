@@ -97,6 +97,22 @@ def extract_elephant_flow_match(top_flows: list) -> Optional[Dict[str, Any]]:
                 logger.warning(f"[Backend Path Steering Warning] Không thể ép kiểu dst_port '{dst_port}' cho UDP: {e}")
     return match
 
+
+def get_emergency_transport_fallback_match() -> Dict[str, Any]:
+    """
+    [Cơ chế Fallback có kiểm soát - Guarded Transport-Level Steering (Mô hình Google B4/SWAN)]
+    Khi phát sinh quá tải mạng (Congestion Surge) nhưng chưa thể trích xuất được 5-tuple chi tiết của luồng voi
+    (ví dụ: lưu lượng phân tán do nhiều kết nối đồng thời hoặc controller chưa kịp tổng hợp flow delta):
+    - TUYỆT ĐỐI KHÔNG dùng match wildcard rỗng {} (ngăn chặn bẻ nhầm ARP, ICMP, DNS, giao thức điều khiển Ryu).
+    - Cài đặt bộ lọc có chọn lọc ở tầng Giao vận (Transport Layer):
+      Chỉ nắn các gói tin IPv4 TCP dữ liệu lớn (eth_type=0x0800, ip_proto=6) sang tuyến thay thế để giải tỏa nghẽn,
+      đồng thời bảo toàn 100% các luồng nhạy cảm độ trễ và luồng quản trị mạng.
+    """
+    return {
+        "eth_type": 0x0800,
+        "ip_proto": 6
+    }
+
 def apply_path_steering(
     target_path_id: str,
     match_fields: Optional[Dict[str, Any]] = None,
@@ -225,7 +241,17 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
                 target_p = str(meta.get("target_path_id", ""))
                 if target_p and target_p != system_state.get("active_path_id"):
                     elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
-                    match_to_use = elephant_match if elephant_match is not None else {}
+                    if elephant_match is not None:
+                        match_to_use = elephant_match
+                        logger.info(f"[Backend Path Steering] REROUTE (AUTO_AI): Nắn chính xác luồng voi 5-tuple: {match_to_use}")
+                    else:
+                        match_to_use = get_emergency_transport_fallback_match()
+                        logger.warning(
+                            f"[Backend Path Steering Warning] REROUTE (AUTO_AI) sang tuyến {target_p}: "
+                            "Chưa trích xuất được 5-tuple chi tiết của luồng voi. "
+                            f"Kích hoạt Fallback có kiểm soát cấp Giao vận (Transport Guarded Steering: {match_to_use}) "
+                            "để giải tỏa nghẽn tức thời, bảo vệ tuyệt đối luồng điều khiển (Nguyên tắc VIII & XI.3)."
+                        )
                     ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
                     if ok:
                         telemetry_service.update_routing_state(target_p, "STEERED", match_to_use)
@@ -326,7 +352,17 @@ async def receive_telemetry(telemetry: TelemetryData):
             target_p = str(decision_meta.get("target_path_id", ""))
             if target_p and target_p != system_state.get("active_path_id"):
                 elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
-                match_to_use = elephant_match if elephant_match is not None else {}
+                if elephant_match is not None:
+                    match_to_use = elephant_match
+                    logger.info(f"[Backend Path Steering] POST /telemetry: Nắn chính xác luồng voi 5-tuple: {match_to_use}")
+                else:
+                    match_to_use = get_emergency_transport_fallback_match()
+                    logger.warning(
+                        f"[Backend Path Steering Warning] POST /telemetry sang tuyến {target_p}: "
+                        "Chưa trích xuất được 5-tuple chi tiết của luồng voi. "
+                        f"Kích hoạt Fallback có kiểm soát cấp Giao vận (Transport Guarded Steering: {match_to_use}) "
+                        "để giải tỏa nghẽn tức thời, bảo vệ tuyệt đối luồng điều khiển (Nguyên tắc VIII & XI.3)."
+                    )
                 ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
                 if ok:
                     system_state["active_path_id"] = target_p
@@ -389,7 +425,18 @@ async def control_network(req: ControlRequest):
             target_p = str(target_p)
 
         elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
-        match_to_use = elephant_match if elephant_match is not None else {}
+        if req.match_fields is not None:
+            match_to_use = req.match_fields
+        elif elephant_match is not None:
+            match_to_use = elephant_match
+        else:
+            match_to_use = get_emergency_transport_fallback_match()
+            logger.warning(
+                f"[Backend Path Steering Warning] POST /control sang {target_p}: "
+                "Không có match_fields chỉ định và top_flows chưa có luồng voi. "
+                f"Sử dụng Fallback có kiểm soát cấp Giao vận (Transport Guarded Steering: {match_to_use})."
+            )
+
         steering_ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
         if steering_ok:
             system_state["active_path_id"] = target_p

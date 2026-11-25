@@ -854,7 +854,10 @@ class TopologyService:
         req_path_id = active_path_id if active_path_id is not None else (
             active_path if active_path and active_path != "DEFAULT" else None
         )
-        if req_path_id is not None:
+        if req_path_id == "IDLE":
+            # Khi mạng rảnh rỗi (IDLE), không truy vấn path_id mang tên "IDLE" mà fallback về đường mặc định
+            req_path_id = None
+        elif req_path_id is not None:
             parsed_req_dpid = parse_switch_dpid(req_path_id, self.devices_by_id)
             req_path_id = str(parsed_req_dpid) if parsed_req_dpid is not None else str(req_path_id).strip()
 

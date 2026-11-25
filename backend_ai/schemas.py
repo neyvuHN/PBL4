@@ -28,6 +28,7 @@ class ControlRequest(BaseModel):
     mode: Optional[str] = Field(None, description="Chế độ vận hành (AUTO_AI / MANUAL / BASELINE_0 / BASELINE_1)")
     policy: Optional[str] = Field(None, description="Chính sách điều phối")
     surge_threshold_ratio: Optional[float] = Field(None, description="Tỷ lệ ngưỡng kích hoạt bẻ tuyến (0.1 - 1.0)")
+    match_fields: Optional[Dict[str, Any]] = Field(None, description="5-tuple match fields tường minh cho nắn tuyến (Principle XI.3)")
 
 
 class PathInfo(BaseModel):

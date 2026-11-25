@@ -27,7 +27,8 @@ class TestAutonomousPolicyEngine(unittest.TestCase):
             restore_ratio=0.4,
             alpha=0.5,
             beta=0.3,
-            gamma=0.2
+            gamma=0.2,
+            consecutive_normal_count=1
         )
         self.candidate_paths = [
             {
@@ -484,6 +485,51 @@ class TestAutonomousPolicyEngine(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.engine.evaluate(current_bw=10.0, predicted_bw=-1.0)
 
+    def test_32_consecutive_normal_cycles_hysteresis_restore(self):
+        """Kịch bản Hysteresis: Cần đủ consecutive_normal_count chu kỳ liên tiếp mới RESTORE (Case 5)."""
+        engine_hysteresis = AutonomousPolicyEngine(
+            capacity_mbps=50.0,
+            surge_threshold_ratio=0.7,
+            restore_ratio=0.4,
+            alpha=0.5,
+            beta=0.3,
+            gamma=0.2,
+            consecutive_normal_count=3
+        )
+        # Chu kỳ 1: Tải hạ xuống 10 Mbps (< 20 Mbps) -> NONE (đang đệm 1/3)
+        act1, meta1 = engine_hysteresis.evaluate(
+            current_bw=10.0, predicted_bw=10.0, active_path_id="15",
+            candidate_paths=self.candidate_paths, default_path_id="16"
+        )
+        self.assertEqual(act1, "NONE")
+        self.assertEqual(meta1.get("consecutive_normal_cycles"), 1)
+
+        # Chu kỳ 2: Tải vẫn an toàn 12 Mbps -> NONE (đang đệm 2/3)
+        act2, meta2 = engine_hysteresis.evaluate(
+            current_bw=12.0, predicted_bw=12.0, active_path_id="15",
+            candidate_paths=self.candidate_paths, default_path_id="16"
+        )
+        self.assertEqual(act2, "NONE")
+        self.assertEqual(meta2.get("consecutive_normal_cycles"), 2)
+
+        # Chu kỳ bất thường: Băng thông nhảy lên 30 Mbps (> surge 14M của 15) -> REROUTE sang 16 và Reset bộ đếm về 0
+        act_spike, meta_spike = engine_hysteresis.evaluate(
+            current_bw=22.0, predicted_bw=22.0, active_path_id="15",
+            candidate_paths=self.candidate_paths, default_path_id="16"
+        )
+        self.assertEqual(act_spike, "REROUTE")
+        self.assertEqual(engine_hysteresis._consecutive_normal_count, 0)
+
+        # Bắt đầu lại chuỗi 3 chu kỳ liên tiếp
+        engine_hysteresis.evaluate(current_bw=10.0, predicted_bw=10.0, active_path_id="15", candidate_paths=self.candidate_paths, default_path_id="16")
+        engine_hysteresis.evaluate(current_bw=10.0, predicted_bw=10.0, active_path_id="15", candidate_paths=self.candidate_paths, default_path_id="16")
+        act_final, meta_final = engine_hysteresis.evaluate(
+            current_bw=10.0, predicted_bw=10.0, active_path_id="15",
+            candidate_paths=self.candidate_paths, default_path_id="16"
+        )
+        self.assertEqual(act_final, "RESTORE")
+        self.assertEqual(meta_final["target_path_id"], "16")
+
 
 class TestApiRoutesIntegration(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -507,15 +553,45 @@ class TestApiRoutesIntegration(unittest.IsolatedAsyncioTestCase):
 
     @patch("backend_ai.api.routes.apply_path_steering")
     async def test_02_control_network_reroute_with_target_path_id(self, mock_steer):
-        """Gửi POST /api/network/control với REROUTE và target_path_id cụ thể."""
+        """Gửi POST /api/network/control với REROUTE và target_path_id cụ thể kèm match_fields tường minh."""
         mock_steer.return_value = True
-        req = ControlRequest(action="REROUTE", target_path_id="17")
+        explicit_match = {"ipv4_src": "10.0.0.1", "ipv4_dst": "10.0.0.2", "ip_proto": 6, "tcp_dst": 5001}
+        req = ControlRequest(action="REROUTE", target_path_id="17", match_fields=explicit_match)
         res = await control_network(req)
         self.assertTrue(res["success"])
         self.assertEqual(system_state["active_path_id"], "17")
         self.assertEqual(system_state["routing_state"], "STEERED")
         mock_steer.assert_called_once()
         self.assertEqual(mock_steer.call_args[0][0], "17")
+        self.assertEqual(mock_steer.call_args[1]["match_fields"], explicit_match)
+
+    @patch("backend_ai.api.routes.apply_path_steering")
+    async def test_02b_control_network_reroute_from_top_flows(self, mock_steer):
+        """Gửi POST /api/network/control với REROUTE khi không truyền match_fields nhưng có top_flows."""
+        mock_steer.return_value = True
+        system_state["top_flows"] = [
+            {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "protocol": "TCP", "dst_port": 5001, "byte_count": 1000000}
+        ]
+        req = ControlRequest(action="REROUTE", target_path_id="17")
+        res = await control_network(req)
+        self.assertTrue(res["success"])
+        self.assertEqual(system_state["active_path_id"], "17")
+        self.assertEqual(system_state["routing_state"], "STEERED")
+        self.assertIsNotNone(system_state["steered_match"])
+        self.assertEqual(system_state["steered_match"]["ipv4_src"], "10.0.0.1")
+
+    @patch("backend_ai.api.routes.apply_path_steering")
+    async def test_02c_control_network_reroute_uses_guarded_transport_fallback(self, mock_steer):
+        """Khi cả match_fields và top_flows đều rỗng, kích hoạt fallback có kiểm soát (Transport Guarded Match)."""
+        mock_steer.return_value = True
+        system_state["top_flows"] = []
+        req = ControlRequest(action="REROUTE", target_path_id="17")
+        res = await control_network(req)
+        self.assertTrue(res["success"])
+        self.assertEqual(system_state["active_path_id"], "17")
+        self.assertEqual(system_state["routing_state"], "STEERED")
+        self.assertIsNotNone(system_state["steered_match"])
+        self.assertEqual(system_state["steered_match"], {"eth_type": 0x0800, "ip_proto": 6})
 
     @patch("backend_ai.api.routes.apply_path_steering")
     async def test_03_control_network_restore(self, mock_steer):
