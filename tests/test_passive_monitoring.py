@@ -195,6 +195,35 @@ class TestPassiveMonitoring(unittest.TestCase):
         self.assertEqual(flow_2["dst_port"], 80)
         self.assertTrue(0.8 <= flow_2["bandwidth_mbps"] <= 1.2)
 
+    def test_04b_idle_and_distinct_priority_flows_no_collision(self):
+        """Các flow cùng src/dst nhưng khác priority không được đè prev_flow_map gây tốc độ ảo, và khi idle phải trả về []."""
+        f_p100 = {
+            "priority": 100,
+            "byte_count": 0,
+            "packet_count": 0,
+            "duration_sec": 10,
+            "match": {"eth_src": "00:00:00:00:05:30", "eth_dst": "00:00:00:00:04:11"},
+            "actions": ["OUTPUT:3"]
+        }
+        f_p200 = {
+            "priority": 200,
+            "byte_count": 450_000_000,
+            "packet_count": 300_000,
+            "duration_sec": 10,
+            "match": {"eth_src": "00:00:00:00:05:30", "eth_dst": "00:00:00:00:04:11"},
+            "actions": ["OUTPUT:2"]
+        }
+        self.monitor.get_flow_stats = MagicMock(return_value=[f_p100, f_p200])
+        with patch("time.time", return_value=1000.0):
+            res0 = self.monitor.get_top_heavy_flows(top_n=5, dpids=["12"])
+        # Lần quét đầu ước lượng theo duration_sec (360 Mbps), không được ra 36000 Mbps ảo do đụng độ flow_sig
+        self.assertTrue(all(f["bandwidth_mbps"] <= 400.0 for f in res0))
+
+        # Chu kỳ tiếp theo không có byte mới -> phải trả về [], tuyệt đối không ra 36000 Mbps ảo
+        with patch("time.time", return_value=1001.0):
+            res1 = self.monitor.get_top_heavy_flows(top_n=5, dpids=["12"])
+        self.assertEqual(res1, [])
+
     def test_06_get_switches_offline_returns_empty(self):
         """Kiểm tra Principle VIII.2 & VIII.3: Khi Controller sập, get_switches() trả về [] cấm sinh switch ảo từ metadata."""
         orig_url = self.monitor.base_url

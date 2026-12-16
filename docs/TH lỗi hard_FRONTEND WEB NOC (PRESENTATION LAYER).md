@@ -519,3 +519,7 @@ flowchart TD
 #### 4. API Routes (`route.ts` & `topology/route.ts`):
 * Xóa bỏ các khối bắt lỗi rỗng `.catch(() => {})` và `catch (err) {}`.
 * Khi Backend FastAPI offline, trả về HTTP status `503 Service Unavailable` hoặc trả kèm cờ rõ ràng `is_fallback: true` để Frontend hiển thị Banner cảnh báo màu đỏ/vàng cho người vận hành.
+
+#### 5. Điều Khiển Thủ Công (`ManualOrchestrationView.tsx` / `ControlPanel.tsx` & `POST /api/network/control`):
+* Backend đã loại bỏ fallback `get_emergency_transport_fallback_match()` theo Principle VIII: khi người dùng bấm nút **Reroute thủ công** lúc mạng đang `IDLE` (`top_flows` rỗng) và chưa chọn cặp `src/dst` (`match_fields`), API `POST /api/network/control` sẽ trả về **`HTTP 400 Bad Request`** kèm thông báo chi tiết.
+* **Yêu cầu Frontend:** Bắt buộc bắt HTTP `400` từ `/api/network/control` và hiển thị thông báo rõ ràng trên UI (toast/banner/EventConsole) thay vì nuốt lỗi; đồng thời cung cấp bộ chọn cặp endpoint (`src_ip -> dst_ip` / `match_fields`) hoặc vô hiệu hóa kèm tooltip giải thích khi mạng đang `IDLE` (`top_flows` rỗng).

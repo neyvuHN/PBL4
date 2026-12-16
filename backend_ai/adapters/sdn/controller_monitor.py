@@ -452,8 +452,16 @@ class ControllerMonitor:
                     if p_loss:
                         self.port_loss_map.update(p_loss)
 
-                    # Top heavy flows đã được Controller tính toán sẵn hoặc lấy từ data
+                    # Top heavy flows đã được Controller tính toán sẵn hoặc lấy từ data;
+                    # nếu /v1.0/telemetry/summary chưa trả về top_heavy_flows thì truy vấn trực tiếp flow stats thực tế
                     top_flows = data.get("top_heavy_flows", [])
+                    if not top_flows and p_bw:
+                        summary_dpids = sorted({
+                            k.split("_")[0] for k in p_bw.keys()
+                            if "_" in k and k.split("_")[0].isdigit()
+                        })
+                        if summary_dpids:
+                            top_flows = self.get_top_heavy_flows(top_n=5, dpids=summary_dpids)
 
                     return {
                         "max_bandwidth_mbps": float(data.get("max_bandwidth_mbps", 0.0)),
@@ -778,15 +786,10 @@ class ControllerMonitor:
                 return self.port_loss_map[c]
         return 0.0
 
-    def _get_flow_signature(self, dpid_int: int, match: Dict[str, Any]) -> str:
-        """Tạo định danh luồng (Flow Signature) dựa trên DPID và thông tin match 5-tuple."""
-        src_ip = match.get("ipv4_src", match.get("eth_src", "*"))
-        dst_ip = match.get("ipv4_dst", match.get("eth_dst", "*"))
-        proto_num = match.get("ip_proto", "*")
-        proto_str = "TCP" if proto_num == 6 else ("UDP" if proto_num == 17 else ("ICMP" if proto_num == 1 else str(proto_num)))
-        dst_port = match.get("tcp_dst", match.get("udp_dst", match.get("tcp_src", match.get("udp_src", "*"))))
-        in_port = match.get("in_port", "*")
-        return f"{dpid_int}_{in_port}_{src_ip}->{dst_ip}_{proto_str}_{dst_port}"
+    def _get_flow_signature(self, dpid_int: int, match: Dict[str, Any], priority: int = 0) -> str:
+        """Tạo định danh luồng duy nhất (Flow Signature) dựa trên DPID, priority và toàn bộ match fields."""
+        match_items = ",".join(f"{k}={v}" for k, v in sorted(match.items()))
+        return f"{dpid_int}_p{priority}_{match_items}"
 
     def get_top_heavy_flows(self, top_n: int = 3, dpids: Optional[List[Any]] = None) -> List[Dict[str, Any]]:
         """
@@ -817,21 +820,21 @@ class ControllerMonitor:
                 if not match:
                     continue
 
-                src_ip = match.get("ipv4_src", match.get("eth_src"))
-                dst_ip = match.get("ipv4_dst", match.get("eth_dst"))
+                src_ip = match.get("ipv4_src", match.get("nw_src", match.get("eth_src", match.get("dl_src"))))
+                dst_ip = match.get("ipv4_dst", match.get("nw_dst", match.get("eth_dst", match.get("dl_dst"))))
                 if not src_ip or not dst_ip:
                     continue
 
-                proto_num = match.get("ip_proto")
+                proto_num = match.get("ip_proto", match.get("nw_proto"))
                 proto_str = "TCP" if proto_num == 6 else ("UDP" if proto_num == 17 else ("ICMP" if proto_num == 1 else "IP"))
-                dst_port = match.get("tcp_dst", match.get("udp_dst", match.get("tcp_src", match.get("udp_src", 0))))
+                dst_port = match.get("tcp_dst", match.get("udp_dst", match.get("tp_dst", match.get("tcp_src", match.get("udp_src", 0)))))
                 in_port = match.get("in_port", 0)
 
                 byte_count = flow.get("byte_count", 0)
                 packet_count = flow.get("packet_count", 0)
                 duration_sec = flow.get("duration_sec", 0)
 
-                flow_sig = self._get_flow_signature(int_dp, match)
+                flow_sig = self._get_flow_signature(int_dp, match, priority=priority)
 
                 flow_mbps = 0.0
                 packet_rate = 0.0
@@ -851,6 +854,9 @@ class ControllerMonitor:
                     packet_rate = round(packet_count / eff_duration, 1)
 
                 self.prev_flow_map[flow_sig] = (byte_count, packet_count, now)
+
+                if flow_mbps <= 0.0:
+                    continue
 
                 active_flows.append({
                     "flow_id": flow_sig,

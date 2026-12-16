@@ -122,16 +122,34 @@ def extract_elephant_flow_match(
         )
         selected_flow = top_flows[0]
 
-    src_ip = selected_flow.get("src_ip")
-    dst_ip = selected_flow.get("dst_ip")
-    if not src_ip or not dst_ip:
+    src_ep = selected_flow.get("src_ip")
+    dst_ep = selected_flow.get("dst_ip")
+    if not src_ep or not dst_ep:
         return None
 
-    match: Dict[str, Any] = {
-        "eth_type": 0x0800,
-        "ipv4_src": str(src_ip),
-        "ipv4_dst": str(dst_ip)
-    }
+    def _to_ipv4_if_mac(ep_val: str) -> Optional[str]:
+        ep_s = str(ep_val).strip()
+        if ":" in ep_s and "." not in ep_s:
+            dev = topology_service.devices_by_mac.get(ep_s.lower())
+            if dev and dev.get("ip"):
+                return str(dev["ip"]).split("/")[0].strip()
+            return None
+        return ep_s
+
+    src_ipv4 = _to_ipv4_if_mac(str(src_ep))
+    dst_ipv4 = _to_ipv4_if_mac(str(dst_ep))
+
+    if src_ipv4 and dst_ipv4:
+        match: Dict[str, Any] = {
+            "eth_type": 0x0800,
+            "ipv4_src": src_ipv4,
+            "ipv4_dst": dst_ipv4
+        }
+    else:
+        match = {
+            "eth_src": str(src_ep).strip(),
+            "eth_dst": str(dst_ep).strip()
+        }
     proto = str(selected_flow.get("protocol", "")).upper()
     dst_port = selected_flow.get("dst_port")
     if proto == "TCP":
@@ -150,10 +168,6 @@ def extract_elephant_flow_match(
                 logger.warning(f"[Backend Path Steering Warning] Không thể ép kiểu dst_port '{dst_port}' cho UDP: {e}")
     return match
 
-
-def get_emergency_transport_fallback_match() -> Dict[str, Any]:
-    """Fallback có kiểm soát cấp Giao vận (IPv4 TCP) khi chưa trích xuất được 5-tuple đơn lẻ."""
-    return {"eth_type": 0x0800, "ip_proto": 6}
 
 def apply_path_steering(
     target_path_id: str,
@@ -221,7 +235,14 @@ def apply_path_steering(
             logger.error(f"[Backend Path Steering ERROR] Không tìm thấy quy tắc nắn luồng cho tuyến '{target_str}'.")
             return False
 
-        fwd_match = match_fields if match_fields is not None else get_emergency_transport_fallback_match()
+        if not match_fields:
+            logger.error(
+                f"[Backend Path Steering ERROR] Từ chối nắn tuyến '{target_str}': thiếu match_fields tường minh "
+                f"(cấm fallback match={{}} hay ip_proto=6 giả định theo Principle VIII)."
+            )
+            return False
+
+        fwd_match = dict(match_fields)
         rev_match = invert_match_fields(fwd_match)
         # Chỉ cài đặt chiều về (reverse_rules) khi match có ipv4_src/ipv4_dst để tách bạch 2 chiều,
         # tránh đá ngược gói tin chiều đi tại các switch trung gian.
@@ -254,6 +275,36 @@ system_state = telemetry_service.get_state()
 latest_telemetry_snapshot: Optional[Dict[str, Any]] = None
 
 
+async def _apply_auto_policy_action(action: str, decision_meta: Dict[str, Any], default_path_id: str) -> None:
+    """Thực thi quyết định REROUTE/RESTORE từ AUTO_AI, yêu cầu elephant match tường minh (Principle VIII)."""
+    if action == "REROUTE":
+        target_p = str(decision_meta.get("target_path_id", ""))
+        if target_p and target_p != system_state.get("active_path_id"):
+            elephant_match = extract_elephant_flow_match(
+                system_state.get("top_flows", []),
+                target_path_id=target_p
+            )
+            if elephant_match is None:
+                logger.warning(
+                    f"[Backend Path Steering] Chưa tìm thấy elephant flow phù hợp cho tuyến '{target_p}' trong top_flows; "
+                    f"hoãn nắn tuyến chu kỳ này để tránh fallback match={{}} (Principle VIII)."
+                )
+                return
+            ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=elephant_match)
+            if ok:
+                telemetry_service.update_routing_state(target_p, "STEERED", elephant_match)
+            else:
+                logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE (AUTO_AI) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
+    elif action == "RESTORE":
+        if system_state.get("routing_state") == "STEERED" or system_state.get("active_path_id") != default_path_id:
+            steered_match = system_state.get("steered_match")
+            ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
+            if ok:
+                telemetry_service.update_routing_state(default_path_id, "DEFAULT", None)
+            else:
+                logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE (AUTO_AI) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
+
+
 async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
     """
     Hook tự trị điều phối AI & Routing Policy:
@@ -261,9 +312,14 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
     """
     try:
         # 1. Dự báo lưu lượng tương lai từ chuỗi quan sát thuần túy
+        curr_bw = float(system_state.get("current_bandwidth", 0.0))
         history = telemetry_service.get_history()
-        predicted = predictor_instance.predict(history)
-        telemetry_service.set_predicted_bandwidth(predicted)
+        try:
+            predicted = predictor_instance.predict(history)
+            telemetry_service.set_predicted_bandwidth(predicted)
+        except (FileNotFoundError, ValueError, KeyError) as pred_err:
+            logger.warning(f"[Backend AI Prediction Skipped] Không thể suy luận GRU ({pred_err}); đánh giá policy theo current_bandwidth={curr_bw:.2f} Mbps.")
+            predicted = curr_bw
 
         # 2. Đánh giá chính sách điều phối nếu ở chế độ AUTO_AI
         if system_state.get("mode") == "AUTO_AI":
@@ -276,33 +332,13 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
                 eval_path_id = default_path_id
 
             action, meta = policy_engine.evaluate(
-                current_bw=system_state.get("current_bandwidth", 0.0),
+                current_bw=curr_bw,
                 predicted_bw=predicted,
                 active_path_id=eval_path_id,
                 candidate_paths=available_paths,
                 default_path_id=default_path_id
             )
-            if action == "REROUTE":
-                target_p = str(meta.get("target_path_id", ""))
-                if target_p and target_p != system_state.get("active_path_id"):
-                    elephant_match = extract_elephant_flow_match(
-                        system_state.get("top_flows", []),
-                        target_path_id=target_p
-                    )
-                    match_to_use = elephant_match if elephant_match is not None else get_emergency_transport_fallback_match()
-                    ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
-                    if ok:
-                        telemetry_service.update_routing_state(target_p, "STEERED", match_to_use)
-                    else:
-                        logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE (AUTO_AI) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
-            elif action == "RESTORE":
-                if system_state.get("routing_state") == "STEERED" or system_state.get("active_path_id") != default_path_id:
-                    steered_match = system_state.get("steered_match")
-                    ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
-                    if ok:
-                        telemetry_service.update_routing_state(default_path_id, "DEFAULT", None)
-                    else:
-                        logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE (AUTO_AI) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
+            await _apply_auto_policy_action(action, meta, default_path_id)
     except Exception as e:
         logger.error(f"[Backend AI Policy Cycle Error] {e}", exc_info=e)
 
@@ -399,33 +435,7 @@ async def receive_telemetry(telemetry: TelemetryData):
             candidate_paths=available_paths,
             default_path_id=default_path_id
         )
-        if action == "REROUTE":
-            target_p = str(decision_meta.get("target_path_id", ""))
-            if target_p and target_p != system_state.get("active_path_id"):
-                elephant_match = extract_elephant_flow_match(
-                    system_state.get("top_flows", []),
-                    target_path_id=target_p
-                )
-                match_to_use = elephant_match if elephant_match is not None else get_emergency_transport_fallback_match()
-                ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
-                if ok:
-                    system_state["active_path_id"] = target_p
-                    system_state["routing_state"] = "STEERED"
-                    system_state["steered_match"] = match_to_use
-                    telemetry_service.update_routing_state(target_p, "STEERED", match_to_use)
-                else:
-                    logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE (POST /telemetry) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
-        elif action == "RESTORE":
-            if system_state.get("routing_state") == "STEERED" or system_state.get("active_path_id") != default_path_id:
-                steered_match = system_state.get("steered_match")
-                ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
-                if ok:
-                    system_state["active_path_id"] = default_path_id
-                    system_state["routing_state"] = "DEFAULT"
-                    system_state["steered_match"] = None
-                    telemetry_service.update_routing_state(default_path_id, "DEFAULT", None)
-                else:
-                    logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE (POST /telemetry) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
+        await _apply_auto_policy_action(action, decision_meta, default_path_id)
 
     return {
         "success": True,
@@ -468,11 +478,18 @@ async def control_network(req: ControlRequest):
         else:
             target_p = str(target_p)
 
-        elephant_match = extract_elephant_flow_match(
+        match_to_use = dict(req.match_fields) if getattr(req, "match_fields", None) else extract_elephant_flow_match(
             system_state.get("top_flows", []),
             target_path_id=target_p
         )
-        match_to_use = elephant_match if elephant_match is not None else get_emergency_transport_fallback_match()
+        if not match_to_use:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Không thể REROUTE thủ công sang tuyến '{target_p}': chưa có match_fields tường minh "
+                    f"và không tìm thấy elephant flow đang hoạt động trong top_flows (Principle VIII)."
+                )
+            )
         steering_ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
         if steering_ok:
             system_state["active_path_id"] = target_p

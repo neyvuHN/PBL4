@@ -570,7 +570,7 @@ class TestApiRoutesIntegration(unittest.IsolatedAsyncioTestCase):
         """Gửi POST /api/network/control với REROUTE khi không truyền match_fields nhưng có top_flows."""
         mock_steer.return_value = True
         system_state["top_flows"] = [
-            {"src_ip": "10.0.0.1", "dst_ip": "10.0.0.2", "protocol": "TCP", "dst_port": 5001, "byte_count": 1000000}
+            {"src_ip": "10.0.5.30", "dst_ip": "10.0.4.11", "protocol": "TCP", "dst_port": 5001, "byte_count": 1000000}
         ]
         req = ControlRequest(action="REROUTE", target_path_id="17")
         res = await control_network(req)
@@ -578,20 +578,18 @@ class TestApiRoutesIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(system_state["active_path_id"], "17")
         self.assertEqual(system_state["routing_state"], "STEERED")
         self.assertIsNotNone(system_state["steered_match"])
-        self.assertEqual(system_state["steered_match"]["ipv4_src"], "10.0.0.1")
+        self.assertEqual(system_state["steered_match"]["ipv4_src"], "10.0.5.30")
 
     @patch("backend_ai.api.routes.apply_path_steering")
-    async def test_02c_control_network_reroute_uses_guarded_transport_fallback(self, mock_steer):
-        """Khi cả match_fields và top_flows đều rỗng, kích hoạt fallback có kiểm soát (Transport Guarded Match)."""
-        mock_steer.return_value = True
+    async def test_02c_control_network_reroute_fails_fast_without_match_or_flows(self, mock_steer):
+        """Khi cả match_fields và top_flows đều rỗng, phải fail-fast HTTP 400 theo Principle VIII (cấm fallback)."""
+        from fastapi import HTTPException
         system_state["top_flows"] = []
         req = ControlRequest(action="REROUTE", target_path_id="17")
-        res = await control_network(req)
-        self.assertTrue(res["success"])
-        self.assertEqual(system_state["active_path_id"], "17")
-        self.assertEqual(system_state["routing_state"], "STEERED")
-        self.assertIsNotNone(system_state["steered_match"])
-        self.assertEqual(system_state["steered_match"], {"eth_type": 0x0800, "ip_proto": 6})
+        with self.assertRaises(HTTPException) as ctx:
+            await control_network(req)
+        self.assertEqual(ctx.exception.status_code, 400)
+        mock_steer.assert_not_called()
 
     @patch("backend_ai.api.routes.apply_path_steering")
     async def test_03_control_network_restore(self, mock_steer):
