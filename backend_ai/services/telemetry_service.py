@@ -236,11 +236,14 @@ class TelemetryService:
                         self._state["history"] = []
 
                 # Truy xuất động độ trễ danh định và liên kết thuộc tuyến hoạt động
+                # Lưu ý: "IDLE" là trạng thái rảnh rỗi của hệ thống, không phải path_id vật lý
+                curr_active_id = self._state.get("active_path_id")
+                query_path_id = None if curr_active_id in (None, "IDLE", "DEFAULT") else curr_active_id
                 base_latency, _ = topology_service.get_active_path_metrics(
-                    active_path_id=self._state.get("active_path_id")
+                    active_path_id=query_path_id
                 )
                 path_link_keys = topology_service.get_active_path_link_keys(
-                    active_path_id=self._state.get("active_path_id")
+                    active_path_id=query_path_id
                 )
 
                 # Principle VI: Scoped Bottleneck Measurement

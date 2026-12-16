@@ -694,6 +694,7 @@ class TopologyService:
                     "links": full_steps,
                     "routing_state": "STEERED" if is_steered else "DEFAULT",
                     "active_path_id": active_path_id,
+                    "is_transit_flow": bool(traversed_wan_nodes),
                     "state": "STEERED_PATH" if is_steered else "DEFAULT_PATH",
                     "highlight_color": highlight_color,
                     "used_flow_rules": True
@@ -829,6 +830,52 @@ class TopologyService:
         """
         return parse_switch_dpid(node_str, devices_metadata=self.devices_by_id)
 
+    def _normalize_requested_path_id(
+        self,
+        active_path_id: Optional[str] = None,
+        active_path: Optional[str] = None
+    ) -> Optional[str]:
+        """Chuẩn hóa path_id mục tiêu; bỏ qua nhãn trạng thái 'DEFAULT'/'IDLE' để truy vấn tuyến mặc định/thực tế."""
+        raw_req = active_path_id if active_path_id is not None else active_path
+        if raw_req is None:
+            return None
+        req_str = str(raw_req).strip()
+        if not req_str or req_str.upper() in ("DEFAULT", "IDLE"):
+            return None
+        parsed_req_dpid = parse_switch_dpid(req_str, self.devices_by_id)
+        return str(parsed_req_dpid) if parsed_req_dpid is not None else req_str
+
+    def _select_target_active_flow(
+        self,
+        active_flows: List[Dict[str, Any]],
+        req_path_id: Optional[str],
+        src: Optional[str],
+        tgt: Optional[str]
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Chọn luồng hoạt động phù hợp để đo đạc chỉ số tuyến (Principle VI: Scoped Bottleneck Measurement).
+        Khi không chỉ định cặp (src, tgt) cụ thể, chỉ xét các luồng có đi qua nút trung chuyển (is_transit_flow=True)
+        để tránh luồng nội bộ LAN/Data Center (1 Gbps) làm sai lệch số liệu đo đạc nút thắt WAN.
+        """
+        if src and tgt:
+            for flow in active_flows:
+                if flow.get("source") == src and flow.get("target") == tgt:
+                    f_dpid = parse_switch_dpid(flow.get("active_path_id"), self.devices_by_id)
+                    f_norm = str(f_dpid) if f_dpid is not None else str(flow.get("active_path_id", "")).strip()
+                    if req_path_id and f_norm != req_path_id:
+                        continue
+                    return flow
+            return None
+
+        transit_flows = [f for f in active_flows if f.get("is_transit_flow", False)]
+        for flow in transit_flows:
+            f_dpid = parse_switch_dpid(flow.get("active_path_id"), self.devices_by_id)
+            f_norm = str(f_dpid) if f_dpid is not None else str(flow.get("active_path_id", "")).strip()
+            if req_path_id and f_norm != req_path_id:
+                continue
+            return flow
+        return None
+
     def get_active_path_metrics(
         self,
         active_path_id: Optional[str] = None,
@@ -851,38 +898,13 @@ class TopologyService:
         tgt = target_id
 
         # Chuẩn hóa path_id mục tiêu bằng parse_switch_dpid (Principle XI.6: Loại bỏ hoàn toàn .lstrip("s"))
-        req_path_id = active_path_id if active_path_id is not None else (
-            active_path if active_path and active_path != "DEFAULT" else None
-        )
-        if req_path_id is not None:
-            parsed_req_dpid = parse_switch_dpid(req_path_id, self.devices_by_id)
-            req_path_id = str(parsed_req_dpid) if parsed_req_dpid is not None else str(req_path_id).strip()
+        req_path_id = self._normalize_requested_path_id(active_path_id, active_path)
 
         topo = self.get_unified_topology(active_path=req_path_id or "DEFAULT")
         active_flows = topo.get("active_flow_paths", [])
 
-        # 1. Tìm flow tương ứng trong luồng hoạt động thời gian thực
-        target_flow = None
-        if src and tgt:
-            for flow in active_flows:
-                if flow.get("source") == src and flow.get("target") == tgt:
-                    f_dpid = parse_switch_dpid(flow.get("active_path_id"), self.devices_by_id)
-                    f_norm = str(f_dpid) if f_dpid is not None else str(flow.get("active_path_id", "")).strip()
-                    if req_path_id and f_norm != req_path_id:
-                        continue
-                    target_flow = flow
-                    break
-        else:
-            # Caller không chỉ định endpoints cụ thể: tìm flow theo req_path_id hoặc lấy live flow đầu tiên
-            for flow in active_flows:
-                f_dpid = parse_switch_dpid(flow.get("active_path_id"), self.devices_by_id)
-                f_norm = str(f_dpid) if f_dpid is not None else str(flow.get("active_path_id", "")).strip()
-                if req_path_id and f_norm != req_path_id:
-                    continue
-                target_flow = flow
-                break
-            if not target_flow and active_flows:
-                target_flow = active_flows[0]
+        # 1. Tìm flow tương ứng trong luồng hoạt động thời gian thực (chỉ lấy transit flow nếu không chỉ định src/tgt)
+        target_flow = self._select_target_active_flow(active_flows, req_path_id, src, tgt)
 
         if target_flow and target_flow.get("links"):
             # Ánh xạ nhanh thuộc tính của các liên kết
@@ -949,36 +971,12 @@ class TopologyService:
         src = source_id
         tgt = target_id
 
-        req_path_id = active_path_id if active_path_id is not None else (
-            active_path if active_path and active_path != "DEFAULT" else None
-        )
-        if req_path_id is not None:
-            parsed_req_dpid = parse_switch_dpid(req_path_id, self.devices_by_id)
-            req_path_id = str(parsed_req_dpid) if parsed_req_dpid is not None else str(req_path_id).strip()
+        req_path_id = self._normalize_requested_path_id(active_path_id, active_path)
 
         topo = self.get_unified_topology(active_path=req_path_id or "DEFAULT")
         active_flows = topo.get("active_flow_paths", [])
 
-        target_flow = None
-        if src and tgt:
-            for flow in active_flows:
-                if flow.get("source") == src and flow.get("target") == tgt:
-                    f_dpid = parse_switch_dpid(flow.get("active_path_id"), self.devices_by_id)
-                    f_norm = str(f_dpid) if f_dpid is not None else str(flow.get("active_path_id", "")).strip()
-                    if req_path_id and f_norm != req_path_id:
-                        continue
-                    target_flow = flow
-                    break
-        else:
-            for flow in active_flows:
-                f_dpid = parse_switch_dpid(flow.get("active_path_id"), self.devices_by_id)
-                f_norm = str(f_dpid) if f_dpid is not None else str(flow.get("active_path_id", "")).strip()
-                if req_path_id and f_norm != req_path_id:
-                    continue
-                target_flow = flow
-                break
-            if not target_flow and active_flows:
-                target_flow = active_flows[0]
+        target_flow = self._select_target_active_flow(active_flows, req_path_id, src, tgt)
 
         if target_flow and target_flow.get("links"):
             path_keys = []

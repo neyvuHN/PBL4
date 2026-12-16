@@ -16,6 +16,7 @@ Bộ ra quyết định điều phối đa mục tiêu (Multi-Objective AI Decis
 
 import sys
 import os
+import time
 import logging
 import threading
 from typing import Dict, Any, Tuple, List, Optional
@@ -39,6 +40,7 @@ class AutonomousPolicyEngine:
         capacity_mbps: Optional[float] = None,
         surge_threshold_ratio: Optional[float] = None,
         restore_ratio: Optional[float] = None,
+        cooldown_sec: Optional[float] = None,
         alpha: float = 0.5,
         beta: float = 0.3,
         gamma: float = 0.2
@@ -74,6 +76,19 @@ class AutonomousPolicyEngine:
         self.sla_max_delay_ms = float(policy_cfg["sla_max_delay_ms"])
         if self.sla_max_delay_ms <= 0:
             raise ValueError(f"[PolicyEngine ERROR] 'sla_max_delay_ms' phải > 0, nhận được: {self.sla_max_delay_ms}")
+
+        # Nạp thời gian giữ ổn định (Cooldown / Dwell Time) chống Route Flapping từ SSOT metadata (Principle X)
+        if cooldown_sec is not None:
+            self.cooldown_sec = float(cooldown_sec)
+        else:
+            if "cooldown_sec" not in policy_cfg:
+                raise KeyError("[PolicyEngine ERROR] Thiếu 'cooldown_sec' trong 'policy_thresholds' của metadata! (Principle X)")
+            self.cooldown_sec = float(policy_cfg["cooldown_sec"])
+        if self.cooldown_sec < 0:
+            raise ValueError(f"[PolicyEngine ERROR] 'cooldown_sec' phải >= 0, nhận được: {self.cooldown_sec}")
+
+        self._last_transition_time: Optional[float] = None
+        self._last_transition_action: Optional[str] = None
 
         # Khởi tạo dung lượng đường truyền chuẩn xác từ metadata / topology_service (khắc phục Mục 6.5)
         if capacity_mbps is not None:
@@ -264,9 +279,26 @@ class AutonomousPolicyEngine:
 
         max_bw = max(current_bw, predicted_bw)
 
+        # Kiểm tra thời gian giữ ổn định (Cooldown / Dwell Time) chống Route Flapping
+        if self.cooldown_sec > 0 and self._last_transition_time is not None:
+            elapsed = time.monotonic() - self._last_transition_time
+            if elapsed < self.cooldown_sec:
+                remaining = round(self.cooldown_sec - elapsed, 1)
+                return "NONE", {
+                    "action": "NONE",
+                    "target_path_id": curr_path,
+                    "target_capacity_mbps": active_capacity,
+                    "reason": (
+                        f"Đang trong thời gian ổn định (Cooldown còn {remaining:.1f}s / {self.cooldown_sec:.1f}s "
+                        f"sau lệnh {self._last_transition_action}). Giữ nguyên tuyến {curr_path} chống Route Flapping."
+                    )
+                }
+
         # 4. KỊCH BẢN RESTORE: Lưu lượng hạ nhiệt an toàn và đang ở tuyến bị bẻ (khác default_path_id)
         # Ưu tiên khôi phục về default_path_id khi tải đã an toàn cho tuyến mặc định (khắc phục Mục 6.10, 6.19 & 6.26)
         if default_path_id and curr_path != str(default_path_id) and max_bw < restore_trigger_bw:
+            self._last_transition_time = time.monotonic()
+            self._last_transition_action = "RESTORE"
             return "RESTORE", {
                 "action": "RESTORE",
                 "target_path_id": str(default_path_id),
@@ -331,6 +363,8 @@ class AutonomousPolicyEngine:
                     )
                 }
 
+            self._last_transition_time = time.monotonic()
+            self._last_transition_action = "REROUTE"
             return "REROUTE", {
                 "action": "REROUTE",
                 "target_path_id": best_path_id,

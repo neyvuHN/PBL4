@@ -484,6 +484,33 @@ class TestAutonomousPolicyEngine(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.engine.evaluate(current_bw=10.0, predicted_bw=-1.0)
 
+    def test_32_cooldown_prevents_route_flapping(self):
+        """Cooldown chống Route Flapping: sau REROUTE không cho phép RESTORE ngay lập tức trong thời gian giữ ổn định."""
+        engine = AutonomousPolicyEngine(
+            capacity_mbps=50.0,
+            surge_threshold_ratio=0.7,
+            restore_ratio=0.4,
+            cooldown_sec=15.0,
+        )
+        act1, meta1 = engine.evaluate(40.0, 42.0, "16", self.candidate_paths, self.default_path_id)
+        self.assertEqual(act1, "REROUTE")
+        self.assertEqual(meta1["target_path_id"], "15")
+
+        act2, meta2 = engine.evaluate(5.0, 5.0, "15", self.candidate_paths, self.default_path_id)
+        self.assertEqual(act2, "NONE")
+        self.assertEqual(meta2["target_path_id"], "15")
+        self.assertIn("Cooldown", meta2["reason"])
+
+    def test_33_negative_cooldown_raises_value_error(self):
+        """Khởi tạo cooldown_sec < 0 phải fail-fast bằng ValueError."""
+        with self.assertRaises(ValueError):
+            AutonomousPolicyEngine(
+                capacity_mbps=50.0,
+                surge_threshold_ratio=0.7,
+                restore_ratio=0.4,
+                cooldown_sec=-1.0,
+            )
+
 
 class TestApiRoutesIntegration(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
