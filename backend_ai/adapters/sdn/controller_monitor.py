@@ -845,6 +845,10 @@ class ControllerMonitor:
                     if packet_count >= prev_pkts:
                         delta_pkts = packet_count - prev_pkts
                         packet_rate = round(delta_pkts / dt, 1)
+                elif byte_count > 0:
+                    eff_duration = max(0.5, float(duration_sec))
+                    flow_mbps = round((byte_count * 8.0) / (eff_duration * 1e6), 2)
+                    packet_rate = round(packet_count / eff_duration, 1)
 
                 self.prev_flow_map[flow_sig] = (byte_count, packet_count, now)
 
