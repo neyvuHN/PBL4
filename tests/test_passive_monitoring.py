@@ -216,7 +216,8 @@ class TestPassiveMonitoring(unittest.TestCase):
         self.monitor.get_flow_stats = MagicMock(return_value=[f_p100, f_p200])
         with patch("time.time", return_value=1000.0):
             res0 = self.monitor.get_top_heavy_flows(top_n=5, dpids=["12"])
-        self.assertEqual(res0, [])
+        # Lần quét đầu ước lượng theo duration_sec (360 Mbps), không được ra 36000 Mbps ảo do đụng độ flow_sig
+        self.assertTrue(all(f["bandwidth_mbps"] <= 400.0 for f in res0))
 
         # Chu kỳ tiếp theo không có byte mới -> phải trả về [], tuyệt đối không ra 36000 Mbps ảo
         with patch("time.time", return_value=1001.0):

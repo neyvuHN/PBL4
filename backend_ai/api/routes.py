@@ -169,10 +169,6 @@ def extract_elephant_flow_match(
     return match
 
 
-def get_emergency_transport_fallback_match() -> Dict[str, Any]:
-    """Fallback có kiểm soát cấp Giao vận (IPv4 TCP) khi chưa trích xuất được 5-tuple đơn lẻ."""
-    return {"eth_type": 0x0800, "ip_proto": 6}
-
 def apply_path_steering(
     target_path_id: str,
     match_fields: Optional[Dict[str, Any]] = None,
@@ -239,7 +235,14 @@ def apply_path_steering(
             logger.error(f"[Backend Path Steering ERROR] Không tìm thấy quy tắc nắn luồng cho tuyến '{target_str}'.")
             return False
 
-        fwd_match = match_fields if match_fields is not None else get_emergency_transport_fallback_match()
+        if not match_fields:
+            logger.error(
+                f"[Backend Path Steering ERROR] Từ chối nắn tuyến '{target_str}': thiếu match_fields tường minh "
+                f"(cấm fallback match={{}} hay ip_proto=6 giả định theo Principle VIII)."
+            )
+            return False
+
+        fwd_match = dict(match_fields)
         rev_match = invert_match_fields(fwd_match)
         # Chỉ cài đặt chiều về (reverse_rules) khi match có ipv4_src/ipv4_dst để tách bạch 2 chiều,
         # tránh đá ngược gói tin chiều đi tại các switch trung gian.
@@ -309,9 +312,14 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
     """
     try:
         # 1. Dự báo lưu lượng tương lai từ chuỗi quan sát thuần túy
+        curr_bw = float(system_state.get("current_bandwidth", 0.0))
         history = telemetry_service.get_history()
-        predicted = predictor_instance.predict(history)
-        telemetry_service.set_predicted_bandwidth(predicted)
+        try:
+            predicted = predictor_instance.predict(history)
+            telemetry_service.set_predicted_bandwidth(predicted)
+        except (FileNotFoundError, ValueError, KeyError) as pred_err:
+            logger.warning(f"[Backend AI Prediction Skipped] Không thể suy luận GRU ({pred_err}); đánh giá policy theo current_bandwidth={curr_bw:.2f} Mbps.")
+            predicted = curr_bw
 
         # 2. Đánh giá chính sách điều phối nếu ở chế độ AUTO_AI
         if system_state.get("mode") == "AUTO_AI":
@@ -324,7 +332,7 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
                 eval_path_id = default_path_id
 
             action, meta = policy_engine.evaluate(
-                current_bw=system_state.get("current_bandwidth", 0.0),
+                current_bw=curr_bw,
                 predicted_bw=predicted,
                 active_path_id=eval_path_id,
                 candidate_paths=available_paths,
@@ -470,11 +478,18 @@ async def control_network(req: ControlRequest):
         else:
             target_p = str(target_p)
 
-        elephant_match = extract_elephant_flow_match(
+        match_to_use = dict(req.match_fields) if getattr(req, "match_fields", None) else extract_elephant_flow_match(
             system_state.get("top_flows", []),
             target_path_id=target_p
         )
-        match_to_use = elephant_match if elephant_match is not None else get_emergency_transport_fallback_match()
+        if not match_to_use:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Không thể REROUTE thủ công sang tuyến '{target_p}': chưa có match_fields tường minh "
+                    f"và không tìm thấy elephant flow đang hoạt động trong top_flows (Principle VIII)."
+                )
+            )
         steering_ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
         if steering_ok:
             system_state["active_path_id"] = target_p
