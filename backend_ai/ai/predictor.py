@@ -1,86 +1,148 @@
 """
-AI Service: Traffic Predictor & Prediction Service (Principle VIII, IX, X Compliance)
-Quản lý chuỗi thời gian dự báo lưu lượng mạng:
-- Tách biệt hoàn toàn trạng thái: Dữ liệu dự báo được gắn timestamp, horizon_seconds = 5, confidence_score.
+AI Service: Traffic Predictor & Prediction Service (Strict GRU Only - Zero Fallback)
+Quản lý chuỗi thời gian dự báo lưu lượng mạng bằng mô hình GRU (hỗ trợ cả 2 chế độ
+đặc trưng 'bw_only' và 'bw_delta'):
+- Fail-fast tuyệt đối: Không dùng Heuristic fallback khi thiếu PyTorch, thiếu/lỗi checkpoint,
+  hoặc chuỗi quan sát chưa đủ độ dài lookback (Principle VIII).
+- Tách biệt hoàn toàn trạng thái: Dữ liệu dự báo được gắn timestamp, horizon_seconds, confidence_score.
 - Không lưu chung đụng làm bẩn telemetry thực tế.
-- Khi mô hình PyTorch lỗi/không có checkpoint: Tự động fallback sang thuật toán Trend Heuristic mà không làm đứt chuỗi dữ liệu.
-- Tuân thủ Principle VIII: Không mock confidence score giả lập (trả None khi chạy Heuristic).
-- Chuẩn hóa Structured Logging toàn diện (Principle VIII.7 & Bước 11).
 """
 
 import os
-import sys
 import time
 import logging
 import threading
 from typing import List, Dict, Any, Optional
 
+import torch
+
+from backend_ai.ai.features import (
+    FEATURE_INPUT_SIZES,
+    FeatureScaler,
+    extract_feature_matrix,
+    validate_feature_mode,
+)
+from backend_ai.ai.model import GRUForecaster
+
 logger = logging.getLogger("backend_ai.ai.predictor")
-
-try:
-    import torch
-    TORCH_AVAILABLE = True
-except ImportError as e:
-    # WARNING: SILENT_EXCEPTION_ALLOWED - Soft dependency for lightweight execution without PyTorch
-    torch = None
-    TORCH_AVAILABLE = False
-    logger.info(f"[AI Predictor Info] PyTorch không có sẵn trong môi trường ({e}). Hệ thống khởi động ở chế độ Heuristic.")
-
-from backend_ai.ai.model import LSTMForecaster
 
 
 class TrafficPredictor:
-    """Class quản lý dự đoán lưu lượng mạng thời gian thực (PredictionService)."""
+    """Class quản lý dự đoán lưu lượng mạng thời gian thực dùng GRU thuần túy (PredictionService)."""
 
-    def __init__(self, checkpoint_path: str = "data/checkpoints/lstm_model.pt"):
-        self.checkpoint_path = checkpoint_path
-        self.model = LSTMForecaster()
-        self.model.eval()
+    DEFAULT_CHECKPOINT_PATH = "data/checkpoints/gru_model.pt"
+
+    def __init__(self, checkpoint_path: Optional[str] = None):
+        self.checkpoint_path = (
+            checkpoint_path
+            if checkpoint_path is not None
+            else os.getenv("AI_GRU_CHECKPOINT_PATH", self.DEFAULT_CHECKPOINT_PATH)
+        )
+        self.feature_mode: str
+        self.lookback: int
+        self.horizon_seconds: int
+        self.scaler: FeatureScaler
+        self.checkpoint_confidence_score: Optional[float]
+        self.model: GRUForecaster
         self.has_checkpoint = False
         self._load_weights()
 
     def _load_weights(self) -> None:
-        """Nạp trọng số mô hình từ checkpoint nếu tồn tại."""
-        if TORCH_AVAILABLE and os.path.exists(self.checkpoint_path):
-            try:
-                self.model.load_state_dict(torch.load(self.checkpoint_path))
-                self.has_checkpoint = True
-                logger.info(f"[AI Predictor] Nạp checkpoint mô hình thành công từ {self.checkpoint_path}")
-            except Exception as e:
-                logger.warning(f"[AI Predictor] Lỗi khi nạp checkpoint: {e}. Chuyển sang chế độ Heuristic.")
-        else:
-            logger.info("[AI Predictor] Checkpoint không tồn tại hoặc PyTorch chưa cài đặt. Chạy ở chế độ Trend Heuristic.")
+        """Nạp trọng số mô hình GRU, cấu hình đặc trưng và scaler từ checkpoint bundle (Fail-Fast)."""
+        if not os.path.exists(self.checkpoint_path):
+            msg = f"[AI Predictor ERROR] Không tìm thấy checkpoint GRU tại: '{self.checkpoint_path}'."
+            logger.error(msg)
+            raise FileNotFoundError(msg)
+
+        try:
+            checkpoint = torch.load(self.checkpoint_path, map_location="cpu", weights_only=True)
+            if not isinstance(checkpoint, dict):
+                raise ValueError("Checkpoint phải là dictionary bundle chứa model_config, data_config và scaler.")
+
+            model_type = checkpoint.get("model_type")
+            if model_type != "GRU":
+                raise ValueError(f"Checkpoint không phải kiến trúc GRU (nhận model_type={model_type!r}).")
+
+            model_config = checkpoint["model_config"]
+            data_config = checkpoint["data_config"]
+            scaler_dict = checkpoint["scaler"]
+            state_dict = checkpoint["model_state_dict"]
+
+            loaded_mode = validate_feature_mode(str(data_config["feature_mode"]))
+            expected_input_size = FEATURE_INPUT_SIZES[loaded_mode]
+            if int(model_config["input_size"]) != expected_input_size:
+                raise ValueError(
+                    f"Không khớp input_size={model_config['input_size']} với feature_mode='{loaded_mode}' "
+                    f"(yêu cầu {expected_input_size})."
+                )
+
+            loaded_lookback = int(data_config["lookback"])
+            if loaded_lookback < 1:
+                raise ValueError(f"lookback trong checkpoint không hợp lệ: {loaded_lookback}")
+
+            loaded_scaler = FeatureScaler.from_dict(scaler_dict)
+            loaded_model = GRUForecaster(
+                input_size=int(model_config["input_size"]),
+                hidden_size=int(model_config["hidden_size"]),
+                num_layers=int(model_config["num_layers"]),
+                dropout=float(model_config.get("dropout", 0.0)),
+            )
+            loaded_model.load_state_dict(state_dict)
+            loaded_model.eval()
+
+            metrics = checkpoint.get("metrics") or {}
+            raw_conf = metrics.get("confidence_score")
+            conf_score: Optional[float] = float(raw_conf) if raw_conf is not None else None
+
+            self.model = loaded_model
+            self.feature_mode = loaded_mode
+            self.lookback = loaded_lookback
+            self.horizon_seconds = int(data_config.get("horizon_seconds", 5))
+            self.scaler = loaded_scaler
+            self.checkpoint_confidence_score = conf_score
+            self.has_checkpoint = True
+
+            logger.info(
+                f"[AI Predictor] Nạp checkpoint GRU thành công từ {self.checkpoint_path} "
+                f"(feature_mode={self.feature_mode}, lookback={self.lookback}, confidence={conf_score})"
+            )
+        except Exception as e:
+            self.has_checkpoint = False
+            logger.error(
+                f"[AI Predictor ERROR] Lỗi khi nạp checkpoint GRU '{self.checkpoint_path}': {e}",
+                exc_info=True,
+            )
+            raise
 
     def predict(self, recent_sequence: List[float]) -> float:
         """
-        Thực hiện suy luận (Inference) từ chuỗi băng thông gần nhất.
-        Đảm bảo tính liên tục của dữ liệu và an toàn luồng (Stateless với recent_sequence).
+        Thực hiện suy luận GRU thuần túy từ chuỗi băng thông gần nhất (Fail-Fast).
         """
         if not recent_sequence:
-            return 0.0
+            raise ValueError("[AI Predictor ERROR] Chuỗi recent_sequence rỗng, không thể suy luận GRU.")
 
-        last_bw = float(recent_sequence[-1])
+        if len(recent_sequence) < self.lookback:
+            raise ValueError(
+                f"[AI Predictor ERROR] Chuỗi lịch sử ({len(recent_sequence)}) nhỏ hơn "
+                f"lookback={self.lookback} của mô hình GRU ({self.feature_mode})."
+            )
 
-        if self.has_checkpoint:
-            try:
-                seq_tensor = torch.tensor(recent_sequence, dtype=torch.float32).unsqueeze(0).unsqueeze(-1)
-                with torch.no_grad():
-                    pred = self.model(seq_tensor).item()
-                    return max(0.0, round(float(pred), 1))
-            except Exception as e:
-                logger.error(
-                    f"[AI Predictor ERROR] Suy luận PyTorch thất bại: {e} "
-                    f"(sequence_len={len(recent_sequence)}). Chuyển sang fallback Heuristic."
-                )
-
-        # Heuristic Predictor (Moving Average + Trend Growth)
-        if len(recent_sequence) >= 2:
-            trend = (recent_sequence[-1] - recent_sequence[0]) / len(recent_sequence)
-        else:
-            trend = 0.0
-
-        predicted = last_bw + (trend * 1.5) + (2.5 if last_bw > 5.0 else 0.5)
-        return max(0.0, round(predicted, 1))
+        try:
+            window = recent_sequence[-self.lookback :]
+            feat_matrix = extract_feature_matrix(window, self.feature_mode)
+            scaled_features = self.scaler.transform_features(feat_matrix)
+            seq_tensor = torch.from_numpy(scaled_features).unsqueeze(0)
+            with torch.no_grad():
+                scaled_pred = float(self.model(seq_tensor).item())
+            pred_mbps = float(self.scaler.inverse_transform_target(scaled_pred))
+            return max(0.0, round(pred_mbps, 1))
+        except Exception as e:
+            logger.error(
+                f"[AI Predictor ERROR] Suy luận GRU thất bại: {e} "
+                f"(sequence_len={len(recent_sequence)}, feature_mode={self.feature_mode}).",
+                exc_info=True,
+            )
+            raise
 
     def predict_detailed(
         self,
@@ -88,18 +150,10 @@ class TrafficPredictor:
         surge_threshold_mbps: Optional[float] = None
     ) -> Dict[str, Any]:
         """
-        Thực hiện dự báo kèm đầy đủ metadata chuỗi thời gian (PredictionService Contract).
-        Tách biệt hoàn toàn trạng thái, không làm bẩn telemetry thực tế:
-        - timestamp: Thời điểm thực hiện dự báo (Unix timestamp).
-        - horizon_seconds = 5: Khoảng thời gian dự báo tương lai T+5s.
-        - confidence_score: Điểm tin cậy (0.0 - 1.0) khi có mô hình PyTorch; None khi chạy Heuristic (Principle VIII.2).
-        - surge_risk: Cảnh báo nguy cơ lưu lượng vượt ngưỡng kích hoạt bẻ tuyến.
+        Thực hiện dự báo GRU kèm đầy đủ metadata chuỗi thời gian (PredictionService Contract).
         """
-        current_bw = float(recent_sequence[-1]) if recent_sequence else 0.0
         predicted_bw = self.predict(recent_sequence)
-
-        # Principle VIII.2: Tuyệt đối không mock điểm tin cậy khi chạy giải thuật Trend Heuristic
-        confidence_score: Optional[float] = 0.90 if self.has_checkpoint else None
+        current_bw = float(recent_sequence[-1])
 
         surge_risk = False
         if surge_threshold_mbps is not None and surge_threshold_mbps > 0:
@@ -108,11 +162,13 @@ class TrafficPredictor:
         return {
             "current_bandwidth": current_bw,
             "predicted_bandwidth": predicted_bw,
-            "confidence_score": confidence_score,
+            "confidence_score": self.checkpoint_confidence_score,
             "surge_risk": surge_risk,
-            "horizon_seconds": 5,
+            "horizon_seconds": self.horizon_seconds,
             "timestamp": time.time(),
-            "has_ai_checkpoint": self.has_checkpoint
+            "has_ai_checkpoint": self.has_checkpoint,
+            "model_type": "GRU",
+            "feature_mode": self.feature_mode,
         }
 
 

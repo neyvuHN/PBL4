@@ -3,7 +3,7 @@
   "description": "Enterprise Network Topology Metadata Specification for PBL4 SDN Orchestrator",
   "policy_thresholds": {
     "congestion_ratio": 0.85,
-    "restore_ratio": 0.60,
+    "restore_ratio": 0.6,
     "sla_max_delay_ms": 100.0,
     "reference_bandwidth_mbps": 1000.0,
     "cooldown_sec": 15.0

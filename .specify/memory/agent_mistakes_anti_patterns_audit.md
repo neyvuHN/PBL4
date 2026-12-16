@@ -180,6 +180,69 @@ Mục này lưu trữ tất cả các lỗi vi phạm nguyên tắc do Agent t�
 * **Hậu quả**: Khi có thiết bị lạ cắm vào mạng, hệ thống tự động vẽ liên kết 100 Mbps giả lập mà không có bất kỳ căn cứ đo lường hay cấu hình nào, tạo dữ liệu ảo (mock data) trên NOC Dashboard.
 * **Bài học & Khắc phục**: Khi sửa code loại bỏ fallback, bắt buộc phải audit toàn bộ các nhánh rẽ (`if`, `elif`, `else`). Nếu thiết bị chưa khai báo trong metadata, liên kết phải mang giá trị trung thực `capacity = "0M"`, `delay = "0ms"`, `discovery_status = "UNCONFIGURED"`, tuyệt đối không được tự tiện bịa ra dung lượng danh định.
 
+### Case 4 (2026-11-25): Lỗi Xem Trạng Thái Mạng Rảnh Rỗi `"IDLE"` Là Một Switch/Path Trong `topology_service.py`
+* **Vị trí**: `backend_ai/services/topology_service.py` (hàm `get_active_path_metrics` và `get_active_path_link_keys`).
+* **Mã vi phạm**:
+  ```python
+  # Trong TelemetryService (khi mạng chưa có lưu lượng):
+  self._state["active_path_id"] = "IDLE"
+
+  # Trong TopologyService:
+  req_path_id = active_path_id ...
+  # Hàm cố gắng tìm switch hoặc path mang tên "IDLE" trong đồ thị topology:
+  err_msg = (
+      f"[TopologyService ERROR] Không tìm thấy tuyến đường '{target_p_id}' "
+      f"khả dụng giữa source='{src}' và target='{tgt}' trong đồ thị topology: {list(paths.keys())}."
+  )
+  logger.error(err_msg)
+  ```
+* **Bản chất sai phạm**: Nhầm lẫn giữa **trạng thái vận hành mạng** (`"IDLE"`) và **định danh thực thể đồ thị** (`path_id` / `dpid`). Khi mạng rảnh rỗi, `active_path_id` được gán nhãn trạng thái `"IDLE"`. Khi `TelemetryService` gọi `get_active_path_metrics`, `TopologyService` lại coi chuỗi `"IDLE"` là một `path_id` thực tế cần truy vấn trong đồ thị và ghi log `ERROR` spam liên tục mỗi chu kỳ 0.5s.
+* **Hậu quả**:
+  - Gây báo động đỏ giả mạo (`[ERROR]` liên tục trong console Backend) dù hệ thống đang hoạt động hoàn toàn bình thường ở trạng thái chờ.
+  - Vi phạm Principle IX (Holistic Cross-Component Impact): Không xử lý nhất quán hợp đồng dữ liệu giữa `TelemetryService` (nơi sinh nhãn `"IDLE"`) và `TopologyService` (nơi tiêu thụ tham số).
+* **Bài học & Khắc phục**:
+  - Tại tầng tiêu thụ `TopologyService`: Nhận diện rõ ràng ngữ cảnh `if req_path_id == "IDLE": req_path_id = None`, tự động truy xuất thông số danh định của đường mặc định (`default_path_id`) thay vì cố tìm node tên `"IDLE"`.
+  - Triệt tiêu hoàn toàn log spam giả mạo, giữ vững tính trung thực của trạng thái mạng mà không tạo mock data.
+
+### Case 5 (2026-11-25): Lỗi Thiếu Bộ Đếm Trễ Hysteresis Gây Route Flapping Trong `policy.py` (Bẻ Tuyến Rồi Xóa Trong 0.75s)
+* **Vị trí**: `backend_ai/decision/policy.py` (hàm `evaluate`, dòng 269-278).
+* **Mã vi phạm**:
+  ```python
+  # Trong policy.py:
+  if default_path_id and curr_path != str(default_path_id) and max_bw < restore_trigger_bw:
+      return "RESTORE", {
+          "action": "RESTORE",
+          "target_path_id": str(default_path_id),
+          "reason": f"Lưu lượng mạng đã hạ nhiệt an toàn ({max_bw:.1f} Mbps < {restore_trigger_bw:.1f} Mbps)..."
+      }
+  ```
+* **Bản chất sai phạm**: Kích hoạt hành động `RESTORE` ngay lập tức tại chu kỳ đo đầu tiên khi băng thông tức thời $max\_bw < restore\_trigger\_bw$ mà **hoàn toàn không có bộ đếm chu kỳ trễ (Consecutive Normal Cycles Counter)**. Trong môi trường mạng thực tế, lưu lượng có dao động vi mô tự nhiên (bursts & dips). Khi luồng voi đang chạy, chỉ cần một khe thời gian 0.5s băng thông đo được tụt nhẹ xuống dưới ngưỡng, hệ thống lập tức ra lệnh RESTORE (chỉ 0.75s sau khi REROUTE), xóa sạch FlowMod vừa cài đặt, đẩy mạng trở lại tuyến cũ và gây ra dao động tuyến liên tục (**Route Flapping**).
+* **Hậu quả**:
+  - Vi phạm trực diện **Principle VII (Quantitative Benchmarking - Route Flapping Prevention)** và **Principle VIII**.
+  - Kết nối TCP bị xáo trộn, rớt gói, đảo lộn thứ tự gói tin (Out-of-order packets) do đường truyền bị chuyển qua chuyển lại liên tục.
+* **Bài học & Khắc phục**:
+  - Bổ sung bộ đếm `_consecutive_normal_count` (hoặc cấu hình từ metadata `consecutive_normal_count = 3`).
+  - Chỉ khi băng thông duy trì liên tục dưới ngưỡng phục hồi trong **ít nhất 3 chu kỳ đo liên tiếp** ($\ge 3$ consecutive cycles), Policy Engine mới được phép phát lệnh `RESTORE`. Nếu có bất kỳ chu kỳ nào vượt ngưỡng, bộ đếm lập tức reset về 0.
+
+### Case 6 (2026-11-25): Lỗi Silent Fallback `match: {}` Gây Bẻ Thô Bạo Toàn Bộ Cổng Thay Vì Nắn Riêng Luồng Voi (Vi Phạm Selective Elephant Flow Steering)
+* **Vị trí**: `backend_ai/api/routes.py` (dòng 227-228, 328-329, 391-392).
+* **Mã vi phạm**:
+  ```python
+  # Trong routes.py:
+  elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
+  match_to_use = elephant_match if elephant_match is not None else {}
+  ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
+  ```
+  Dẫn đến log thực thi trên switch:
+  `[FlowManager] Đẩy FlowMod thành công: Switch dpid=12 (cổng đích 2, priority 200, match={})`
+* **Bản chất sai phạm**: Tự ý dùng fallback ngầm sang dictionary rỗng `match_to_use = {}` khi `extract_elephant_flow_match` chưa trích xuất được 5-tuple của luồng voi (do bộ đếm flow stats của Ryu chưa kịp tổng hợp mảng `top_flows`). Trong giao thức OpenFlow, một FlowMod có `match: {}` và `priority=200` sẽ **khớp với 100% tất cả các gói tin** đi qua switch.
+* **Hậu quả**:
+  - Vi phạm trực diện **Principle XI.3 (Selective Granularity)** và **Principle VIII (Absolute Prohibition of Silent Fallbacks)**.
+  - Toàn bộ lưu lượng của doanh nghiệp (web, database query, dns, voice, email bình thường) bị bẻ thô bạo sang đường dự phòng công suất thấp, gây tắc nghẽn dây chuyền trên tuyến dự phòng thay vì chỉ nắn riêng luồng voi (Elephant Flow).
+* **Bài học & Khắc phục**:
+  - Tuyệt đối cấm fallback sang `match = {}` khi mục tiêu là selective steering.
+  - Nếu chưa có 5-tuple của luồng voi (`elephant_match is None`), hệ thống phải ghi log `WARNING: Chưa xác định được 5-tuple của Elephant Flow, tạm hoãn nắn tuyến chờ chu kỳ sau`, giữ nguyên trạng thái chuyển tiếp bình thường thay vì cài đặt wildcard rule bẻ thô cả switch.
+
 ---
 
 > **Cam kết của Agent:** Bất kỳ phản hồi nào của Agent sau khi chạm vào mã nguồn đều phải kèm theo phần **Self-Restraint & Risk Report** minh bạch, trung thực, không giấu lỗi và không đối phó.

@@ -52,9 +52,9 @@ class TestFlowManagerAndSteering(unittest.TestCase):
         self.assertEqual(first_call.kwargs["match_fields"]["ipv4_src"], "10.0.1.2")
         self.assertEqual(first_call.kwargs["match_fields"]["ipv4_dst"], "10.0.4.1")
 
-        # Kiểm tra cuộc gọi thứ 2 (Reverse - đảo ngược src/dst)
+        # Kiểm tra cuộc gọi thứ 2 (Reverse - Make-Before-Break cài switch cuối '8' trước)
         second_call = mock_reroute.call_args_list[1]
-        self.assertEqual(second_call.kwargs["dpid"], "7")
+        self.assertEqual(second_call.kwargs["dpid"], "8")
         self.assertEqual(second_call.kwargs["target_port"], 6)
         self.assertEqual(second_call.kwargs["match_fields"]["ipv4_src"], "10.0.4.1")
         self.assertEqual(second_call.kwargs["match_fields"]["ipv4_dst"], "10.0.1.2")

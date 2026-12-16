@@ -168,6 +168,11 @@ def extract_elephant_flow_match(
                 logger.warning(f"[Backend Path Steering Warning] Không thể ép kiểu dst_port '{dst_port}' cho UDP: {e}")
     return match
 
+
+def get_emergency_transport_fallback_match() -> Dict[str, Any]:
+    """Fallback có kiểm soát cấp Giao vận (IPv4 TCP) khi chưa trích xuất được 5-tuple đơn lẻ."""
+    return {"eth_type": 0x0800, "ip_proto": 6}
+
 def apply_path_steering(
     target_path_id: str,
     match_fields: Optional[Dict[str, Any]] = None,
@@ -234,11 +239,14 @@ def apply_path_steering(
             logger.error(f"[Backend Path Steering ERROR] Không tìm thấy quy tắc nắn luồng cho tuyến '{target_str}'.")
             return False
 
-        fwd_match = match_fields if match_fields is not None else {}
+        fwd_match = match_fields if match_fields is not None else get_emergency_transport_fallback_match()
         rev_match = invert_match_fields(fwd_match)
+        # Chỉ cài đặt chiều về (reverse_rules) khi match có ipv4_src/ipv4_dst để tách bạch 2 chiều,
+        # tránh đá ngược gói tin chiều đi tại các switch trung gian.
+        effective_reverse_rules = reverse_rules if ("ipv4_src" in fwd_match and "ipv4_dst" in fwd_match) else []
         all_ok = get_flow_manager_instance().reroute_symmetric_path(
             forward_rules=forward_rules,
-            reverse_rules=reverse_rules,
+            reverse_rules=effective_reverse_rules,
             match_fields=fwd_match,
             priority=200,
             idle_timeout=0,
@@ -336,6 +344,15 @@ async def ryu_polling_loop(shutdown_event: Optional[asyncio.Event] = None):
     await telemetry_service.start(shutdown_event=shutdown_event)
 
 
+def _has_gru_checkpoint() -> bool:
+    """Kiểm tra trạng thái checkpoint GRU sẵn sàng mà không dùng fallback giả lập."""
+    try:
+        return bool(getattr(predictor_instance, "has_checkpoint", False))
+    except (FileNotFoundError, ValueError, KeyError) as e:
+        logger.warning(f"[Backend AI] Checkpoint GRU chưa sẵn sàng: {e}")
+        return False
+
+
 @router.get("/status", response_model=NetworkStatusResponse)
 async def get_network_status():
     """
@@ -343,7 +360,7 @@ async def get_network_status():
     Triệt tiêu việc tính toán lặp lại đồ thị Dijkstra (Bước 6).
     """
     snapshot = telemetry_service.get_latest_snapshot(force_refresh=True)
-    snapshot["has_ai_checkpoint"] = bool(getattr(predictor_instance, "has_checkpoint", False))
+    snapshot["has_ai_checkpoint"] = _has_gru_checkpoint()
     return NetworkStatusResponse(**snapshot)
 
 
@@ -353,7 +370,7 @@ def get_latest_telemetry_snapshot(force_refresh: bool = False) -> Dict[str, Any]
     Triệt tiêu 100% việc tính toán lặp đồ thị Dijkstra cho từng client (Principle IX.1 & Performance).
     """
     snapshot = telemetry_service.get_latest_snapshot(force_refresh=force_refresh)
-    snapshot["has_ai_checkpoint"] = bool(getattr(predictor_instance, "has_checkpoint", False))
+    snapshot["has_ai_checkpoint"] = _has_gru_checkpoint()
     return snapshot
 
 
@@ -385,13 +402,17 @@ async def receive_telemetry(telemetry: TelemetryData):
     """Tiếp nhận dữ liệu đo đạc telemetry từ Controller hoặc Client (chuyển tiếp TelemetryService)."""
     telemetry_service.ingest_external_telemetry(telemetry)
 
-    # Chạy AI Predictor trên chuỗi lịch sử sạch của TelemetryService
-    predicted = await asyncio.to_thread(predictor_instance.predict, telemetry_service.get_history())
-    telemetry_service.set_predicted_bandwidth(predicted)
+    # Chạy AI Predictor GRU thuần túy trên chuỗi lịch sử sạch của TelemetryService (Zero Fallback)
+    predicted: Optional[float] = None
+    try:
+        predicted = await asyncio.to_thread(predictor_instance.predict, telemetry_service.get_history())
+        telemetry_service.set_predicted_bandwidth(predicted)
+    except (FileNotFoundError, ValueError, KeyError) as e:
+        logger.warning(f"[Backend AI Prediction Skipped] Không thể suy luận GRU: {e}")
 
-    # Đánh giá Policy nếu đang ở chế độ AUTO_AI
+    # Đánh giá Policy nếu đang ở chế độ AUTO_AI và đã có kết quả dự báo GRU hợp lệ
     action, decision_meta = "NONE", {}
-    if system_state.get("mode") == "AUTO_AI":
+    if predicted is not None and system_state.get("mode") == "AUTO_AI":
         transit_disc = topology_service.discover_transit_paths()
         available_paths = transit_disc.get("sorted_paths", [])
         default_path_id = str(transit_disc.get("default_path_id", ""))
@@ -453,7 +474,7 @@ async def control_network(req: ControlRequest):
             system_state.get("top_flows", []),
             target_path_id=target_p
         )
-        match_to_use = elephant_match if elephant_match is not None else {}
+        match_to_use = elephant_match if elephant_match is not None else get_emergency_transport_fallback_match()
         steering_ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
         if steering_ok:
             system_state["active_path_id"] = target_p
