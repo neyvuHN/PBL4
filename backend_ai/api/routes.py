@@ -61,16 +61,69 @@ flow_manager_instance = _LazyShimProxy(get_flow_manager_instance)
 topology_service.monitor = telemetry_service.monitor
 
 
-def extract_elephant_flow_match(top_flows: list) -> Optional[Dict[str, Any]]:
+def extract_elephant_flow_match(
+    top_flows: list,
+    target_path_id: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
     """
     Trích xuất thông số 5-tuple của luồng nặng nhất (Elephant Flow) để cài đặt selective flow steering.
     Đảm bảo tính hạt mịn (Flow Granularity) thay vì bẻ thô toàn bộ cổng.
+    Tuân thủ Nguyên tắc XI & VIII (Topology-Agnostic):
+    - Nếu có target_path_id, ưu tiên chọn luồng có cặp endpoints (src_ip -> dst_ip) có đường đi
+      khả dụng qua transit target_path_id đó (tránh bẻ nhầm luồng nội bộ LAN/Data Center).
+    - Tương thích ngược hoàn toàn: nếu không truyền target_path_id hoặc không khớp luồng riêng biệt,
+      lấy luồng đầu tiên hợp lệ theo thứ tự băng thông.
     """
     if not top_flows:
         return None
-    elephant = top_flows[0]
-    src_ip = elephant.get("src_ip")
-    dst_ip = elephant.get("dst_ip")
+
+    # Lọc ứng viên phù hợp với target_path_id theo đồ thị động
+    selected_flow = None
+    if target_path_id:
+        target_str = str(target_path_id).strip()
+        for flow in top_flows:
+            s_ip = flow.get("src_ip")
+            d_ip = flow.get("dst_ip")
+            if not s_ip or not d_ip:
+                continue
+            # Kiểm tra xem 2 endpoint có cắm cùng 1 switch nội bộ (LAN) không. Nếu cùng switch thì không phải transit flow.
+            sw_src = topology_service._resolve_switch_for_endpoint(s_ip)
+            sw_dst = topology_service._resolve_switch_for_endpoint(d_ip)
+            if not sw_src or not sw_dst or sw_src == sw_dst:
+                continue
+
+            # Kiểm tra xem target_path_id có nằm trong tập transit paths của cặp endpoint này không
+            try:
+                fp_info = topology_service.discover_transit_paths(source_id=s_ip, target_id=d_ip)
+                # Chỉ chấp nhận khi thực sự là flow-specific transit (source_sw != target_sw)
+                if fp_info.get("source_sw") and fp_info.get("target_sw"):
+                    available_transit_ids = set(fp_info.get("paths", {}).keys())
+                    if target_str in available_transit_ids:
+                        selected_flow = flow
+                        break
+            except Exception as e:
+                logger.warning(f"[Elephant Match Warning] Lỗi kiểm tra transit paths cho {s_ip}->{d_ip}: {e}")
+
+    # Nếu có chỉ định target_path_id mà không tìm thấy luồng nào đi qua tuyến đó,
+    # tuyệt đối KHÔNG fallback lấy bừa top_flows[0] (tránh vi phạm Principle VIII: Silent Fallback
+    # và tránh gán nhầm IP của luồng nội bộ LAN/Data Center vào luật nắn tuyến WAN).
+    if target_path_id and selected_flow is None:
+        logger.warning(
+            f"[Elephant Match] Không tìm thấy luồng nào trong top_flows đi qua tuyến '{target_path_id}'. "
+            f"Từ chối gán nhầm luồng nội bộ LAN theo Principle VIII."
+        )
+        return None
+
+    # Trường hợp caller không truyền target_path_id (hỏi luồng nặng nhất chung của toàn mạng, ví dụ Unit Test)
+    if selected_flow is None:
+        logger.info(
+            "[Elephant Match] Caller không truyền target_path_id cụ thể. "
+            "Trích xuất 5-tuple của luồng nặng nhất toàn mạng (top_flows[0]) phục vụ kiểm thử/phân tích chung."
+        )
+        selected_flow = top_flows[0]
+
+    src_ip = selected_flow.get("src_ip")
+    dst_ip = selected_flow.get("dst_ip")
     if not src_ip or not dst_ip:
         return None
 
@@ -79,8 +132,8 @@ def extract_elephant_flow_match(top_flows: list) -> Optional[Dict[str, Any]]:
         "ipv4_src": str(src_ip),
         "ipv4_dst": str(dst_ip)
     }
-    proto = str(elephant.get("protocol", "")).upper()
-    dst_port = elephant.get("dst_port")
+    proto = str(selected_flow.get("protocol", "")).upper()
+    dst_port = selected_flow.get("dst_port")
     if proto == "TCP":
         match["ip_proto"] = 6
         if dst_port is not None and dst_port != 0:
@@ -224,7 +277,10 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
             if action == "REROUTE":
                 target_p = str(meta.get("target_path_id", ""))
                 if target_p and target_p != system_state.get("active_path_id"):
-                    elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
+                    elephant_match = extract_elephant_flow_match(
+                        system_state.get("top_flows", []),
+                        target_path_id=target_p
+                    )
                     match_to_use = elephant_match if elephant_match is not None else {}
                     ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
                     if ok:
@@ -325,7 +381,10 @@ async def receive_telemetry(telemetry: TelemetryData):
         if action == "REROUTE":
             target_p = str(decision_meta.get("target_path_id", ""))
             if target_p and target_p != system_state.get("active_path_id"):
-                elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
+                elephant_match = extract_elephant_flow_match(
+                    system_state.get("top_flows", []),
+                    target_path_id=target_p
+                )
                 match_to_use = elephant_match if elephant_match is not None else {}
                 ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
                 if ok:
@@ -388,7 +447,10 @@ async def control_network(req: ControlRequest):
         else:
             target_p = str(target_p)
 
-        elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
+        elephant_match = extract_elephant_flow_match(
+            system_state.get("top_flows", []),
+            target_path_id=target_p
+        )
         match_to_use = elephant_match if elephant_match is not None else {}
         steering_ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
         if steering_ok:

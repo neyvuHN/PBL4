@@ -591,3 +591,20 @@ Việc giữ lại hai nhãn `"type": "firewall"` và `"type": "lb"` cho các sw
   * `attached_port: 2` đại diện cho sợi cáp từ card mạng của Host cắm vào cổng số 2 trên Switch.
   * Vì là sợi cáp cắm vào switch, cổng này **bắt buộc phải nằm trong dải cổng vật lý: $1 \le \text{port} \le 65279$**.
   * Nếu validator chỉ kiểm tra `attached_port < 1` mà bỏ quên cận trên ($> 65279$), người dùng có thể cấu hình nhầm `attached_port: 65534` (cổng LOCAL của switch). Khi Mininet gọi lệnh cắm dây `net.addLink(host, switch, port2=65534)`, Open vSwitch sẽ crash hoặc báo lỗi xung đột với interface hệ thống của Switch.
+
+
+---
+
+## CÂU HỎI: PHÂN BIỆT ĐIỀU PHỐI NGHẼN MẠNG LAN NỘI BỘ VÀ NGHẼN MẠNG WAN (TRANSIT)
+
+### 1. Tại sao luồng dữ liệu nội bộ Data Center (East-West) lại không đi qua WAN?
+* Trong kiến trúc mạng doanh nghiệp, các máy chủ Web Server (`h_web1`) và Database (`h_db`) đặt cùng phòng máy Data Center và kết nối qua các Switch nội bộ (`s9`, `s10`) bằng cáp quang tốc độ cao (1 Gbps - 10 Gbps).
+* Tuyến WAN (`s15`, `s16`, `s17`) là hạ tầng truyền dẫn liên tỉnh/liên vùng có băng thông hẹp (10 - 50 Mbps) kết nối Chi nhánh với Trụ sở.
+* Việc nắn một luồng nội bộ Data Center đi qua switch WAN là hoàn toàn phi lý về mặt mạng: làm tăng độ trễ từ $<1\text{ms}$ lên $50\text{ms}$, chiếm dụng băng thông WAN đắt đỏ và gây nghẽn nghiêm trọng cho các chi nhánh khác.
+
+### 2. Nếu mạng LAN nội bộ cũng bị nghẽn thì hệ thống xử lý thế nào?
+* **Cấp độ Tầng 1 (Ryu SDN Controller):** Khi phát hiện nghẽn nội bộ trên một liên kết LAN (ví dụ `s9 - s10`), Controller tự động áp dụng thuật toán **Least-Loaded Dynamic Routing** hoặc **ECMP** để tìm đường vòng nội bộ khác trong mạng lõi (ví dụ qua `s7`, `s8`) để phân tải tức thời trong vài mili-giây mà không hề tác động đến các switch WAN.
+* **Cấp độ Tầng 2 (Backend AI Policy):** Trọng tâm của AI Orchestration là **nút thắt cổ chai WAN (WAN Bottlenecks)** - nơi băng thông thuê ngoài rất đắt và giới hạn. AI có nhiệm vụ dự báo trước đỉnh tải $T+5s$ của các luồng liên vùng (Inter-zone WAN traffic) để chủ động nắn luồng sang các đường WAN dự phòng (`WAN1`, `WAN3`) trước khi xảy ra rớt gói.
+* **Nguyên tắc phân định:**
+  * **Nghẽn nội bộ LAN:** Do Tầng 1 (SDN Controller Dijkstra / Least-Loaded) tự phát hiện và bẻ đường vòng nội bộ trong tích tắc mà không đụng chạm đến WAN.
+  * **Nghẽn liên vùng qua WAN:** Do Tầng 2 (Backend AI Policy) chịu trách nhiệm dự báo sớm đỉnh tải để nắn luồng qua các đường truyền WAN dự phòng thích hợp (`15, 16, 17`).
