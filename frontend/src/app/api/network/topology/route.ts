@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
-import { getDefaultTopology } from '@/lib/defaultTopology';
 
 export const dynamic = 'force-dynamic';
 
 /**
  * API Route: GET /api/network/topology
  * Chuyển tiếp (proxy) dữ liệu đồ thị động từ Backend FastAPI (cổng 8000).
- * Nếu FastAPI offline hoặc đang khởi động, tự động fallback về Topology chuẩn (topo_v1).
+ * Tuân thủ Principle VIII: Tuyệt đối không âm thầm fallback về dữ liệu giả định/mock data.
+ * Khi Backend FastAPI offline, trả về lỗi HTTP 503 để Client nhận biết rõ ràng.
  */
 export async function GET() {
   try {
@@ -21,9 +21,17 @@ export async function GET() {
       const data = await res.json();
       return NextResponse.json(data);
     }
-  } catch (err) {
-    // Backend FastAPI hoặc Ryu offline -> Trả về default fallback topology
-  }
 
-  return NextResponse.json(getDefaultTopology('PRIMARY'));
+    return NextResponse.json(
+      { error: `Backend topology service returned status ${res.status}` },
+      { status: res.status }
+    );
+  } catch (err) {
+    console.error('[API Topology Proxy Error] Không thể kết nối tới Backend FastAPI (:8000/api/network/topology):', err);
+    return NextResponse.json(
+      { error: 'Backend topology service unavailable (:8000/api/network/topology)' },
+      { status: 503 }
+    );
+  }
 }
+

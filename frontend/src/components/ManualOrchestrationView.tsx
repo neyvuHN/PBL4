@@ -2,28 +2,34 @@
 
 import React, { useState } from 'react';
 import { Sliders, Flame, Bot, Shield, ArrowRightLeft, Cpu, Activity, Zap, CheckCircle2, AlertTriangle, RefreshCw, Gauge, Network } from 'lucide-react';
-import { PolicyMode, ActivePolicy, RoutingPath } from '@/lib/simulator';
+import { PolicyMode, ActivePolicy, RoutingPath, PathInfo } from '@/lib/simulator';
 import { NETWORK_DEFAULTS } from '@/lib/constants';
 
 interface ManualOrchestrationViewProps {
   isSpikeActive: boolean;
   mode: PolicyMode;
   activePolicy: ActivePolicy;
-  activePath: RoutingPath;
+  activePath?: RoutingPath | string;
+  activePathId?: string;
+  routingState?: string;
+  availablePaths?: PathInfo[];
   bandwidth: number;
   capacity?: number;
   threshold?: number;
   restoreThreshold?: number;
   onToggleSpike: (val: boolean) => void;
   onSetMode: (mode: PolicyMode) => void;
-  onExecutePolicy: (policy: ActivePolicy) => void;
+  onExecutePolicy: (policy: ActivePolicy, pathId?: string) => void;
 }
 
 export const ManualOrchestrationView: React.FC<ManualOrchestrationViewProps> = ({
   isSpikeActive,
   mode,
   activePolicy,
-  activePath,
+  activePath = 'PRIMARY',
+  activePathId,
+  routingState = 'DEFAULT',
+  availablePaths = [],
   bandwidth,
   capacity,
   threshold,
@@ -32,16 +38,16 @@ export const ManualOrchestrationView: React.FC<ManualOrchestrationViewProps> = (
   onSetMode,
   onExecutePolicy,
 }) => {
-  const currentCapacity = capacity ?? (activePath === 'PRIMARY' ? NETWORK_DEFAULTS.PRIMARY_CAPACITY_MBPS : NETWORK_DEFAULTS.BACKUP_CAPACITY_MBPS);
+  const currentCapacity = capacity ?? (routingState === 'STEERED' ? NETWORK_DEFAULTS.BACKUP_CAPACITY_MBPS : NETWORK_DEFAULTS.DEFAULT_CAPACITY_MBPS);
   const currentThreshold = threshold ?? (currentCapacity * NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO);
   const currentRestore = restoreThreshold ?? (currentCapacity * NETWORK_DEFAULTS.RESTORE_RATIO);
   const loadPercentage = currentCapacity > 0 ? Math.min(100, (bandwidth / currentCapacity) * 100) : 0;
   const [selectedBwLimit, setSelectedBwLimit] = useState<number>(100);
-  const [customPath, setCustomPath] = useState<string>(activePath);
+  const [customPath, setCustomPath] = useState<string>(activePathId || activePath);
   const [lastActionTime, setLastActionTime] = useState<string | null>(null);
 
   const handleRouteExecute = (policy: ActivePolicy, pathName: string) => {
-    onExecutePolicy(policy);
+    onExecutePolicy(policy, pathName);
     setCustomPath(pathName);
     setLastActionTime(new Date().toLocaleTimeString());
   };
@@ -119,61 +125,99 @@ export const ManualOrchestrationView: React.FC<ManualOrchestrationViewProps> = (
 
             {/* Path Selection Cards */}
             <div className="space-y-3 mb-4">
-              {/* Option A: Primary Path (WAN2) */}
-              <div
-                onClick={() => handleRouteExecute('NORMAL', 'PRIMARY')}
-                className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
-                  activePath === 'PRIMARY' && activePolicy === 'NORMAL'
-                    ? 'bg-blue-600/20 border-blue-500 text-white shadow-lg glow-blue'
-                    : 'bg-slate-900/60 border-slate-800 text-gray-400 hover:border-slate-700'
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <div className={`p-2 rounded-lg ${activePath === 'PRIMARY' ? 'bg-blue-500/20 text-blue-400' : 'bg-slate-800 text-gray-500'}`}>
-                    <Network className="w-4 h-4" />
+              {availablePaths && availablePaths.length > 0 ? (
+                availablePaths.map((p, idx) => {
+                  const isCurrent = activePathId ? String(activePathId) === String(p.path_id) : (idx === 0 ? activePath === 'PRIMARY' : activePath === 'BACKUP');
+                  const isSteered = idx > 0;
+                  return (
+                    <div
+                      key={p.path_id}
+                      onClick={() => handleRouteExecute(isSteered ? 'REROUTE' : 'NORMAL', p.path_id)}
+                      className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
+                        isCurrent
+                          ? (isSteered
+                              ? 'bg-amber-600/20 border-amber-500 text-white shadow-lg glow-amber'
+                              : 'bg-blue-600/20 border-blue-500 text-white shadow-lg glow-blue')
+                          : 'bg-slate-900/60 border-slate-800 text-gray-400 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className={`p-2 rounded-lg ${isCurrent ? (isSteered ? 'bg-amber-500/20 text-amber-400' : 'bg-blue-500/20 text-blue-400') : 'bg-slate-800 text-gray-500'}`}>
+                          {isSteered ? <Zap className="w-4 h-4" /> : <Network className="w-4 h-4" />}
+                        </div>
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-200">{p.label}</h4>
+                          <p className="text-[11px] text-gray-400">
+                            Băng thông {p.capacity_mbps} Mbps • Latency {p.base_delay_ms}ms {p.sublabel ? `(${p.sublabel})` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <span className={`px-2 py-1 rounded text-[10px] font-bold border ${
+                        isCurrent
+                          ? (isSteered ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-blue-500/20 text-blue-300 border-blue-500/40')
+                          : 'bg-slate-800 text-gray-500 border-slate-700'
+                      }`}>
+                        {isCurrent ? (isSteered ? 'ĐANG CHẠY (BẺ TUYẾN)' : 'ĐANG CHẠY (MẶC ĐỊNH)') : 'CHỌN TUYẾN'}
+                      </span>
+                    </div>
+                  );
+                })
+              ) : (
+                <>
+                  <div
+                    onClick={() => handleRouteExecute('NORMAL', 'PRIMARY')}
+                    className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
+                      routingState !== 'STEERED'
+                        ? 'bg-blue-600/20 border-blue-500 text-white shadow-lg glow-blue'
+                        : 'bg-slate-900/60 border-slate-800 text-gray-400 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className={`p-2 rounded-lg ${routingState !== 'STEERED' ? 'bg-blue-500/20 text-blue-400' : 'bg-slate-800 text-gray-500'}`}>
+                        <Network className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-200">Tuyến Mặc Định (Dijkstra Default Path)</h4>
+                        <p className="text-[11px] text-gray-400">Đường truyền ưu tiên chi phí thấp nhất</p>
+                      </div>
+                    </div>
+                    <span className={`px-2 py-1 rounded text-[10px] font-bold border ${
+                      routingState !== 'STEERED' ? 'bg-blue-500/20 text-blue-300 border-blue-500/40' : 'bg-slate-800 text-gray-500 border-slate-700'
+                    }`}>
+                      {routingState !== 'STEERED' ? 'ĐANG CHẠY' : 'CHỌN TUYẾN'}
+                    </span>
                   </div>
-                  <div>
-                    <h4 className="text-xs font-bold text-slate-200">Primary WAN (Path B - S16)</h4>
-                    <p className="text-[11px] text-gray-400">Băng thông 50 Mbps • Latency 10ms</p>
+                  <div
+                    onClick={() => handleRouteExecute('REROUTE', 'BACKUP')}
+                    className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
+                      routingState === 'STEERED'
+                        ? 'bg-amber-600/20 border-amber-500 text-white shadow-lg glow-amber'
+                        : 'bg-slate-900/60 border-slate-800 text-gray-400 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className={`p-2 rounded-lg ${routingState === 'STEERED' ? 'bg-amber-500/20 text-amber-400' : 'bg-slate-800 text-gray-500'}`}>
+                        <Zap className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-200">Tuyến Thay Thế (Candidate Steered Path)</h4>
+                        <p className="text-[11px] text-gray-400">Đường truyền dự phòng tải cao</p>
+                      </div>
+                    </div>
+                    <span className={`px-2 py-1 rounded text-[10px] font-bold border ${
+                      routingState === 'STEERED' ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-slate-800 text-gray-500 border-slate-700'
+                    }`}>
+                      {routingState === 'STEERED' ? 'ĐANG CHẠY (REROUTE)' : 'CHUYỂN TUYẾN'}
+                    </span>
                   </div>
-                </div>
-                <span className={`px-2 py-1 rounded text-[10px] font-bold border ${
-                  activePath === 'PRIMARY' ? 'bg-blue-500/20 text-blue-300 border-blue-500/40' : 'bg-slate-800 text-gray-500 border-slate-700'
-                }`}>
-                  {activePath === 'PRIMARY' ? 'ĐANG CHẠY' : 'CHỌN TUYẾN'}
-                </span>
-              </div>
-
-              {/* Option B: Backup Path (WAN3) */}
-              <div
-                onClick={() => handleRouteExecute('REROUTE', 'BACKUP')}
-                className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
-                  activePath === 'BACKUP'
-                    ? 'bg-amber-600/20 border-amber-500 text-white shadow-lg glow-amber'
-                    : 'bg-slate-900/60 border-slate-800 text-gray-400 hover:border-slate-700'
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <div className={`p-2 rounded-lg ${activePath === 'BACKUP' ? 'bg-amber-500/20 text-amber-400' : 'bg-slate-800 text-gray-500'}`}>
-                    <Zap className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-bold text-slate-200">Backup WAN (WAN3 - S17)</h4>
-                    <p className="text-[11px] text-gray-400">Băng thông 10 Mbps • Latency 30ms (Tuyến Dự Phòng)</p>
-                  </div>
-                </div>
-                <span className={`px-2 py-1 rounded text-[10px] font-bold border ${
-                  activePath === 'BACKUP' ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-slate-800 text-gray-500 border-slate-700'
-                }`}>
-                  {activePath === 'BACKUP' ? 'ĐANG CHẠY (REROUTE)' : 'CHUYỂN DỰ PHÒNG'}
-                </span>
-              </div>
+                </>
+              )}
             </div>
           </div>
 
           {/* Reset button */}
           <button
-            onClick={() => handleRouteExecute('NORMAL', 'PRIMARY')}
+            onClick={() => handleRouteExecute('NORMAL', availablePaths[0]?.path_id || 'DEFAULT')}
             className="w-full py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-gray-300 font-semibold text-xs border border-slate-700 transition flex items-center justify-center gap-2"
           >
             <RefreshCw className="w-3.5 h-3.5 text-blue-400" />
@@ -302,8 +346,8 @@ export const ManualOrchestrationView: React.FC<ManualOrchestrationViewProps> = (
 
         <div className="p-4 rounded-xl bg-slate-950 font-mono text-xs text-slate-300 border border-slate-800 space-y-1.5">
           <div className="text-emerald-400 font-bold">[SDN_ORCHESTRATOR] Mode: {mode} | Active Policy: {activePolicy}</div>
-          <div className="text-gray-400">Current Active Route: {activePath === 'PRIMARY' ? 'Primary WAN (WAN2 - S16 via Port 2)' : 'Backup WAN (WAN3 - S17 via Port 3)'}</div>
-          <div className="text-cyan-300">OpenFlow Command: OFPT_FLOW_MOD (xid=0x4a2) priority=100 match=[in_port=1, eth_type=0x0800] instructions=[APPLY_ACTIONS: output={activePath === 'BACKUP' ? 3 : 2}]</div>
+          <div className="text-gray-400">Current Active Route: {activePathId || activePath} ({routingState === 'STEERED' ? 'Tuyến Bẻ' : 'Tuyến Mặc Định'})</div>
+          <div className="text-cyan-300">OpenFlow Command: OFPT_FLOW_MOD (xid=0x4a2) priority=100 match=[in_port=1, eth_type=0x0800] actions=[Dynamic Steer: {routingState === 'STEERED' ? 'Yes' : 'No'}]</div>
           <div className="text-amber-400 text-[11px] font-sans pt-1">
             Status: Controller Ryu đã xác nhận áp dụng luồng thành công. Tải đường truyền phản hồi ngay lập tức.
           </div>

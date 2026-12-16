@@ -5,7 +5,7 @@ Tests both fallback mode and mock live Ryu REST responses.
 
 import unittest
 from unittest.mock import patch, MagicMock
-from controller.monitor import ControllerMonitor
+from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
 
 
 class TestRawTopology(unittest.TestCase):
@@ -41,29 +41,37 @@ class TestRawTopology(unittest.TestCase):
         self.assertEqual(self.monitor._parse_port("LOCAL"), -1)
 
     def test_default_fallback_topology(self):
-        """Kiểm tra fallback topology khi chưa có kết nối tới Ryu."""
+        """Kiểm tra tuân thủ Principle VIII: Không sinh topology giả lập khi chưa có kết nối tới Ryu."""
         orig_url = self.monitor.base_url
         self.monitor.base_url = "http://127.0.0.1:59999"
         try:
-            topo = self.monitor.get_raw_topology(force_refresh=True)
-            self.assertFalse(topo["is_live_connected"])
-            self.assertTrue(topo["is_stale"])
+            # 1. Khi chưa có cache: phải trả về đồ thị rỗng, tuyệt đối không tạo switch/link giả lập
+            self.monitor.cached_topology = None
+            topo_empty = self.monitor.get_raw_topology(force_refresh=True)
+            self.assertFalse(topo_empty["is_live_connected"])
+            self.assertFalse(topo_empty["is_stale"])
+            self.assertEqual(topo_empty["raw_switches_count"], 0)
+            self.assertEqual(topo_empty["raw_links_count"], 0)
+
+            # 2. Khi đã có cache từ phiên trước: trả về stale cache
+            cached_mock = {
+                "timestamp": 1000.0,
+                "is_live_connected": True,
+                "is_stale": False,
+                "switches": [{"name": "s1", "dpid_int": 1, "dpid": "0000000000000001"}],
+                "links": [{"pair_key": "12-16", "source": "s12", "target": "s16"}],
+                "hosts": [],
+                "raw_switches_count": 1,
+                "raw_links_count": 1,
+                "raw_hosts_count": 0
+            }
+            self.monitor.cached_topology = cached_mock
+            topo_stale = self.monitor.get_raw_topology(force_refresh=True)
+            self.assertFalse(topo_stale["is_live_connected"])
+            self.assertTrue(topo_stale["is_stale"])
+            self.assertEqual(topo_stale["raw_switches_count"], 1)
         finally:
             self.monitor.base_url = orig_url
-        self.assertEqual(topo["raw_switches_count"], 17)
-        self.assertEqual(topo["raw_links_count"], 27)
-        self.assertGreaterEqual(topo["raw_hosts_count"], 14)
-
-        # Kiểm tra cấu trúc Switch
-        sw1 = next(s for s in topo["switches"] if s["name"] == "s1")
-        self.assertEqual(sw1["dpid_int"], 1)
-        self.assertEqual(sw1["dpid"], "0000000000000001")
-
-        # Kiểm tra link s12 - s16 (WAN2 Path B)
-        link_wan2 = next((l for l in topo["links"] if l["pair_key"] == "12-16"), None)
-        self.assertIsNotNone(link_wan2)
-        self.assertEqual(link_wan2["source"], "s12")
-        self.assertEqual(link_wan2["target"], "s16")
 
     @patch("requests.Session.get")
     def test_live_ryu_topology_parsing(self, mock_get):

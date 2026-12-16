@@ -5,13 +5,17 @@ import { Server, Search, CheckCircle2, AlertTriangle, ShieldAlert, Cpu, Filter }
 import { RoutingPath } from '@/lib/simulator';
 
 interface DeviceInventoryViewProps {
-  activePath: RoutingPath;
+  activePath?: RoutingPath | string;
+  activePathId?: string;
+  routingState?: string;
   isSpikeActive: boolean;
   bandwidth: number;
 }
 
 export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
-  activePath,
+  activePath = 'PRIMARY',
+  activePathId,
+  routingState = 'DEFAULT',
   isSpikeActive,
   bandwidth,
 }) => {
@@ -37,9 +41,9 @@ export const DeviceInventoryView: React.FC<DeviceInventoryViewProps> = ({
     { id: 's8', name: 'Core SDN Switch 2 (S8)', role: 'Core SDN Switch', ip: '10.0.0.8', mac: '-', dpid: '0000000000000008', zone: 'MAIN_OFFICE', status: 'Online', util: 42, availability: 100 },
 
     // WAN
-    { id: 's15', name: 'SDN WAN1 (Path A 20M)', role: 'WAN Switch', ip: '10.0.0.15', mac: '-', dpid: '000000000000000f', zone: 'WAN', status: activePath === 'PRIMARY' ? 'Active Route' : 'Idle', util: activePath === 'PRIMARY' ? 35 : 10, availability: 100 },
-    { id: 's16', name: 'SDN WAN2 (Path B 50M)', role: 'WAN Switch', ip: '10.0.0.16', mac: '-', dpid: '0000000000000010', zone: 'WAN', status: activePath === 'PRIMARY' ? (bandwidth > 40 ? 'High Load' : 'Active Route') : 'Idle', util: activePath === 'PRIMARY' ? Math.min(98, Math.round((bandwidth / 50) * 100)) : 5, availability: 100 },
-    { id: 's17', name: 'SDN WAN3 (Backup 10M)', role: 'WAN Switch', ip: '10.0.0.17', mac: '-', dpid: '0000000000000011', zone: 'WAN', status: activePath === 'BACKUP' ? 'Active Backup' : 'Standby', util: activePath === 'BACKUP' ? Math.min(98, Math.round((bandwidth / 10) * 100)) : 2, availability: 100 },
+    { id: 's15', name: 'SDN WAN1 (Path A 20M)', role: 'WAN Switch', ip: '10.0.0.15', mac: '-', dpid: '000000000000000f', zone: 'WAN', status: (activePathId === '15' || activePathId === 's15') ? 'Active Route' : 'Idle', util: (activePathId === '15' || activePathId === 's15') ? 35 : 10, availability: 100 },
+    { id: 's16', name: 'SDN WAN2 (Path B 50M)', role: 'WAN Switch', ip: '10.0.0.16', mac: '-', dpid: '0000000000000010', zone: 'WAN', status: (activePathId === '16' || activePathId === 's16' || (!activePathId && routingState !== 'STEERED')) ? (bandwidth > 40 ? 'High Load' : 'Active Route') : 'Idle', util: (activePathId === '16' || activePathId === 's16' || (!activePathId && routingState !== 'STEERED')) ? Math.min(98, Math.round((bandwidth / 50) * 100)) : 5, availability: 100 },
+    { id: 's17', name: 'SDN WAN3 (Backup 10M)', role: 'WAN Switch', ip: '10.0.0.17', mac: '-', dpid: '0000000000000011', zone: 'WAN', status: (activePathId === '17' || activePathId === 's17' || (!activePathId && routingState === 'STEERED')) ? 'Active Backup' : 'Standby', util: (activePathId === '17' || activePathId === 's17' || (!activePathId && routingState === 'STEERED')) ? Math.min(98, Math.round((bandwidth / 10) * 100)) : 2, availability: 100 },
 
     // Data Center
     { id: 's9', name: 'DC SDN SW1 (Public)', role: 'DC Switch', ip: '10.0.4.1', mac: '-', dpid: '0000000000000009', zone: 'DATA_CENTER', status: 'Online', util: 62, availability: 100 },

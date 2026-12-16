@@ -6,8 +6,9 @@ export interface NetworkMetric {
   predictedBandwidth: number; // Mbps at T+5s
   latency: number; // ms
   packetLoss: number; // %
-  primaryPathLoad: number; // %
-  backupPathLoad: number; // %
+  pathLoad: number; // %
+  primaryPathLoad?: number; // legacy compat
+  backupPathLoad?: number; // legacy compat
   isReal?: boolean;
 }
 
@@ -19,24 +20,42 @@ export interface LogEntry {
   details?: string;
 }
 
-export type RoutingPath = 'PRIMARY' | 'BACKUP';
+export interface PathInfo {
+  path_id: string;
+  label: string;
+  sublabel?: string;
+  capacity_mbps: number;
+  base_delay_ms: number;
+  ospf_cost: number;
+}
+
+export type RoutingPath = 'PRIMARY' | 'BACKUP' | string;
 export type PolicyMode = 'AUTO_AI' | 'MANUAL';
 export type ActivePolicy = 'NORMAL' | 'REROUTE' | 'QOS_SCALE';
 export type NetworkDataSource = 'LIVE_SDN' | 'BACKEND_NO_CONTROLLER' | 'OFFLINE_FALLBACK';
 
-class NetworkSimulator {
+/**
+ * NetworkTelemetryStore (trước đây là NetworkSimulator)
+ * Tuân thủ nghiêm ngặt Principle II và Principle VIII của Constitution:
+ * - Không sinh số ngẫu nhiên hoặc hàm toán học giả lập (No Math.sin / Math.random mock metrics).
+ * - Không silent fallback khi offline (minh bạch trạng thái OFFLINE / DISCONNECTED).
+ * - Không hardcode năng lực thiết bị hoặc đường truyền topo cũ (S1->S3).
+ */
+class NetworkTelemetryStore {
   private history: NetworkMetric[] = [];
   private logs: LogEntry[] = [];
   private isSpikeActive: boolean = false;
-  private spikeMagnitude: number = 95; // Mbps
   private activePath: RoutingPath = 'PRIMARY';
+  private activePathId: string = 'DEFAULT';
+  private routingState: 'DEFAULT' | 'STEERED' | 'IDLE' | string = 'DEFAULT';
+  private availablePaths: PathInfo[] = [];
+  private activePathCapacity: number = NETWORK_DEFAULTS.DEFAULT_CAPACITY_MBPS;
   private mode: PolicyMode = 'AUTO_AI';
   private activePolicy: ActivePolicy = 'NORMAL';
-  private primaryCapacity: number = NETWORK_DEFAULTS.PRIMARY_CAPACITY_MBPS; // 50M
-  private backupCapacity: number = NETWORK_DEFAULTS.BACKUP_CAPACITY_MBPS;   // 10M
+  private primaryCapacity: number = NETWORK_DEFAULTS.PRIMARY_CAPACITY_MBPS; // 50M (WAN2 s16)
+  private backupCapacity: number = NETWORK_DEFAULTS.BACKUP_CAPACITY_MBPS;   // 10M (WAN3 s17)
   private surgeThresholdRatio: number = NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO; // 0.85
   private congestionThresholdMbps: number = NETWORK_DEFAULTS.SURGE_THRESHOLD_MBPS; // 42.5M
-  private normalCountAfterSpike: number = 0;
   private isRealMode: boolean = false;
   private lastRealTime: number = 0;
   private backendConnected: boolean = false;
@@ -47,159 +66,53 @@ class NetworkSimulator {
   private statusMessage: string = 'Đang khởi tạo kết nối tới Backend Python (FastAPI cổng 8000)...';
 
   constructor() {
-    this.initHistory();
-    this.addLog('INFO', 'Hệ thống giám sát SDN & AI Predictor đã khởi tạo thành công.');
+    this.addLog('INFO', 'Hệ thống quản lý trạng thái Telemetry SDN & AI đã khởi tạo.');
   }
 
-  private initHistory() {
-    const now = Date.now();
-    for (let i = 25; i >= 0; i--) {
-      const time = new Date(now - i * 1000).toLocaleTimeString();
-      const bw = Number((32 + Math.sin((now - i * 1000) / 4000) * 8 + (Math.random() * 4 - 2)).toFixed(1));
-      const pred = Number((bw + 3.5 + (Math.random() * 2 - 1)).toFixed(1));
-      const load = Number((Math.min(100, (bw / 50) * 100)).toFixed(1));
-
-      this.history.push({
-        timestamp: time,
-        actualBandwidth: bw,
-        predictedBandwidth: pred,
-        latency: Math.round(10 + Math.pow(bw / 50, 2) * 12),
-        packetLoss: 0,
-        primaryPathLoad: load,
-        backupPathLoad: 0,
-      });
+  public tick(): NetworkMetric | null {
+    if (this.isRealMode && Date.now() - this.lastRealTime > 5000) {
+      this.isRealMode = false;
+      this.notifyBackendOffline('Hết thời gian chờ dữ liệu từ Backend Python (> 5s).');
     }
+    return this.history[this.history.length - 1] || null;
   }
 
-  public tick(): NetworkMetric {
-    if (this.isRealMode) {
-      // Nếu có dữ liệu thật từ Python Backend/Ryu, không tự tạo giả lập
-      if (Date.now() - this.lastRealTime > 5000) {
-        this.isRealMode = false; // Fallback về simulator nếu backend ngắt kết nối > 5s
-      } else {
-        return this.history[this.history.length - 1] || {
-          timestamp: new Date().toLocaleTimeString(),
-          actualBandwidth: 30,
-          predictedBandwidth: 33.5,
-          latency: 10,
-          packetLoss: 0,
-          primaryPathLoad: 60,
-          backupPathLoad: 0,
-        };
-      }
-    }
-
-    const now = new Date().toLocaleTimeString();
-    const lastMetric = this.history[this.history.length - 1] || { actualBandwidth: 30 };
-
-    // 1. Compute Actual Traffic (Local Fallback Simulator)
-    let targetTraffic = 30;
-    if (this.isSpikeActive) {
-      targetTraffic = this.spikeMagnitude + (Math.random() * 12 - 6);
-    } else {
-      // Realistic enterprise network baseline traffic (~28 - 42 Mbps)
-      const timeFactor = Math.sin(Date.now() / 3500) * 8;
-      targetTraffic = 34 + timeFactor + (Math.random() * 6 - 3);
-    }
-
-    const actualBandwidth = Number(
-      (lastMetric.actualBandwidth * 0.4 + targetTraffic * 0.6).toFixed(1)
-    );
-
-    const recentWindow = this.history.slice(-5).map(h => h.actualBandwidth);
-    const trend = recentWindow.length >= 2 
-      ? (recentWindow[recentWindow.length - 1] - recentWindow[0]) / recentWindow.length 
-      : 0;
-    
-    let predicted = actualBandwidth + (trend * 3.5);
-    if (this.isSpikeActive && actualBandwidth > 50) {
-      predicted += 15;
-    }
-    const predictedBandwidth = Number(Math.max(0, predicted).toFixed(1));
-
-    let activeCap = this.activePath === 'PRIMARY' ? this.primaryCapacity : this.backupCapacity;
-    if (this.activePolicy === 'QOS_SCALE' && this.activePath === 'PRIMARY') {
-      activeCap = 150;
-    }
-
-    let loadRatio = activeCap > 0 ? actualBandwidth / activeCap : 0;
-    let latency = Math.round(10 + Math.pow(loadRatio, 2.5) * 45);
-    let packetLoss = loadRatio > 1.0 ? Number(((loadRatio - 0.95) * 12).toFixed(1)) : 0.0;
-
-    const CONGESTION_THRESHOLD = this.congestionThresholdMbps;
-
-    if (this.mode === 'AUTO_AI') {
-      if ((predictedBandwidth >= CONGESTION_THRESHOLD || actualBandwidth >= CONGESTION_THRESHOLD) && this.activePolicy === 'NORMAL') {
-        this.executePolicy('REROUTE', `AI Predictor phát hiện nguy cơ nghẽn tải (Băng thông >= ${CONGESTION_THRESHOLD.toFixed(1)} Mbps).`);
-      }
-
-      if (!this.isSpikeActive && actualBandwidth < 30 && this.activePolicy !== 'NORMAL') {
-        this.normalCountAfterSpike++;
-        if (this.normalCountAfterSpike >= 5) {
-          this.executePolicy('NORMAL', 'Lưu lượng mạng đã ổn định. Khôi phục về tuyến chính Primary Path.');
-          this.normalCountAfterSpike = 0;
-        }
-      } else {
-        this.normalCountAfterSpike = 0;
-      }
-    }
-
-    let primaryLoad = 0;
-    let backupLoad = 0;
-    if (this.activePath === 'PRIMARY') {
-      primaryLoad = Number(Math.min(100, (actualBandwidth / activeCap) * 100).toFixed(1));
-      backupLoad = 0;
-    } else {
-      backupLoad = Number(Math.min(100, (actualBandwidth / this.backupCapacity) * 100).toFixed(1));
-      primaryLoad = 0;
-    }
-
-    const metric: NetworkMetric = {
-      timestamp: now,
-      actualBandwidth,
-      predictedBandwidth,
-      latency,
-      packetLoss,
-      primaryPathLoad: primaryLoad,
-      backupPathLoad: backupLoad,
-    };
-
-    this.history.push(metric);
-    if (this.history.length > 30) {
-      this.history.shift();
-    }
-
-    return metric;
-  }
-
-  public executePolicy(policy: ActivePolicy, reason?: string) {
+  public executePolicy(policy: ActivePolicy, reason?: string, targetPathId?: string) {
     this.activePolicy = policy;
     if (policy === 'REROUTE') {
       this.activePath = 'BACKUP';
+      this.routingState = 'STEERED';
+      if (targetPathId) this.activePathId = targetPathId;
       this.addLog(
         'ORCHESTRATE',
-        'TỰ ĐỘNG ĐIỀU PHỐI (AUTO-REROUTE)',
-        reason || 'Đã chuyển luồng dữ liệu sang tuyến dự phòng Backup Path (S1 -> S3 -> Server H3).'
+        'ĐIỀU PHỐI BẺ TUYẾN (REROUTE)',
+        reason || `Đã chuyển luồng dữ liệu sang tuyến thay thế [${this.activePathId}].`
       );
     } else if (policy === 'QOS_SCALE') {
       this.activePath = 'PRIMARY';
       this.addLog(
         'ORCHESTRATE',
-        'TỰ ĐỘNG ĐIỀU PHỐI (QoS BANDWIDTH SCALING)',
-        reason || 'Đã nâng hạn ngạch băng thông tuyến Primary từ 100Mbps lên 150Mbps.'
+        'ĐIỀU PHỐI QoS (BANDWIDTH SHAPING)',
+        reason || 'Đã áp dụng chính sách điều tiết QoS hàng đợi trên tuyến mạng.'
       );
     } else {
       this.activePath = 'PRIMARY';
-      this.addLog('INFO', 'KHÔI PHỤC TRẠNG THÁI', reason || 'Khôi phục chính sách mặc định (Normal Mode).');
+      this.routingState = 'DEFAULT';
+      if (targetPathId) this.activePathId = targetPathId;
+      this.addLog(
+        'INFO',
+        'KHÔI PHỤC TUYẾN MẶC ĐỊNH (RESTORE)',
+        reason || `Khôi phục luồng dữ liệu về tuyến mặc định [${this.activePathId}].`
+      );
     }
   }
 
   public setSpike(active: boolean) {
     this.isSpikeActive = active;
     if (active) {
-      this.addLog('WARNING', 'CẢNH BÁO LƯU LƯỢNG TĂNG ĐỘT BIẾN', 'Đã kích hoạt sinh lưu lượng tải cao (Traffic Surge/Spike ~100 Mbps).');
+      this.addLog('WARNING', 'CẢNH BÁO LƯU LƯỢNG TĂNG ĐỘT BIẾN', 'Đã kích hoạt chế độ kiểm thử luồng tải cao (Surge Traffic Test).');
     } else {
-      this.addLog('INFO', 'TẮT TẢI ĐỘT BIẾN', 'Lưu lượng sinh đột biến đã dừng.');
+      this.addLog('INFO', 'DỪNG TẢI ĐỘT BIẾN', 'Lưu lượng thử nghiệm đột biến đã dừng.');
     }
   }
 
@@ -229,15 +142,15 @@ class NetworkSimulator {
   }
 
   public notifyBackendOffline(errorMsg?: string) {
-    if (this.isRealMode) {
-      this.addLog('WARNING', `[FALLBACK CẢNH BÁO] Mất kết nối tới Backend Python: ${errorMsg || 'Connection Refused'}. Chuyển sang mô phỏng dự phòng.`);
+    if (this.isRealMode || this.backendConnected) {
+      this.addLog('WARNING', 'MẤT KẾT NỐI BACKEND', `Backend Python không phản hồi: ${errorMsg || 'Connection Refused'}.`);
     }
     this.isRealMode = false;
     this.backendConnected = false;
     this.controllerConnected = false;
     this.activeSwitches = 0;
     this.dataSource = 'OFFLINE_FALLBACK';
-    this.statusMessage = errorMsg || 'Không kết nối được Backend Python (:8000). Đang chạy chế độ mô phỏng fallback.';
+    this.statusMessage = errorMsg || 'Không kết nối được Backend Python (:8000). Vui lòng kiểm tra dịch vụ backend.';
   }
 
   public pushRealMetric(real: {
@@ -249,7 +162,11 @@ class NetworkSimulator {
     predicted_bandwidth: number;
     latency_ms: number;
     packet_loss: number;
-    active_path: 'PRIMARY' | 'BACKUP' | string;
+    active_path_id?: string;
+    routing_state?: 'DEFAULT' | 'STEERED' | 'IDLE' | string;
+    available_paths?: PathInfo[];
+    active_path_capacity_mbps?: number;
+    active_path?: 'PRIMARY' | 'BACKUP' | string;
     mode: 'AUTO_AI' | 'MANUAL' | string;
     surge_active: boolean;
     surge_threshold_ratio?: number;
@@ -266,17 +183,36 @@ class NetworkSimulator {
     this.activeSwitches = Number(real.active_switches || 0);
     this.hasAiCheckpoint = Boolean(real.has_ai_checkpoint);
     this.dataSource = this.controllerConnected ? 'LIVE_SDN' : 'BACKEND_NO_CONTROLLER';
-    this.statusMessage = this.controllerConnected 
-      ? `Đã kết nối Ryu Controller (${this.activeSwitches} Switch OpenFlow online)` 
+    this.statusMessage = this.controllerConnected
+      ? `Đã kết nối Ryu Controller (${this.activeSwitches} Switch OpenFlow online)`
       : 'Backend online nhưng chưa kết nối được Ryu Controller (cổng 8080)';
 
-    this.activePath = real.active_path === 'BACKUP' ? 'BACKUP' : 'PRIMARY';
-    this.isSpikeActive = real.surge_active;
+    if (real.available_paths && Array.isArray(real.available_paths)) {
+      this.availablePaths = real.available_paths;
+    }
+
+    if (real.active_path_id) {
+      this.activePathId = real.active_path_id;
+    }
+    if (real.routing_state) {
+      this.routingState = real.routing_state;
+    } else if (real.active_path === 'BACKUP') {
+      this.routingState = 'STEERED';
+    } else {
+      this.routingState = 'DEFAULT';
+    }
+
+    this.activePath = this.routingState === 'STEERED' ? 'BACKUP' : 'PRIMARY';
+    this.isSpikeActive = Boolean(real.surge_active);
     if (real.mode === 'AUTO_AI' || real.mode === 'MANUAL') {
       this.mode = real.mode;
     }
-    if (typeof real.primary_capacity_mbps === 'number' && real.primary_capacity_mbps > 0) {
+    if (typeof real.active_path_capacity_mbps === 'number' && real.active_path_capacity_mbps > 0) {
+      this.activePathCapacity = real.active_path_capacity_mbps;
+      this.primaryCapacity = real.active_path_capacity_mbps;
+    } else if (typeof real.primary_capacity_mbps === 'number' && real.primary_capacity_mbps > 0) {
       this.primaryCapacity = real.primary_capacity_mbps;
+      this.activePathCapacity = real.primary_capacity_mbps;
     }
     if (typeof real.backup_capacity_mbps === 'number' && real.backup_capacity_mbps > 0) {
       this.backupCapacity = real.backup_capacity_mbps;
@@ -287,14 +223,14 @@ class NetworkSimulator {
     if (typeof real.surge_threshold_mbps === 'number') {
       this.congestionThresholdMbps = real.surge_threshold_mbps;
     }
-    if (this.activePath === 'BACKUP') {
+    if (this.routingState === 'STEERED') {
       this.activePolicy = 'REROUTE';
     } else {
       this.activePolicy = 'NORMAL';
     }
 
-    const cap = this.activePath === 'PRIMARY' ? this.primaryCapacity : this.backupCapacity;
-    const load = Number(Math.min(100, (real.current_bandwidth / cap) * 100).toFixed(1));
+    const cap = this.activePathCapacity > 0 ? this.activePathCapacity : (this.activePath === 'PRIMARY' ? this.primaryCapacity : this.backupCapacity);
+    const load = cap > 0 ? Number(Math.min(100, (real.current_bandwidth / cap) * 100).toFixed(1)) : 0;
     const now = new Date().toLocaleTimeString();
 
     const metric: NetworkMetric = {
@@ -303,8 +239,9 @@ class NetworkSimulator {
       predictedBandwidth: Number(real.predicted_bandwidth.toFixed(1)),
       latency: Math.round(real.latency_ms),
       packetLoss: Number(real.packet_loss.toFixed(1)),
-      primaryPathLoad: this.activePath === 'PRIMARY' ? load : 0,
-      backupPathLoad: this.activePath === 'BACKUP' ? load : 0,
+      pathLoad: load,
+      primaryPathLoad: this.routingState === 'STEERED' ? 0 : load,
+      backupPathLoad: this.routingState === 'STEERED' ? load : 0,
       isReal: true,
     };
 
@@ -320,18 +257,19 @@ class NetworkSimulator {
   }
 
   public getState() {
-    if (this.history.length === 0) {
-      this.initHistory();
-    }
-
     return {
       history: this.history,
       logs: this.logs,
       isSpikeActive: this.isSpikeActive,
       activePath: this.activePath,
+      activePathId: this.activePathId,
+      routingState: this.routingState,
+      availablePaths: this.availablePaths,
+      activePathCapacity: this.activePathCapacity,
+      capacity: this.activePathCapacity,
       mode: this.mode,
       activePolicy: this.activePolicy,
-      primaryCapacity: this.activePolicy === 'QOS_SCALE' ? 150 : this.primaryCapacity,
+      primaryCapacity: this.primaryCapacity,
       backupCapacity: this.backupCapacity,
       surgeThresholdRatio: this.surgeThresholdRatio,
       congestionThresholdMbps: this.congestionThresholdMbps,
@@ -345,14 +283,10 @@ class NetworkSimulator {
   }
 }
 
-// Global singleton instance for simulation state
-const globalStore = global as unknown as { simulator?: NetworkSimulator };
+// Global singleton instance for network state telemetry store
+const globalStore = global as unknown as { simulator?: NetworkTelemetryStore };
 if (!globalStore.simulator) {
-  globalStore.simulator = new NetworkSimulator();
-  setInterval(() => {
-    globalStore.simulator?.tick();
-  }, 1000);
+  globalStore.simulator = new NetworkTelemetryStore();
 }
 
 export const simulator = globalStore.simulator;
-

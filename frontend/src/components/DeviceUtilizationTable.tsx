@@ -5,20 +5,24 @@ import { Server, Cpu, HardDrive } from 'lucide-react';
 import { RoutingPath } from '@/lib/simulator';
 
 interface DeviceUtilizationTableProps {
-  activePath: RoutingPath;
+  activePath?: RoutingPath | string;
+  activePathId?: string;
+  routingState?: string;
   isSpikeActive: boolean;
   bandwidth: number;
 }
 
 export const DeviceUtilizationTable: React.FC<DeviceUtilizationTableProps> = ({
-  activePath,
+  activePath = 'PRIMARY',
+  activePathId,
+  routingState = 'DEFAULT',
   isSpikeActive,
   bandwidth,
 }) => {
   const devices = [
-    { name: 'Switch S15 (WAN1 Path A)', role: 'SDN WAN Switch', ip: '10.0.0.15', dpid: '0000..0015', availability: 100, util: activePath === 'PRIMARY' ? Math.min(99, Math.round((bandwidth / 20) * 100)) : 8, status: activePath === 'PRIMARY' ? (bandwidth > 18 ? 'High Load' : 'Active Route') : 'Standby' },
-    { name: 'Switch S16 (WAN2 Path B)', role: 'SDN WAN Switch', ip: '10.0.0.16', dpid: '0000..0016', availability: 100, util: activePath === 'BACKUP' ? Math.min(99, Math.round((bandwidth / 50) * 100)) : 5, status: activePath === 'BACKUP' ? (bandwidth > 40 ? 'High Load' : 'Active Route') : 'Standby' },
-    { name: 'Switch S17 (WAN3 Backup)', role: 'SDN WAN Switch', ip: '10.0.0.17', dpid: '0000..0017', availability: 100, util: activePath === 'BACKUP' ? Math.min(99, Math.round((bandwidth / 10) * 100)) : 2, status: activePath === 'BACKUP' ? 'Active Route' : 'Idle' },
+    { name: 'Switch S15 (WAN1 Path A)', role: 'SDN WAN Switch', ip: '10.0.0.15', dpid: '0000..0015', availability: 100, util: (activePathId === '15' || activePathId === 's15') ? Math.min(99, Math.round((bandwidth / 20) * 100)) : 8, status: (activePathId === '15' || activePathId === 's15') ? (bandwidth > 18 ? 'High Load' : 'Active Route') : 'Standby' },
+    { name: 'Switch S16 (WAN2 Path B)', role: 'SDN WAN Switch', ip: '10.0.0.16', dpid: '0000..0016', availability: 100, util: (activePathId === '16' || activePathId === 's16' || (!activePathId && routingState !== 'STEERED')) ? Math.min(99, Math.round((bandwidth / 50) * 100)) : 5, status: (activePathId === '16' || activePathId === 's16' || (!activePathId && routingState !== 'STEERED')) ? (bandwidth > 40 ? 'High Load' : 'Active Route') : 'Standby' },
+    { name: 'Switch S17 (WAN3 Backup)', role: 'SDN WAN Switch', ip: '10.0.0.17', dpid: '0000..0017', availability: 100, util: (activePathId === '17' || activePathId === 's17' || (!activePathId && routingState === 'STEERED')) ? Math.min(99, Math.round((bandwidth / 10) * 100)) : 2, status: (activePathId === '17' || activePathId === 's17' || (!activePathId && routingState === 'STEERED')) ? 'Active Route' : 'Idle' },
     { name: 'Edge Switch S12 (Site A)', role: 'SDN Edge Switch', ip: '10.0.0.12', dpid: '0000..0012', availability: 100, util: bandwidth > 0 ? Math.min(99, Math.round((bandwidth / 100) * 100)) : 15, status: 'Online' },
     { name: 'Core Switch S7 (Main Core)', role: 'Core SDN SW1', ip: '10.0.0.7', dpid: '0000..0007', availability: 100, util: 42, status: 'Online' },
     { name: 'DC Switch S9 (Public DC)', role: 'DC SDN SW1', ip: '10.0.0.9', dpid: '0000..0009', availability: 100, util: 58, status: 'Online' },

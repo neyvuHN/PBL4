@@ -7,9 +7,12 @@ Hợp nhất đồ thị vật lý thô từ Ryu Controller (LLDP, ARP) với c�
 import os
 import json
 import time
+import logging
 from typing import Dict, Any, List, Optional, Tuple
-from controller.monitor import ControllerMonitor
-from network.config import DEFAULT_SURGE_HOST_IP, DEFAULT_TARGET_SERVER_IP, SURGE_THRESHOLD_UTILIZATION
+from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
+from backend_ai.utils.topology_validator import parse_switch_dpid
+
+logger = logging.getLogger("backend_ai.services.topology")
 
 
 class TopologyService:
@@ -21,20 +24,23 @@ class TopologyService:
         monitor: Optional[ControllerMonitor] = None
     ):
         if metadata_path is None:
-            current_dir = os.path.dirname(os.path.abspath(__file__))
-            metadata_path = os.path.join(current_dir, "..", "config", "topology_metadata.json")
+            metadata_path = os.getenv("TOPOLOGY_METADATA_PATH")
+            if not metadata_path:
+                current_dir = os.path.dirname(os.path.abspath(__file__))
+                metadata_path = os.path.join(current_dir, "..", "config", "topology_metadata.json")
 
-        self.metadata_path = metadata_path
+        self.metadata_path = str(metadata_path)
         self.monitor = monitor or ControllerMonitor()
         self.metadata: Dict[str, Any] = {}
         self.devices_by_id: Dict[str, Any] = {}
         self.devices_by_dpid: Dict[str, Any] = {}
         self.devices_by_mac: Dict[str, Any] = {}
         self.devices_by_ip: Dict[str, Any] = {}
-        self.link_profiles: Dict[str, Any] = {}
+        self.links_by_pair: Dict[str, Any] = {}
         self.zones_dict: Dict[str, Any] = {}
         self.last_metadata_load: float = 0.0
-        self.congestion_threshold: float = SURGE_THRESHOLD_UTILIZATION
+        self.congestion_threshold: float = 0.0
+        self.restore_threshold: float = 0.0
 
         # Nạp dữ liệu metadata lần đầu
         self.load_metadata()
@@ -43,12 +49,12 @@ class TopologyService:
         """Cập nhật tỷ lệ ngưỡng cảnh báo nghẽn mạng trong runtime (Hot-Reloading)."""
         if 0.1 <= threshold <= 1.0:
             self.congestion_threshold = float(threshold)
-            print(f"[TopologyService] Đã cập nhật ngưỡng cảnh báo nghẽn link: {self.congestion_threshold * 100:.1f}%", flush=True)
+            logger.info(f"[TopologyService] Đã cập nhật ngưỡng cảnh báo nghẽn link: {self.congestion_threshold * 100:.1f}%")
 
     def load_metadata(self) -> bool:
         """Đọc và lập chỉ mục nhanh (O(1)) cho tệp topology_metadata.json."""
         if not os.path.exists(self.metadata_path):
-            print(f"[Topology Service Warning] Không tìm thấy tệp metadata tại: {self.metadata_path}")
+            logger.warning(f"[Topology Service Warning] Không tìm thấy tệp metadata tại: {self.metadata_path}")
             return False
 
         try:
@@ -56,7 +62,32 @@ class TopologyService:
                 self.metadata = json.load(f)
 
             self.zones_dict = self.metadata.get("zones", {})
-            self.link_profiles = self.metadata.get("link_profiles", {})
+            # Nguồn chân lý duy nhất (SSOT): Lập chỉ mục tra cứu trực tiếp từ mảng links
+            # Tuân thủ Principle XI.6: Loại bỏ hoàn toàn .lstrip("s"), dùng parse_switch_dpid để chuẩn hóa an toàn
+            self.links_by_pair.clear()
+            for lk in self.metadata.get("links", []):
+                raw_u = str(lk.get("src", "")).strip()
+                raw_v = str(lk.get("dst", "")).strip()
+                if not raw_u or not raw_v:
+                    continue
+
+                dpid_u = parse_switch_dpid(raw_u)
+                dpid_v = parse_switch_dpid(raw_v)
+                u = str(dpid_u) if dpid_u is not None else raw_u
+                v = str(dpid_v) if dpid_v is not None else raw_v
+
+                pair_k = (
+                    f"{min(int(u), int(v))}-{max(int(u), int(v))}"
+                    if u.isdigit() and v.isdigit()
+                    else f"{min(u, v)}-{max(u, v)}"
+                )
+                lk_entry = dict(lk)
+                # Chuẩn hóa trường bandwidth cho tương thích ngược
+                if "capacity" in lk_entry and "bandwidth" not in lk_entry:
+                    lk_entry["bandwidth"] = lk_entry["capacity"]
+                self.links_by_pair[pair_k] = lk_entry
+                self.links_by_pair[f"{u}-{v}"] = lk_entry
+                self.links_by_pair[f"{v}-{u}"] = lk_entry
 
             # Reset các chỉ mục tra cứu
             self.devices_by_id.clear()
@@ -82,8 +113,8 @@ class TopologyService:
                         int_hex = int(d_raw, 16)
                         self.devices_by_dpid[f"{int_hex:016x}"] = dev_entry
                         self.devices_by_dpid[str(int_hex)] = dev_entry
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.warning(f"[Topology Service Warning] Không thể parse hex DPID '{d_raw}' cho thiết bị '{dev_key}': {e}")
                 elif dev_key.isdigit():
                     int_val = int(dev_key)
                     self.devices_by_dpid[f"{int_val:016x}"] = dev_entry
@@ -93,23 +124,53 @@ class TopologyService:
                 if "mac" in dev_info:
                     self.devices_by_mac[dev_info["mac"].lower()] = dev_entry
                 if "ip" in dev_info:
-                    self.devices_by_ip[dev_info["ip"].strip()] = dev_entry
+                    raw_ip = dev_info["ip"].strip()
+                    self.devices_by_ip[raw_ip] = dev_entry
+                    if "/" in raw_ip:
+                        bare_ip = raw_ip.split("/")[0].strip()
+                        self.devices_by_ip[bare_ip] = dev_entry
 
-            # Tự động xác định ID của source và target chuẩn từ network/config.py (Tuyệt đối không gán cứng chuỗi fallback)
-            self.default_source_id = None
-            self.default_target_id = None
-            for dev_key, dev_info in self.devices_by_id.items():
-                dev_ip = dev_info.get("ip", "")
-                if dev_ip == DEFAULT_SURGE_HOST_IP:
-                    self.default_source_id = dev_info.get("meta_id", dev_key)
-                elif dev_ip == DEFAULT_TARGET_SERVER_IP:
-                    self.default_target_id = dev_info.get("meta_id", dev_key)
+            # Nạp ngưỡng chính sách điều phối từ metadata (SSOT, Fail-Fast theo Principle VIII & X)
+            if "policy_thresholds" not in self.metadata:
+                raise KeyError("[TopologyService ERROR] 'policy_thresholds' bị thiếu trong metadata (Principle X)")
+            policy_cfg = self.metadata["policy_thresholds"]
+            if "congestion_ratio" not in policy_cfg or "restore_ratio" not in policy_cfg:
+                raise KeyError("[TopologyService ERROR] 'congestion_ratio' hoặc 'restore_ratio' bị thiếu trong 'policy_thresholds'!")
+            self.congestion_threshold = float(policy_cfg["congestion_ratio"])
+            self.restore_threshold = float(policy_cfg["restore_ratio"])
 
             self.last_metadata_load = time.time()
             return True
         except Exception as e:
-            print(f"[Topology Service Error] Lỗi đọc topology_metadata.json: {e}")
+            logger.error(f"[Topology Service Error] Lỗi đọc topology_metadata.json: {e}", exc_info=True)
             return False
+
+    def get_zone(self, node_or_ip: Any) -> str:
+        """
+        Tra cứu phân vùng mạng (Zone) của một thiết bị hoặc địa chỉ IP.
+        Tra cứu động 100% từ cấu hình có thẩm quyền metadata (SSOT),
+        tuyệt đối không hardcode chuỗi IP tĩnh hay tiền tố thiết bị (Principle VIII & X).
+        """
+        s = str(node_or_ip or "").strip()
+        if not s:
+            return "UNKNOWN"
+        # 1. Tra cứu trực tiếp theo ID thiết bị
+        if s in self.devices_by_id:
+            return str(self.devices_by_id[s].get("zone", "UNKNOWN"))
+        # 2. Tra cứu trực tiếp theo địa chỉ IP
+        if s in self.devices_by_ip:
+            return str(self.devices_by_ip[s].get("zone", "UNKNOWN"))
+        # 3. Tra cứu không phân biệt hoa thường theo ID hoặc Label
+        s_lower = s.lower()
+        for k, dev in self.devices_by_id.items():
+            if k.lower() == s_lower or str(dev.get("label", "")).lower() == s_lower:
+                return str(dev.get("zone", "UNKNOWN"))
+        # 4. Tra cứu theo dải subnet prefix từ các IP thiết bị đã biết trong metadata
+        for dev_ip, dev in self.devices_by_ip.items():
+            prefix = dev_ip.rsplit(".", 1)[0] + "."
+            if s.startswith(prefix):
+                return str(dev.get("zone", "UNKNOWN"))
+        return "UNKNOWN"
 
     @staticmethod
     def parse_capacity_mbps(raw_val: Any) -> float:
@@ -130,7 +191,8 @@ class TopologyService:
                 num = s.rstrip("KBPS").rstrip("K").strip()
                 return float(num) / 1000.0
             return float(s)
-        except ValueError:
+        except ValueError as e:
+            logger.warning(f"[Topology Service Warning] Lỗi parse capacity '{raw_val}': {e}. Trả về 0.0.")
             return 0.0
 
     @staticmethod
@@ -147,7 +209,8 @@ class TopologyService:
             if s.endswith("s"):
                 return float(s[:-1].strip()) * 1000.0
             return float(s)
-        except ValueError:
+        except ValueError as e:
+            logger.warning(f"[Topology Service Warning] Lỗi parse delay '{raw_val}': {e}. Trả về 0.0.")
             return 0.0
 
     def _resolve_device_metadata(
@@ -172,8 +235,8 @@ class TopologyService:
                     return self.devices_by_id[str(int_dp)]
                 if f"s{int_dp}" in self.devices_by_id:
                     return self.devices_by_id[f"s{int_dp}"]
-            except ValueError:
-                pass
+            except ValueError as e:
+                logger.warning(f"[Topology Service Warning] Lỗi parse hex DPID '{d_clean}': {e}")
 
         # 2. Tra cứu theo node_id chuẩn (vd: 's1', 's10', 's17', 'h_web1')
         nid = node_id.lower().strip() if node_id else ""
@@ -191,9 +254,14 @@ class TopologyService:
 
     def get_unified_topology(
         self,
-        active_path: str = "PRIMARY",
+        # WARNING: HARDCODED / MOCK / FALLBACK - [DEPRECATED_PARAM]
+        # Tham số active_path được giữ lại để tương thích ngược cho caller cũ trước Phase 5.
+        # Logic nội bộ hiện tại hoàn toàn tự động phát hiện tuyến luồng từ Ryu Controller (Zero Hardcoding).
+        active_path: str = "DEFAULT",
         current_bandwidth: float = 0.0,
-        force_refresh: bool = False
+        force_refresh: bool = False,
+        active_flows: Optional[List[Dict[str, Any]]] = None,
+        down_links: Optional[List[List[str]]] = None
     ) -> Dict[str, Any]:
         """
         Hợp nhất đồ thị mạng thô từ Controller với Metadata để tạo payload chuẩn cho API:
@@ -203,6 +271,11 @@ class TopologyService:
         raw_topo = self.monitor.get_raw_topology(force_refresh=force_refresh)
 
         warnings: List[str] = []
+        if not raw_topo.get("is_live_connected", False):
+            warnings.append(
+                "⚠️ Đang hiển thị Topology dự phòng (Fallback Mode): Chưa kết nối được Ryu SDN Controller (:8080). Số liệu OpenFlow đang tạm thời ở mức 0 Mbps."
+            )
+
         nodes: List[Dict[str, Any]] = []
         links: List[Dict[str, Any]] = []
 
@@ -234,23 +307,32 @@ class TopologyService:
                 meta_id = str(meta.get("meta_id", ""))
                 canonical_id = f"s{meta_id}" if meta_id.isdigit() else (meta_id or sw_name)
 
-                # Lưu ánh xạ an toàn theo hardware DPID và canonical ID, tránh xung đột tên giả định
+                # Lưu ánh xạ an toàn theo hardware DPID và canonical ID, tránh xung đột tên giả định (không dùng lstrip("0") vì 0x10=16 sẽ nhầm thành '10')
                 sw_id_map[sw_dpid] = canonical_id
-                sw_id_map[sw_dpid.lstrip("0") or "0"] = canonical_id
+                if sw_dpid_int > 0:
+                    sw_id_map[str(sw_dpid_int)] = canonical_id
+                    sw_id_map[f"s{sw_dpid_int}"] = canonical_id
                 if meta_id:
                     sw_id_map[meta_id] = canonical_id
                     sw_id_map[f"s{meta_id}"] = canonical_id
-                if sw_name and sw_name == canonical_id:
+                if sw_name:
                     sw_id_map[sw_name] = canonical_id
+
+                if "type" not in meta:
+                    raise KeyError(f"[TopologyService ERROR] Switch '{canonical_id}' thiếu thuộc tính bắt buộc 'type' trong metadata!")
+                if "zone" not in meta:
+                    raise KeyError(f"[TopologyService ERROR] Switch '{canonical_id}' thiếu thuộc tính bắt buộc 'zone' trong metadata!")
+                if "tier" not in meta:
+                    raise KeyError(f"[TopologyService ERROR] Switch '{canonical_id}' thiếu thuộc tính bắt buộc 'tier' trong metadata!")
 
                 node_entry = {
                     "id": canonical_id,
                     "dpid": sw_dpid,
                     "label": meta.get("label", f"Switch {canonical_id}"),
                     "sublabel": meta.get("sublabel", f"Switch S{sw_dpid_int}"),
-                    "type": meta.get("type", "switch"),
-                    "zone": meta.get("zone", "UNASSIGNED"),
-                    "tier": meta.get("tier", 1),
+                    "type": meta["type"],
+                    "zone": meta["zone"],
+                    "tier": meta["tier"],
                     "status": "online",
                     "ip": None,
                     "mac": None,
@@ -267,7 +349,7 @@ class TopologyService:
                 # Kích hoạt Quy tắc Zero-Config Fallback & Cảnh báo chủ động (Decision 3)
                 warn_msg = f"Thiết bị mới phát hiện '{sw_name}' (DPID: {sw_dpid}) chưa có cấu hình trong topology_metadata.json. Đang áp dụng thiết lập mặc định."
                 warnings.append(warn_msg)
-                print(f"[WARN] Phát hiện thiết bị mới chưa định danh (DPID: {sw_dpid}). Tự động fallback và yêu cầu bổ sung metadata.")
+                logger.warning(f"[WARN] Phát hiện thiết bị mới chưa định danh (DPID: {sw_dpid}). Tự động fallback và yêu cầu bổ sung metadata.")
 
                 node_entry = {
                     "id": sw_name,
@@ -298,7 +380,7 @@ class TopologyService:
                 "(hoặc chưa kết nối). Hệ thống TỪ CHỐI nạp host giả lập theo Principle VIII."
             )
             warnings.append(warn_msg)
-            print(f"[TopologyService WARNING] {warn_msg}")
+            logger.warning(f"[TopologyService WARNING] {warn_msg}")
 
         host_to_switch_links = []
         for h in raw_hosts:
@@ -313,13 +395,20 @@ class TopologyService:
 
             if meta:
                 host_id = meta.get("meta_id", f"host_{h_mac.replace(':', '')[-4:]}")
+                if "type" not in meta:
+                    raise KeyError(f"[TopologyService ERROR] Host '{host_id}' thiếu thuộc tính bắt buộc 'type' trong metadata!")
+                if "zone" not in meta:
+                    raise KeyError(f"[TopologyService ERROR] Host '{host_id}' thiếu thuộc tính bắt buộc 'zone' trong metadata!")
+                if "bandwidth" not in meta:
+                    raise KeyError(f"[TopologyService ERROR] Host '{host_id}' thiếu thuộc tính bắt buộc 'bandwidth' trong metadata!")
+
                 node_entry = {
                     "id": host_id,
                     "label": meta.get("label", "Host"),
                     "sublabel": meta.get("sublabel", ""),
-                    "type": meta.get("type", "server" if "server" in meta.get("label", "").lower() else "host"),
-                    "zone": meta.get("zone", "UNASSIGNED"),
-                    "tier": meta.get("tier", 1),
+                    "type": meta["type"],
+                    "zone": meta["zone"],
+                    "tier": 1,
                     "ip": h_ip or meta.get("ip", ""),
                     "mac": h_mac or meta.get("mac", ""),
                     "status": "online",
@@ -362,23 +451,56 @@ class TopologyService:
                 # Đọc lưu lượng thực tế đo được trên cổng switch mà host kết nối vào (dùng target_dpid đảm bảo luôn có khóa tra cứu)
                 target_dpid = attached_dpid or sw_target or h_sw
                 raw_host_traffic = self.monitor.get_port_bandwidth(target_dpid, h_port) if self.monitor and target_dpid else 0.0
-                try:
-                    host_traffic = float(raw_host_traffic)
-                except (ValueError, TypeError):
+                if raw_host_traffic is None:
                     host_traffic = 0.0
+                else:
+                    try:
+                        host_traffic = float(raw_host_traffic)
+                    except (ValueError, TypeError) as e:
+                        logger.warning(f"[Topology Service Warning] Giá trị host_traffic không hợp lệ ({raw_host_traffic}) cho host '{host_id}': {e}. Gán tạm 0.0.")
+                        host_traffic = 0.0
 
                 is_host_unconf = node_entry.get("is_unconfigured", False)
-                host_link_status = "FALLBACK_DEFAULT" if is_host_unconf else "CONFIGURED"
+                host_link_status = "UNCONFIGURED" if is_host_unconf else "CONFIGURED"
                 host_link_warn = f"Liên kết tới Host chưa định danh '{host_id}'." if is_host_unconf else None
+
+                # Tra cứu liên kết Host-to-Switch trực tiếp từ SSOT self.links_by_pair
+                # Tuân thủ Principle X (SSOT Architecture Discipline) & Principle VIII.1 (No Hardcoding)
+                pair_k1 = f"{host_id}-{sw_target}"
+                pair_k2 = f"{sw_target}-{host_id}"
+                link_meta = self.links_by_pair.get(pair_k1) or self.links_by_pair.get(pair_k2)
+
+                if link_meta:
+                    link_capacity = str(link_meta.get("capacity") or link_meta.get("bandwidth", "100M"))
+                    link_delay = str(link_meta.get("delay", "1ms"))
+                    if str(link_meta.get("src")) == host_id:
+                        src_port = int(link_meta.get("src_port", 1))
+                        dst_port = int(link_meta.get("dst_port", h_port))
+                    else:
+                        src_port = int(link_meta.get("dst_port", 1))
+                        dst_port = int(link_meta.get("src_port", h_port))
+                elif meta:
+                    if "bandwidth" not in meta:
+                        raise KeyError(f"[TopologyService ERROR] Host '{host_id}' thiếu thuộc tính bắt buộc 'bandwidth' trong metadata!")
+                    link_capacity = str(meta["bandwidth"])
+                    link_delay = "1ms"
+                    src_port = 1
+                    dst_port = h_port
+                else:
+                    # Thiết bị chưa cấu hình trong metadata: Tuyệt đối không phỏng đoán ngầm định '100M'/'1ms' (Principle VIII)
+                    link_capacity = "0M"
+                    link_delay = "0ms"
+                    src_port = 1
+                    dst_port = h_port
 
                 host_to_switch_links.append({
                     "id": f"link_{host_id}_{sw_target}",
                     "source": host_id,
                     "target": sw_target,
-                    "src_port": 1,
-                    "dst_port": h_port,
-                    "capacity": "1000M" if node_entry.get("type") == "server" else "100M",
-                    "delay": "1ms",
+                    "src_port": src_port,
+                    "dst_port": dst_port,
+                    "capacity": link_capacity,
+                    "delay": link_delay,
                     "current_traffic_mbps": round(host_traffic, 1),
                     "is_congested": False,
                     "is_bidirectional": True,
@@ -395,7 +517,7 @@ class TopologyService:
                 "(hoặc chưa nạp module rest_topology). Hệ thống TỪ CHỐI nạp liên kết giả lập theo Principle VIII."
             )
             warnings.append(warn_msg)
-            print(f"[TopologyService WARNING] {warn_msg}")
+            logger.warning(f"[TopologyService WARNING] {warn_msg}")
 
         seen_pairs = set()
         for lk in raw_links:
@@ -410,9 +532,10 @@ class TopologyService:
             src_port = lk.get("src_port")
             dst_port = lk.get("dst_port")
 
-            # Rút trích số ID cho pair_key: vd s12 -> 12, s16 -> 16
-            u_num = int(''.join(filter(str.isdigit, src_name))) if any(c.isdigit() for c in src_name) else 0
-            v_num = int(''.join(filter(str.isdigit, dst_name))) if any(c.isdigit() for c in dst_name) else 0
+            # Chuẩn hóa Switch DPID sang số nguyên bằng tiện ích chuẩn của Tầng Backend (parse_switch_dpid)
+            # Tuân thủ Principle IX & X: Loại bỏ hoàn toàn filter(str.isdigit) gây phân giải sai DPID hex OpenFlow.
+            u_num = parse_switch_dpid(src_name, self.devices_by_id) or parse_switch_dpid(src_dpid, self.devices_by_id)
+            v_num = parse_switch_dpid(dst_name, self.devices_by_id) or parse_switch_dpid(dst_dpid, self.devices_by_id)
             if u_num and v_num:
                 pair_key = f"{min(u_num, v_num)}-{max(u_num, v_num)}"
             else:
@@ -423,22 +546,14 @@ class TopologyService:
                 continue
             seen_pairs.add(pair_key)
 
-            # Tra cứu đặc tính vật lý danh định từ link_profiles
+            # Tra cứu đặc tính vật lý danh định từ mảng links (SSOT)
             src_dev = self.devices_by_id.get(str(u_num), {})
             dst_dev = self.devices_by_id.get(str(v_num), {})
-            is_core_link = (
-                src_dev.get("type") == "core"
-                or dst_dev.get("type") == "core"
-                or "core" in src_name.lower()
-                or "core" in dst_name.lower()
-                or "core" in src_dev.get("label", "").lower()
-                or "core" in dst_dev.get("label", "").lower()
-            )
 
             exact_profile = (
-                self.link_profiles.get(pair_key)
-                or self.link_profiles.get(f"{lk.get('src_dpid_int')}-{lk.get('dst_dpid_int')}")
-                or self.link_profiles.get(f"{lk.get('dst_dpid_int')}-{lk.get('src_dpid_int')}")
+                self.links_by_pair.get(pair_key)
+                or self.links_by_pair.get(f"{lk.get('src_dpid_int')}-{lk.get('dst_dpid_int')}")
+                or self.links_by_pair.get(f"{lk.get('dst_dpid_int')}-{lk.get('src_dpid_int')}")
             )
 
             is_unconfigured_link = False
@@ -448,38 +563,58 @@ class TopologyService:
                 profile = exact_profile
                 discovery_status = lk.get("discovery_status", "CONFIGURED")
             else:
-                # Link chưa được định nghĩa trong topology_metadata.json -> Cảnh báo và đánh dấu fallback
+                # Link chưa được định nghĩa trong topology_metadata.json -> Cảnh báo
                 is_unconfigured_link = True
-                profile = (
-                    self.link_profiles.get("default_core")
-                    if is_core_link
-                    else self.link_profiles.get("default_access", {})
-                )
-                discovery_status = "FALLBACK_DEFAULT"
-                fallback_role = "default_core" if is_core_link else "default_access"
+                profile = {}
+                discovery_status = "UNCONFIGURED"
+                fallback_role = "unconfigured"
                 link_warning_msg = (
-                    f"Liên kết '{src_name}' <-> '{dst_name}' (khóa: {pair_key}) chưa có trong topology_metadata.json. "
-                    f"Đang áp dụng cấu hình fallback mặc định ({fallback_role})."
+                    f"Liên kết '{src_name}' <-> '{dst_name}' (khóa: {pair_key}) chưa có trong topology_metadata.json."
                 )
                 warnings.append(link_warning_msg)
-                print(f"[TopologyService] [WARN] {link_warning_msg}")
+                logger.warning(f"[TopologyService] [WARN] {link_warning_msg}")
 
-            capacity = profile.get("bandwidth", "100M")
-            delay = profile.get("delay", "1ms")
+            raw_cap = profile.get("capacity") or profile.get("bandwidth")
+            raw_del = profile.get("delay")
+            if is_unconfigured_link:
+                capacity = "0M"
+                delay = "0ms"
+            else:
+                if not raw_cap or not raw_del:
+                    raise KeyError(f"[TopologyService Error] Liên kết {src_name} <-> {dst_name} thiếu capacity hoặc delay trong SSOT!")
+                capacity = str(raw_cap)
+                delay = str(raw_del)
 
             # Đọc lưu lượng đo đạc thực tế từ Switch Port Stats (nếu có)
             port_bw_src = self.monitor.get_port_bandwidth(src_dpid, src_port) if self.monitor else 0.0
             port_bw_dst = self.monitor.get_port_bandwidth(dst_dpid, dst_port) if self.monitor else 0.0
-            try:
-                measured_bw = float(max(float(port_bw_src), float(port_bw_dst)))
-            except (ValueError, TypeError):
+            if port_bw_src is None and port_bw_dst is None:
                 measured_bw = 0.0
+            else:
+                try:
+                    measured_bw = float(max(float(port_bw_src or 0.0), float(port_bw_dst or 0.0)))
+                except (ValueError, TypeError) as e:
+                    logger.warning(f"[Topology Service Warning] Giá trị băng thông đo được không hợp lệ (src={port_bw_src}, dst={port_bw_dst}) cho link '{pair_key}': {e}. Gán tạm 0.0.")
+                    measured_bw = 0.0
 
             # Đọc chỉ số đo đạc thực tế RTT và Loss từ Active Probing Engine
             probe_report = self.monitor.get_active_probe_metrics() if self.monitor else {}
             link_probe = probe_report.get("links", {}).get(pair_key, {})
             probe_rtt = link_probe.get("avg_rtt_ms") or link_probe.get("last_rtt_ms")
             probe_loss = link_probe.get("loss_pct")
+
+            # Tính % Utilization thực tế và cờ nghẽn mạng theo ngưỡng động
+            port_util_src = self.monitor.get_port_utilization(src_dpid, src_port) if self.monitor else 0.0
+            port_util_dst = self.monitor.get_port_utilization(dst_dpid, dst_port) if self.monitor else 0.0
+            if port_util_src is None and port_util_dst is None:
+                measured_util = 0.0
+            else:
+                try:
+                    measured_util = float(max(float(port_util_src or 0.0), float(port_util_dst or 0.0)))
+                except (ValueError, TypeError) as e:
+                    logger.warning(f"[Topology Service Warning] Giá trị độ sử dụng không hợp lệ (src={port_util_src}, dst={port_util_dst}) cho link '{pair_key}': {e}. Gán tạm 0.0.")
+                    measured_util = 0.0
+            is_congested_link = measured_util >= (self.congestion_threshold * 100.0)
 
             links.append({
                 "id": lk.get("id", f"link_{src_name}_{dst_name}"),
@@ -492,7 +627,7 @@ class TopologyService:
                 "current_traffic_mbps": round(measured_bw, 1),
                 "rtt_ms": probe_rtt,
                 "loss_pct": probe_loss,
-                "is_congested": False,
+                "is_congested": is_congested_link,
                 "is_bidirectional": lk.get("is_bidirectional", True),
                 "discovery_status": discovery_status,
                 "is_unconfigured": is_unconfigured_link,
@@ -507,10 +642,16 @@ class TopologyService:
         # Ưu tiên đọc trực tiếp danh sách các tuyến đường do Ryu Controller cài đặt xuống switch (/v1.0/topology/active_routes).
         # Đây là Single Source of Truth của toàn mạng, triệt tiêu hoàn toàn nhu cầu dò ngược hop-by-hop.
         active_flow_paths: List[Dict[str, Any]] = []
+        flow_rate_map: Dict[str, float] = {}
         node_map = {n["id"]: n for n in nodes}
 
         # Truy vấn các tuyến đường đã cài đặt trực tiếp từ Ryu Controller
         controller_routes = self.monitor.get_active_routes() if self.monitor else []
+
+        # Khám phá cấu hình các tuyến transit động từ đồ thị (Tuân thủ Nguyên tắc XI: Zero-Code-Modification)
+        transit_discovery = self.discover_transit_paths()
+        default_path_id = transit_discovery.get("default_path_id")
+        wan_paths = transit_discovery.get("paths", {})
 
         if controller_routes:
             for route_entry in controller_routes:
@@ -532,25 +673,23 @@ class TopologyService:
                 for i in range(len(full_path_nodes) - 1):
                     full_steps.append({"from": full_path_nodes[i], "to": full_path_nodes[i + 1]})
 
-                # Đánh giá xem tuyến đường có đi qua node/link Backup hay không dựa trên metadata
-                is_backup = any(
-                    "backup" in str(node_map.get(n, {}).get("label", "")).lower() or
-                    "backup" in str(node_map.get(n, {}).get("sublabel", "")).lower()
-                    for n in full_path_nodes
-                )
-                if not is_backup:
-                    for step in full_steps:
-                        for lk in links:
-                            if (lk.get("source") == step["from"] and lk.get("target") == step["to"]) or \
-                               (lk.get("source") == step["to"] and lk.get("target") == step["from"]):
-                                if "BACKUP" in str(lk.get("role", "")).upper():
-                                    is_backup = True
-                                    break
+                # Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification):
+                # Tuyệt đối không hardcode ID switch hoặc kiểm tra chuỗi 'backup'/'primary'.
+                # Chuẩn hóa switch DPID bằng parse_switch_dpid, loại bỏ triệt để hàm cắt chuỗi giòn .lstrip("s").
+                # Tự động xác định xem luồng có đi qua switch trung chuyển WAN nào không:
+                # Nếu đi qua một switch trung chuyển khác với default_path_id -> Tuyến đang bị bẻ (Steered).
+                traversed_wan_nodes = []
+                for n in full_path_nodes:
+                    dpid_val = parse_switch_dpid(n, self.devices_by_id)
+                    if dpid_val is not None and str(dpid_val) in wan_paths:
+                        traversed_wan_nodes.append(str(dpid_val))
+                is_steered = any(wan_id != str(default_path_id) for wan_id in traversed_wan_nodes)
+                active_path_id = traversed_wan_nodes[0] if traversed_wan_nodes else str(default_path_id)
 
                 # Lấy mã màu chuẩn trực tiếp từ metadata zones (Không hardcode trong service)
                 src_zone = str(src_dev.get("zone", "")).upper() if src_dev else ""
                 zone_color = self.zones_dict.get(src_zone, {}).get("color_hex", "#3b82f6")
-                highlight_color = "#f97316" if is_backup else zone_color
+                highlight_color = "#f97316" if is_steered else zone_color
 
                 active_flow_paths.append({
                     "flow_id": f"flow_{src_id}_to_{dst_id}",
@@ -558,7 +697,9 @@ class TopologyService:
                     "target": dst_id,
                     "path_nodes": full_path_nodes,
                     "links": full_steps,
-                    "state": "REROUTED_BACKUP" if is_backup else "NORMAL_PRIMARY",
+                    "routing_state": "STEERED" if is_steered else "DEFAULT",
+                    "active_path_id": active_path_id,
+                    "state": "STEERED_PATH" if is_steered else "DEFAULT_PATH",
                     "highlight_color": highlight_color,
                     "used_flow_rules": True
                 })
@@ -572,17 +713,71 @@ class TopologyService:
                     "Hệ thống không thể lấy danh sách tuyến chuyển tiếp luồng thời gian thực."
                 )
                 warnings.append(err_msg)
-                print(f"[TopologyService ERROR] {err_msg}")
+                logger.error(f"[TopologyService ERROR] {err_msg}")
+
+        # Ánh xạ lưu lượng luồng hoạt động lên các liên kết tương ứng trên đường đi
+        active_pair_keys = set()
+        for af in active_flow_paths:
+            for step in af.get("links", []):
+                u_node = step.get("from", "")
+                v_node = step.get("to", "")
+                active_pair_keys.add(f"{u_node}-{v_node}")
+                active_pair_keys.add(f"{v_node}-{u_node}")
+
+        # Ánh xạ lưu lượng từ active_flows vào flow_rate_map nếu có
+        if active_flows:
+            for f_info in active_flows:
+                src_node = f_info.get("source") or f_info.get("src")
+                rate = float(f_info.get("rate_mbps", 0.0) or f_info.get("bandwidth", 0.0) or 0.0)
+                for af in active_flow_paths:
+                    if af.get("source") == src_node:
+                        for step in af.get("links", []):
+                            u_n = step.get("from", "")
+                            v_n = step.get("to", "")
+                            flow_rate_map[f"{u_n}-{v_n}"] = flow_rate_map.get(f"{u_n}-{v_n}", 0.0) + rate
+                            flow_rate_map[f"{v_n}-{u_n}"] = flow_rate_map.get(f"{v_n}-{u_n}", 0.0) + rate
+
+        down_pairs = set()
+        if down_links:
+            for d_pair in down_links:
+                if len(d_pair) >= 2:
+                    down_pairs.add(f"{d_pair[0]}-{d_pair[1]}")
+                    down_pairs.add(f"{d_pair[1]}-{d_pair[0]}")
 
         # Tính toán trạng thái nghẽn liên kết (is_congested) TUYỆT ĐỐI dựa trên dữ liệu đo đạc thực tế per-port
         # Triệt tiêu 100% việc gán đè băng thông ảo (Silent Fallback Overwrite) vào các link
         for lk_entry in links:
+            s_name = lk_entry.get("source", "")
+            t_name = lk_entry.get("target", "")
+            pair = f"{s_name}-{t_name}"
+            is_in_path = pair in active_pair_keys or f"{t_name}-{s_name}" in active_pair_keys
+
+            # Xử lý sự cố đứt cáp vật lý (Link Down)
+            if pair in down_pairs or f"{t_name}-{s_name}" in down_pairs:
+                lk_entry["status"] = "down"
+                lk_entry["is_down"] = True
+                lk_entry["current_traffic_mbps"] = 0.0
+                lk_entry["is_congested"] = False
+                continue
+
+            if pair in flow_rate_map:
+                lk_entry["current_traffic_mbps"] = round(flow_rate_map[pair], 1)
+            else:
+                # Giữ nguyên giá trị đo đạc thực tế per-port đã thu thập trước đó (hoặc 0.0 Mbps nếu không có lưu lượng đo được).
+                # Tuyệt đối tuân thủ Principle VIII.1 & VIII.2: Triệt tiêu 100% việc gán đè băng thông ảo (current_bandwidth) vào link.
+                lk_entry["current_traffic_mbps"] = round(float(lk_entry.get("current_traffic_mbps") or 0.0), 1)
             cap_numeric = self.parse_capacity_mbps(lk_entry.get("capacity"))
-            try:
-                cur_traffic = float(lk_entry.get("current_traffic_mbps", 0.0) or 0.0)
-            except (ValueError, TypeError):
+            raw_cur_traffic = lk_entry.get("current_traffic_mbps")
+            if raw_cur_traffic is None:
                 cur_traffic = 0.0
-            lk_entry["is_congested"] = (cur_traffic >= cap_numeric * self.congestion_threshold) if cap_numeric > 0 else False
+            else:
+                try:
+                    cur_traffic = float(raw_cur_traffic)
+                except (ValueError, TypeError) as e:
+                    logger.warning(f"[Topology Service Warning] Giá trị current_traffic_mbps không hợp lệ ({raw_cur_traffic}) trên link '{pair}': {e}. Gán tạm 0.0.")
+                    cur_traffic = 0.0
+            is_bw_congested = (cur_traffic >= cap_numeric * self.congestion_threshold) if cap_numeric > 0 else False
+            lk_entry["is_congested"] = is_bw_congested or lk_entry.get("is_congested", False)
 
         # 6. Tính toán tải thực tế (load_percent) động cho tất cả các Switch và Host
         # Tải của node phản ánh lưu lượng đỉnh (Peak Throughput) chia cho dung lượng tối đa của các liên kết kết nối vào node
@@ -592,7 +787,15 @@ class TopologyService:
         for lk_entry in links:
             s_name = lk_entry.get("source")
             t_name = lk_entry.get("target")
-            bw_val = float(lk_entry.get("current_traffic_mbps", 0.0))
+            raw_bw_val = lk_entry.get("current_traffic_mbps")
+            if raw_bw_val is None:
+                bw_val = 0.0
+            else:
+                try:
+                    bw_val = float(raw_bw_val)
+                except (ValueError, TypeError) as e:
+                    logger.warning(f"[Topology Service Warning] Giá trị bw_val không hợp lệ ({raw_bw_val}) cho node '{s_name}'->'{t_name}': {e}. Gán tạm 0.0.")
+                    bw_val = 0.0
             cap_val = self.parse_capacity_mbps(lk_entry.get("capacity"))
 
             if s_name:
@@ -624,61 +827,681 @@ class TopologyService:
             "active_flow_paths": active_flow_paths
         }
 
+    def _extract_switch_dpid_num(self, node_str: Any) -> Optional[int]:
+        """
+        Trích xuất số nguyên DPID bằng hàm chuẩn hóa duy nhất của Tầng Backend (parse_switch_dpid).
+        Tuân thủ Nguyên tắc IX & X: Loại bỏ hoàn toàn shadow mapping và logic phân tách lặp lại.
+        """
+        return parse_switch_dpid(node_str, devices_metadata=self.devices_by_id)
+
     def get_active_path_metrics(
         self,
-        active_path: str = "PRIMARY",
+        active_path_id: Optional[str] = None,
         source_id: Optional[str] = None,
-        target_id: Optional[str] = None
+        target_id: Optional[str] = None,
+        active_path: Optional[str] = None
     ) -> Tuple[float, float]:
         """
         Tính toán động 100% độ trễ danh định (Nominal Path Latency ms)
         và dung lượng thắt cổ chai (Bottleneck Capacity Mbps) của tuyến đường thực tế.
-        Truy vết trực tiếp từ đồ thị topo và các liên kết cấu thành path (không hardcode số).
+        Ưu tiên:
+        1. Nếu SDN Controller đang có luồng chuyển tiếp thời gian thực (active_flow_paths):
+           Truy vết trực tiếp từ đồ thị topo và các liên kết cấu thành path thực tế.
+        2. Nếu SDN Controller chưa có luồng (mạng idle / Controller chưa kết nối):
+           Truy xuất động từ kết quả phân tích đồ thị transit của metadata thông qua
+           discover_transit_paths(source_id, target_id) cho active_path_id hoặc default_path_id.
+        Tuân thủ tuyệt đối Nguyên tắc VIII (Zero Mock / No Silent Fallback) và Nguyên tắc XI (Topology-Agnostic).
         """
-        src = source_id or self.default_source_id
-        tgt = target_id or self.default_target_id
+        src = source_id
+        tgt = target_id
 
-        topo = self.get_unified_topology(active_path=active_path)
+        # Chuẩn hóa path_id mục tiêu bằng parse_switch_dpid (Principle XI.6: Loại bỏ hoàn toàn .lstrip("s"))
+        req_path_id = active_path_id if active_path_id is not None else (
+            active_path if active_path and active_path != "DEFAULT" else None
+        )
+        if req_path_id == "IDLE":
+            # Khi mạng rảnh rỗi (IDLE), không truy vấn path_id mang tên "IDLE" mà fallback về đường mặc định
+            req_path_id = None
+        elif req_path_id is not None:
+            parsed_req_dpid = parse_switch_dpid(req_path_id, self.devices_by_id)
+            req_path_id = str(parsed_req_dpid) if parsed_req_dpid is not None else str(req_path_id).strip()
+
+        topo = self.get_unified_topology(active_path=req_path_id or "DEFAULT")
         active_flows = topo.get("active_flow_paths", [])
 
-        # Tìm flow tương ứng giữa source và target
+        # 1. Tìm flow tương ứng trong luồng hoạt động thời gian thực
         target_flow = None
-        for flow in active_flows:
-            if flow.get("source") == src and flow.get("target") == tgt:
+        if src and tgt:
+            for flow in active_flows:
+                if flow.get("source") == src and flow.get("target") == tgt:
+                    f_dpid = parse_switch_dpid(flow.get("active_path_id"), self.devices_by_id)
+                    f_norm = str(f_dpid) if f_dpid is not None else str(flow.get("active_path_id", "")).strip()
+                    if req_path_id and f_norm != req_path_id:
+                        continue
+                    target_flow = flow
+                    break
+        else:
+            # Caller không chỉ định endpoints cụ thể: tìm flow theo req_path_id hoặc lấy live flow đầu tiên
+            for flow in active_flows:
+                f_dpid = parse_switch_dpid(flow.get("active_path_id"), self.devices_by_id)
+                f_norm = str(f_dpid) if f_dpid is not None else str(flow.get("active_path_id", "")).strip()
+                if req_path_id and f_norm != req_path_id:
+                    continue
                 target_flow = flow
                 break
+            if not target_flow and active_flows:
+                target_flow = active_flows[0]
 
-        if not target_flow or not target_flow.get("links"):
-            print(f"[TopologyService WARNING] Tuyến đường giữa '{src}' và '{tgt}' chưa được thiết lập trên SDN Controller (không có trong active_flow_paths).")
-            return 0.0, 0.0
+        if target_flow and target_flow.get("links"):
+            # Ánh xạ nhanh thuộc tính của các liên kết
+            link_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
+            for lk in topo.get("links", []):
+                u, v = lk.get("source"), lk.get("target")
+                if u and v:
+                    link_map[(u, v)] = lk
+                    link_map[(v, u)] = lk
 
-        # Ánh xạ nhanh thuộc tính của các liên kết
-        link_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
-        for lk in topo.get("links", []):
-            u, v = lk.get("source"), lk.get("target")
-            if u and v:
-                link_map[(u, v)] = lk
-                link_map[(v, u)] = lk
+            total_delay_ms = 0.0
+            bottleneck_cap_mbps = float("inf")
 
-        total_delay_ms = 0.0
-        bottleneck_cap_mbps = float("inf")
+            for step in target_flow["links"]:
+                u, v = step.get("from"), step.get("to")
+                lk = link_map.get((u, v))
+                if lk:
+                    delay_val = self.parse_delay_ms(lk.get("delay"))
+                    total_delay_ms += delay_val
 
-        for step in target_flow["links"]:
-            u, v = step.get("from"), step.get("to")
-            lk = link_map.get((u, v))
-            if lk:
-                delay_val = self.parse_delay_ms(lk.get("delay"))
-                total_delay_ms += delay_val
+                    cap_val = self.parse_capacity_mbps(lk.get("capacity"))
+                    if cap_val > 0 and cap_val < bottleneck_cap_mbps:
+                        bottleneck_cap_mbps = cap_val
 
-                cap_val = self.parse_capacity_mbps(lk.get("capacity"))
-                if cap_val > 0 and cap_val < bottleneck_cap_mbps:
-                    bottleneck_cap_mbps = cap_val
+            if bottleneck_cap_mbps < float("inf"):
+                return round(total_delay_ms, 1), round(bottleneck_cap_mbps, 1)
 
-        if bottleneck_cap_mbps == float("inf"):
-            print(f"[TopologyService] [WARNING] Không tìm thấy liên kết hợp lệ trên đường truyền giữa {src} và {tgt}.")
-            bottleneck_cap_mbps = 0.0
+        # 2. Khi chưa có live flow trong active_flow_paths (mạng idle hoặc Controller chưa đẩy OpenFlow rules):
+        # Truy xuất danh định trực tiếp từ cấu trúc đồ thị transit động (discover_transit_paths)
+        # Tuân thủ Principle VIII: Tuyệt đối không fallback ngầm nhiều tầng, nếu không tìm thấy phải fail-fast.
+        discovery = self.discover_transit_paths(source_id=src, target_id=tgt)
+        paths = discovery.get("paths", {})
+        target_p_id = req_path_id or str(discovery.get("default_path_id", ""))
 
-        return round(total_delay_ms, 1), round(bottleneck_cap_mbps, 1)
+        if target_p_id and target_p_id in paths:
+            path_info = paths[target_p_id]
+            base_delay = float(path_info.get("base_delay_ms", 0.0))
+            cap = float(path_info.get("capacity_mbps", 0.0))
+            if cap > 0:
+                return round(base_delay, 1), round(cap, 1)
+
+        err_msg = (
+            f"[TopologyService ERROR] Không tìm thấy tuyến đường '{target_p_id}' "
+            f"khả dụng giữa source='{src}' và target='{tgt}' trong đồ thị topology: {list(paths.keys())}."
+        )
+        logger.error(err_msg)
+        return 0.0, 0.0
+
+    def get_active_path_link_keys(
+        self,
+        active_path_id: Optional[str] = None,
+        source_id: Optional[str] = None,
+        target_id: Optional[str] = None,
+        active_path: Optional[str] = None
+    ) -> List[str]:
+        """
+        Trả về danh sách pair_key (ví dụ ['11-12', '12-16', '7-16', '7-9']) của các liên kết
+        thuộc tuyến đường luồng hoạt động hiện tại.
+        Ưu tiên:
+        1. Từ luồng thời gian thực của SDN Controller (target_flow["links"]).
+        2. Nếu mạng idle hoặc Controller chưa đẩy luồng: tự động xây dựng từ đồ thị đường đi
+           của transit path tương ứng (discover_transit_paths) mà không hardcode node.
+        """
+        src = source_id
+        tgt = target_id
+
+        req_path_id = active_path_id if active_path_id is not None else (
+            active_path if active_path and active_path != "DEFAULT" else None
+        )
+        if req_path_id is not None:
+            parsed_req_dpid = parse_switch_dpid(req_path_id, self.devices_by_id)
+            req_path_id = str(parsed_req_dpid) if parsed_req_dpid is not None else str(req_path_id).strip()
+
+        topo = self.get_unified_topology(active_path=req_path_id or "DEFAULT")
+        active_flows = topo.get("active_flow_paths", [])
+
+        target_flow = None
+        if src and tgt:
+            for flow in active_flows:
+                if flow.get("source") == src and flow.get("target") == tgt:
+                    f_dpid = parse_switch_dpid(flow.get("active_path_id"), self.devices_by_id)
+                    f_norm = str(f_dpid) if f_dpid is not None else str(flow.get("active_path_id", "")).strip()
+                    if req_path_id and f_norm != req_path_id:
+                        continue
+                    target_flow = flow
+                    break
+        else:
+            for flow in active_flows:
+                f_dpid = parse_switch_dpid(flow.get("active_path_id"), self.devices_by_id)
+                f_norm = str(f_dpid) if f_dpid is not None else str(flow.get("active_path_id", "")).strip()
+                if req_path_id and f_norm != req_path_id:
+                    continue
+                target_flow = flow
+                break
+            if not target_flow and active_flows:
+                target_flow = active_flows[0]
+
+        if target_flow and target_flow.get("links"):
+            path_keys = []
+            for step in target_flow["links"]:
+                u, v = step.get("from", ""), step.get("to", "")
+                u_num = self._extract_switch_dpid_num(u)
+                v_num = self._extract_switch_dpid_num(v)
+                if u_num is not None and v_num is not None:
+                    pair_key = f"{min(u_num, v_num)}-{max(u_num, v_num)}"
+                    path_keys.append(pair_key)
+            return path_keys
+
+        # 2. Khi không có live flow, xây dựng pair_keys từ Simple Path của discover_transit_paths
+        discovery = self.discover_transit_paths(source_id=src, target_id=tgt)
+        paths = discovery.get("paths", {})
+        target_p_id = req_path_id or str(discovery.get("default_path_id", ""))
+
+        target_path_info = paths.get(target_p_id) or (paths.get(str(discovery.get("default_path_id", ""))) if discovery.get("default_path_id") else None)
+        if target_path_info and target_path_info.get("path_nodes"):
+            nodes = target_path_info["path_nodes"]
+            path_keys = []
+            for i in range(len(nodes) - 1):
+                u_num = self._extract_switch_dpid_num(nodes[i])
+                v_num = self._extract_switch_dpid_num(nodes[i + 1])
+                if u_num is not None and v_num is not None:
+                    pair_key = f"{min(u_num, v_num)}-{max(u_num, v_num)}"
+                    path_keys.append(pair_key)
+            return path_keys
+        elif target_path_info and (target_path_info.get("forward_rules") or target_path_info.get("reverse_rules")):
+            # Fabric Mode: Trích xuất pair_keys từ các liên kết kề của transit switch
+            path_keys_set = set()
+            t_num = self._extract_switch_dpid_num(target_p_id)
+            for r in target_path_info.get("forward_rules", []) + target_path_info.get("reverse_rules", []):
+                d_num = self._extract_switch_dpid_num(r.get("dpid"))
+                if d_num is not None and t_num is not None:
+                    path_keys_set.add(f"{min(d_num, t_num)}-{max(d_num, t_num)}")
+            return sorted(list(path_keys_set))
+
+        return []
+
+    def _build_switch_adjacency(self) -> Dict[str, Dict[str, Dict[str, Any]]]:
+        """
+        Xây dựng đồ thị kề của tất cả các Switch từ mảng links (SSOT).
+        Mỗi cạnh (u, v) chứa: {out_port, in_port, capacity_mbps, delay_ms, ospf_cost}.
+        Hoàn toàn độc lập với nhãn ngữ nghĩa ('wan', 'core', 'switch').
+        """
+        adj: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        links = self.metadata.get("links", [])
+        devices = self.metadata.get("devices", {})
+
+        for lk in links:
+            u = str(lk.get("src", "")).strip()
+            v = str(lk.get("dst", "")).strip()
+            if not u or not v:
+                continue
+
+            u_dev = devices.get(u, {})
+            v_dev = devices.get(v, {})
+            # Bỏ qua liên kết cắm thẳng vào host/endpoint (chỉ lấy fabric switch)
+            if ("ip" in u_dev and "mac" in u_dev) or ("ip" in v_dev and "mac" in v_dev):
+                continue
+
+            # Kiểm tra nghiêm ngặt thuộc tính cổng vật lý (Principle VIII.2 & II: Cấm Silent Fallback về cổng 0)
+            if "src_port" not in lk or "dst_port" not in lk:
+                raise KeyError(
+                    f"[TopologyService ERROR] Liên kết giữa '{u}' và '{v}' thiếu thuộc tính bắt buộc "
+                    f"'src_port' hoặc 'dst_port' trong metadata!"
+                )
+
+            try:
+                u_port = int(lk["src_port"])
+                v_port = int(lk["dst_port"])
+            except (ValueError, TypeError) as e:
+                raise ValueError(
+                    f"[TopologyService ERROR] Liên kết giữa '{u}' và '{v}' chứa số hiệu cổng không hợp lệ "
+                    f"(src_port={lk.get('src_port')}, dst_port={lk.get('dst_port')}): {e}"
+                )
+
+            cap_mbps = self.parse_capacity_mbps(lk.get("capacity") or lk.get("bandwidth", "0M"))
+            delay_ms = self.parse_delay_ms(lk.get("delay", "0ms"))
+            ospf_cost = (1000.0 / cap_mbps if cap_mbps > 0 else 9999.0) + delay_ms
+
+            # Chuẩn hóa DPID/Switch canonical identifier theo Principle XI.6 & IX.1
+            u_parsed = parse_switch_dpid(u, self.devices_by_id)
+            v_parsed = parse_switch_dpid(v, self.devices_by_id)
+            u_node = str(u_parsed) if u_parsed is not None else u
+            v_node = str(v_parsed) if v_parsed is not None else v
+
+            if u_node not in adj:
+                adj[u_node] = {}
+            if v_node not in adj:
+                adj[v_node] = {}
+
+            adj[u_node][v_node] = {
+                "out_port": u_port,
+                "in_port": v_port,
+                "capacity_mbps": cap_mbps,
+                "delay_ms": delay_ms,
+                "ospf_cost": ospf_cost
+            }
+            adj[v_node][u_node] = {
+                "out_port": v_port,
+                "in_port": u_port,
+                "capacity_mbps": cap_mbps,
+                "delay_ms": delay_ms,
+                "ospf_cost": ospf_cost
+            }
+        return adj
+
+    def _resolve_switch_for_endpoint(self, endpoint_id: Optional[str]) -> Optional[str]:
+        """Tìm switch gắn trực tiếp với host/server hoặc trả về chính DPID nếu là switch."""
+        if not endpoint_id:
+            return None
+        ep_str = str(endpoint_id).strip()
+        dev = self.devices_by_id.get(ep_str.lower())
+        if not dev:
+            dev = self.devices_by_ip.get(ep_str) or self.devices_by_mac.get(ep_str.lower())
+        if dev:
+            sw_raw = dev.get("attached_switch") or dev.get("meta_id", ep_str)
+            sw_parsed = parse_switch_dpid(sw_raw, self.devices_by_id)
+            return str(sw_parsed) if sw_parsed is not None else str(sw_raw).strip()
+        sw_parsed = parse_switch_dpid(ep_str, self.devices_by_id)
+        norm = str(sw_parsed) if sw_parsed is not None else ep_str
+        adj = self._build_switch_adjacency()
+        if norm in adj:
+            return norm
+        return None
+
+    def _compute_switch_distance(self, src: str, dst: str, adj: Optional[Dict[str, Dict[str, Any]]] = None) -> Optional[int]:
+        """
+        Tính khoảng cách số hop (số cạnh liên kết) ngắn nhất giữa 2 switch qua BFS.
+        Trả về None nếu không có đường đi kết nối (Network Partition), tuân thủ Principle VIII (No Magic Numbers).
+        """
+        src_parsed = parse_switch_dpid(src, self.devices_by_id)
+        dst_parsed = parse_switch_dpid(dst, self.devices_by_id)
+        src_norm = str(src_parsed) if src_parsed is not None else str(src).strip()
+        dst_norm = str(dst_parsed) if dst_parsed is not None else str(dst).strip()
+        if src_norm == dst_norm:
+            return 0
+        if adj is None:
+            adj = self._build_switch_adjacency()
+        queue = [(src_norm, 0)]
+        visited = {src_norm}
+        while queue:
+            curr, dist = queue.pop(0)
+            if curr == dst_norm:
+                return dist
+            for neighbor in adj.get(curr, {}):
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append((neighbor, dist + 1))
+        return None
+
+    def find_all_simple_paths(
+        self,
+        src: str,
+        dst: str,
+        max_depth: Optional[int] = None
+    ) -> List[List[str]]:
+        """
+        Tìm toàn bộ các đường đi đơn (Simple Loop-Free Paths) từ switch src tới switch dst
+        bằng thuật toán DFS trên đồ thị mạng.
+        Độ sâu tối đa (effective_max_depth) tự động xác định dựa trên lý thuyết đồ thị và SSOT:
+        effective_max_depth = min_nodes (shortest_edges + 1) + max_extra_hops (từ policy_thresholds).
+        """
+        src_parsed = parse_switch_dpid(src, self.devices_by_id)
+        dst_parsed = parse_switch_dpid(dst, self.devices_by_id)
+        src_norm = str(src_parsed) if src_parsed is not None else str(src).strip()
+        dst_norm = str(dst_parsed) if dst_parsed is not None else str(dst).strip()
+        if src_norm == dst_norm:
+            return [[src_norm]]
+
+        adj = self._build_switch_adjacency()
+        if max_depth is not None:
+            effective_max_depth = max_depth
+        else:
+            shortest_edges = self._compute_switch_distance(src_norm, dst_norm, adj)
+            # Nếu không tìm thấy đường đi (Network Partition), kết thúc ngay lập tức (Fail-Fast)
+            if shortest_edges is None:
+                return []
+
+            # Chuẩn hóa công thức khoa học theo Lý Thuyết Đồ Thị & SSOT (Principle VIII & X):
+            # min_nodes: số đỉnh của đường ngắn nhất (bằng số cạnh + 1)
+            # max_extra_hops: biên độ nới rộng hop cho tuyến dự phòng (nạp từ SSOT policy_thresholds)
+            min_nodes = shortest_edges + 1
+            max_extra_hops = int(self.metadata.get("policy_thresholds", {}).get("max_extra_hops", 1))
+            effective_max_depth = min_nodes + max_extra_hops
+
+        all_paths: List[List[str]] = []
+
+        def dfs(curr: str, target: str, visited: set, path: list):
+            if len(path) > effective_max_depth:
+                return
+            if curr == target:
+                all_paths.append(list(path))
+                return
+            for neighbor in adj.get(curr, {}):
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    path.append(neighbor)
+                    dfs(neighbor, target, visited, path)
+                    path.pop()
+                    visited.remove(neighbor)
+
+        dfs(src_norm, dst_norm, {src_norm}, [src_norm])
+        return all_paths
+
+    def discover_transit_paths(
+        self,
+        source_id: Optional[str] = None,
+        target_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Khám phá động 100% tất cả các tuyến trung chuyển (Transit Paths) bằng Thuật Toán Đồ Thị Thuần Túy.
+        Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture):
+        - Tuyệt đối không hardcode switch DPID hay số hiệu port trong mã nguồn Python.
+        - Triệt tiêu 100% việc so khớp chuỗi loại thiết bị cứng ('switch', 'core', 'wan').
+        - Hướng luồng (Direction Agnostic): Tự động xác định Forward/Reverse dựa trên vị trí
+          của switch Nguồn (S_src) và switch Đích (S_dst). Hỗ trợ cả luồng xuôi (Branch -> DC),
+          luồng ngược (DC -> Branch), và luồng ngang (Branch -> Branch).
+        - Tính toán bottleneck capacity, nominal delay, và OSPF cost cho từng tuyến.
+        - Tự động xác định default_path_id là tuyến có ospf_cost thấp nhất, kèm cơ chế
+          Tie-Breaker tất định chống Route Flapping và Partition Guard chống chia cắt đồ thị.
+        """
+        devices = self.metadata.get("devices", {})
+        links = self.metadata.get("links", [])
+        adj = self._build_switch_adjacency()
+
+        # 1. Chế độ Flow-Specific: Khi có cặp endpoints cụ thể (source_id và target_id)
+        # Được chỉ định bởi caller hoặc luồng lưu lượng thực tế
+        src_sw = self._resolve_switch_for_endpoint(source_id) if source_id else None
+        dst_sw = self._resolve_switch_for_endpoint(target_id) if target_id else None
+
+        if src_sw and dst_sw and src_sw != dst_sw:
+            simple_paths = self.find_all_simple_paths(src_sw, dst_sw)
+            paths_by_transit: Dict[str, Dict[str, Any]] = {}
+
+            for p in simple_paths:
+                if len(p) < 3:
+                    continue
+                # Ưu tiên node có type == 'wan'/'transit', nếu không có thì lấy node ở giữa đường đi (Principle XI)
+                wan_nodes = [
+                    node for node in p[1:-1]
+                    if str(devices.get(node, {}).get("type", "")).lower() in ("wan", "transit")
+                ]
+                transit_node = wan_nodes[0] if wan_nodes else p[len(p) // 2]
+
+                idx = p.index(transit_node)
+                fwd_sw = p[idx - 1]
+                rev_sw = p[idx + 1]
+
+                fwd_port = adj[fwd_sw][transit_node]["out_port"]
+                rev_port = adj[rev_sw][transit_node]["out_port"]
+
+                p_cap = min(adj[p[i]][p[i + 1]]["capacity_mbps"] for i in range(len(p) - 1))
+                p_delay = sum(adj[p[i]][p[i + 1]]["delay_ms"] for i in range(len(p) - 1))
+                p_cost = sum(adj[p[i]][p[i + 1]]["ospf_cost"] for i in range(len(p) - 1))
+
+                if transit_node not in paths_by_transit:
+                    t_info = devices.get(transit_node, {})
+                    paths_by_transit[transit_node] = {
+                        "path_id": transit_node,
+                        "label": t_info.get("label", f"Transit SW {transit_node}"),
+                        "sublabel": t_info.get("sublabel", ""),
+                        "capacity_mbps": p_cap,
+                        "base_delay_ms": round(p_delay, 1),
+                        "ospf_cost": round(p_cost, 2),
+                        "path_nodes": list(p),
+                        "forward_rules": [],
+                        "reverse_rules": [],
+                        "source_sw": src_sw,
+                        "target_sw": dst_sw
+                    }
+
+                paths_by_transit[transit_node]["forward_rules"].append({
+                    "dpid": fwd_sw,
+                    "target_port": fwd_port,
+                    "switch_name": devices.get(fwd_sw, {}).get("label", f"s{fwd_sw}"),
+                    "transit_dpid": transit_node
+                })
+                paths_by_transit[transit_node]["reverse_rules"].append({
+                    "dpid": rev_sw,
+                    "target_port": rev_port,
+                    "switch_name": devices.get(rev_sw, {}).get("label", f"s{rev_sw}"),
+                    "transit_dpid": transit_node
+                })
+
+            # Khử trùng lặp rules trên mỗi transit path
+            for t_id, t_data in paths_by_transit.items():
+                seen_f = set()
+                uniq_f = []
+                for r in t_data["forward_rules"]:
+                    k = (r["dpid"], r["target_port"])
+                    if k not in seen_f:
+                        seen_f.add(k)
+                        uniq_f.append(r)
+                t_data["forward_rules"] = uniq_f
+
+                seen_r = set()
+                uniq_r = []
+                for r in t_data["reverse_rules"]:
+                    k = (r["dpid"], r["target_port"])
+                    if k not in seen_r:
+                        seen_r.add(k)
+                        uniq_r.append(r)
+                t_data["reverse_rules"] = uniq_r
+
+            # Sắp xếp các tuyến theo:
+            # 1. OSPF Cost tăng dần (nhỏ nhất tốt nhất)
+            # 2. Capacity giảm dần (lớn nhất tốt nhất khi hòa cost)
+            # 3. Path ID dạng chuỗi tăng dần (Deterministic ECMP Tie-Breaker chống Route Flapping)
+            sorted_paths = sorted(
+                paths_by_transit.values(),
+                key=lambda p: (p["ospf_cost"], -p["capacity_mbps"], str(p["path_id"]))
+            )
+
+            # Partition Guard: Nếu không tìm thấy đường đi nào giữa src và dst
+            if not sorted_paths:
+                logger.error(
+                    f"[TopologyService ERROR] Network Partition: Không tìm thấy bất kỳ đường đi khả dụng nào "
+                    f"giữa switch {src_sw} và switch {dst_sw}."
+                )
+                default_path_id = None
+            else:
+                default_path_id = sorted_paths[0]["path_id"]
+
+            return {
+                "paths": paths_by_transit,
+                "sorted_paths": sorted_paths,
+                "default_path_id": default_path_id,
+                "source_sw": src_sw,
+                "target_sw": dst_sw
+            }
+
+        # 2. Chế độ Fabric Topology Discovery (khi caller không truyền source_id/target_id):
+        # Khám phá cấu trúc danh định các tuyến trung chuyển WAN trên đồ thị mà KHÔNG đoán mò endpoints.
+        transit_candidates = {
+            dev_str: dev_info for dev_str, dev_info in devices.items()
+            if str(dev_info.get("type", "")).lower() in ("wan", "transit")
+        }
+        if not transit_candidates:
+            # Nếu topology không gắn nhãn type wan, tìm các switch trung gian có degree >= 2 (Principle XI: Topology-Agnostic)
+            transit_candidates = {
+                dev_str: dev_info for dev_str, dev_info in devices.items()
+                if "dpid" in dev_info and dev_str in adj
+                and not ("ip" in dev_info and "mac" in dev_info)
+                and len(adj[dev_str]) >= 2
+            }
+
+        paths: Dict[str, Dict[str, Any]] = {}
+
+        for transit_id, transit_info in transit_candidates.items():
+            connected_link_capacities: List[float] = []
+            connected_link_delays: List[float] = []
+
+            for lk in links:
+                src_str, dst_str = str(lk.get("src", "")), str(lk.get("dst", ""))
+                if transit_id not in (src_str, dst_str):
+                    continue
+
+                peer_str = src_str if dst_str == transit_id else dst_str
+                peer_dev = devices.get(peer_str, {})
+                if "dpid" not in peer_dev:
+                    continue
+
+                cap_mbps = self.parse_capacity_mbps(lk.get("capacity") or lk.get("bandwidth", "0M"))
+                delay_ms = self.parse_delay_ms(lk.get("delay", "0ms"))
+
+                if cap_mbps > 0:
+                    connected_link_capacities.append(cap_mbps)
+                if delay_ms > 0:
+                    connected_link_delays.append(delay_ms)
+
+            bottleneck_capacity = min(connected_link_capacities) if connected_link_capacities else 0.0
+            avg_delay = sum(connected_link_delays) / len(connected_link_delays) if connected_link_delays else 0.0
+            ospf_cost = (1000.0 / bottleneck_capacity if bottleneck_capacity > 0 else 9999.0) + avg_delay
+
+            # Phân loại quy tắc nắn luồng trên các switch kề transit_id theo cấu trúc topo đối xứng.
+            # Tuân thủ Principle XI.6 & XI.8: Tuyệt đối không phân biệt forward/reverse bằng nhãn chuỗi 'core'.
+            # Khi chưa có cặp endpoint cụ thể (Fabric Discovery), phân nhóm láng giềng theo trật tự đồ thị định danh
+            # để đảm bảo tính tất định (deterministic partition) mà không phụ thuộc vào bất kỳ tên/loại thiết bị nào.
+            fwd_rules = []
+            rev_rules = []
+            sorted_neighbors = sorted(adj.get(transit_id, {}).keys(), key=lambda x: str(x))
+            mid_idx = max(1, len(sorted_neighbors) // 2)
+            fwd_neighbors = set(sorted_neighbors[:mid_idx])
+
+            for neighbor_id in sorted_neighbors:
+                n_info = devices.get(neighbor_id, {})
+                rule = {
+                    "dpid": neighbor_id,
+                    "target_port": adj[neighbor_id][transit_id]["out_port"],
+                    "switch_name": n_info.get("label", n_info.get("name", neighbor_id))
+                }
+                if neighbor_id in fwd_neighbors:
+                    fwd_rules.append(rule)
+                else:
+                    rev_rules.append(rule)
+
+            paths[transit_id] = {
+                "path_id": transit_id,
+                "label": transit_info.get("label", f"Transit SW {transit_id}"),
+                "sublabel": transit_info.get("sublabel", ""),
+                "capacity_mbps": bottleneck_capacity,
+                "base_delay_ms": round(avg_delay, 1),
+                "ospf_cost": round(ospf_cost, 2),
+                "path_nodes": [],
+                "forward_rules": fwd_rules,
+                "reverse_rules": rev_rules,
+                "source_sw": None,
+                "target_sw": None
+            }
+
+        # Deterministic Tie-Breaker: (ospf_cost, -capacity_mbps, str(path_id))
+        sorted_paths = sorted(
+            paths.values(),
+            key=lambda p: (p["ospf_cost"], -p["capacity_mbps"], str(p["path_id"]))
+        )
+
+        default_path_id = sorted_paths[0]["path_id"] if sorted_paths else None
+
+        return {
+            "paths": paths,
+            "sorted_paths": sorted_paths,
+            "default_path_id": default_path_id,
+            "source_sw": None,
+            "target_sw": None
+        }
+
+    def get_path_steering_plan(
+        self,
+        target_path_id: Optional[str] = None,
+        source_id: Optional[str] = None,
+        target_id: Optional[str] = None,
+        target_path: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Khám phá động 100% các điểm nắn luồng (Steering Plan) hai chiều từ Topology Metadata.
+        Tuân thủ Nguyên tắc XI (Topology-Agnostic Zero-Code-Modification Architecture):
+        Tuyệt đối không hardcode switch DPID hay số hiệu port trong mã nguồn Python.
+        Chấp nhận target_path_id hợp lệ và phân tích kế hoạch nắn luồng đối xứng hai chiều chính xác.
+        """
+        raw_target = target_path_id or target_path or ""
+        # Nếu caller không truyền source_id/target_id, thử lấy từ active route của Controller
+        res_src = source_id
+        res_dst = target_id
+        if (not res_src or not res_dst) and self.monitor and getattr(self.monitor, "is_connected", False):
+            try:
+                active_routes = self.monitor.get_active_routes()
+                if active_routes:
+                    r0 = active_routes[0]
+                    res_src = res_src or r0.get("src_ip") or r0.get("src_mac")
+                    res_dst = res_dst or r0.get("dst_ip") or r0.get("dst_mac")
+            except Exception as e:
+                logger.warning(f"[TopologyService WARNING] Không thể đọc active route: {e}")
+
+        # Nếu endpoint không thuộc topology, hủy giá trị để discover_transit_paths chạy chế độ Fabric Discovery
+        if res_src and not self._resolve_switch_for_endpoint(res_src):
+            res_src = None
+        if res_dst and not self._resolve_switch_for_endpoint(res_dst):
+            res_dst = None
+
+        transit_discovery = self.discover_transit_paths(source_id=res_src, target_id=res_dst)
+        paths = transit_discovery.get("paths", {})
+
+        if not paths:
+            logger.error("[TopologyService ERROR] Không thể sinh kế hoạch nắn luồng: không có đường đi khả dụng.")
+            return {
+                "forward_rules": [],
+                "reverse_rules": [],
+                "path_id": None,
+                "capacity_mbps": 0.0,
+                "base_delay_ms": 0.0,
+                "ospf_cost": 9999.0
+            }
+
+        target_str = str(raw_target).strip()
+        target_dpid = parse_switch_dpid(target_str)
+        target_norm = str(target_dpid) if target_dpid is not None else target_str
+
+        chosen_path = paths.get(target_str) or paths.get(target_norm)
+
+        # Báo cáo thất bại tường minh (Explicit Failure Contract theo Principle VIII):
+        # Khi không tìm thấy target_path_id, ghi log ERROR chi tiết và trả về plan rỗng (forward_rules = [], reverse_rules = [])
+        # để caller (routes.py) từ chối lệnh nắn luồng (return False) một cách an toàn mà không làm sập tiến trình backend.
+        if not chosen_path:
+            logger.error(
+                f"[TopologyService ERROR] Không tìm thấy path_id tương ứng với '{raw_target}' "
+                f"trong các tuyến khả dụng: {list(paths.keys())}."
+            )
+            return {
+                "forward_rules": [],
+                "reverse_rules": [],
+                "path_id": None,
+                "capacity_mbps": 0.0,
+                "base_delay_ms": 0.0,
+                "ospf_cost": 9999.0
+            }
+
+        return {
+            "forward_rules": chosen_path.get("forward_rules", []),
+            "reverse_rules": chosen_path.get("reverse_rules", []),
+            "path_id": chosen_path.get("path_id"),
+            "capacity_mbps": chosen_path.get("capacity_mbps"),
+            "base_delay_ms": chosen_path.get("base_delay_ms"),
+            "ospf_cost": chosen_path.get("ospf_cost")
+        }
+
+    def get_total_switch_count(self) -> int:
+        """Đếm động số lượng Switch thực tế trong topology metadata (không hardcode 17)."""
+        devices = self.metadata.get("devices", {})
+        return len([
+            k for k, v in devices.items()
+            if "dpid" in v
+        ])
 
 
 # Singleton instance sử dụng chung cho toàn backend

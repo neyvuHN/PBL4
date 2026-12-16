@@ -17,21 +17,12 @@ class TestBaseline1LeastLoadedController(unittest.TestCase):
         self.controller = Baseline1LeastLoadedController()
 
     def test_01_dynamic_topology_discovery_no_hardcoding(self):
-        """Kiểm tra khám phá topo tự động: Link capacities và WAN switches không bị hardcode."""
-        # 1. Kiểm tra tập hợp switch WAN được phát hiện đúng từ topology_metadata.json
-        self.assertIn(15, self.controller.wan_switches)
-        self.assertIn(16, self.controller.wan_switches)
-        self.assertIn(17, self.controller.wan_switches)
-        self.assertEqual(len(self.controller.wan_switches), 3)
-
-        # 2. Kiểm tra các switch biên (Edge switches) nối với WAN
-        self.assertIn(12, self.controller.wan_edge_switches)
-        self.assertIn(14, self.controller.wan_edge_switches)
-
-        # 3. Kiểm tra nạp dung lượng link_capacities khớp metadata
+        """Kiểm tra khám phá topo tự động: Link capacities không bị hardcode và khớp metadata."""
+        # 1. Kiểm tra nạp dung lượng link_capacities khớp metadata
         self.assertEqual(self.controller.link_capacities.get((12, 16)), 50.0)
         self.assertEqual(self.controller.link_capacities.get((12, 15)), 20.0)
         self.assertEqual(self.controller.link_capacities.get((12, 17)), 10.0)
+        self.assertEqual(len(self.controller.link_capacities), 58)
 
     def test_02_candidate_paths_generation(self):
         """Kiểm tra thuật toán tìm kiếm đường đi ứng viên loop-free giữa các switch."""
@@ -78,6 +69,86 @@ class TestBaseline1LeastLoadedController(unittest.TestCase):
         # Least-Loaded phải chọn WAN3 ([12, 17, 7]) vì WAN3 vẫn 0% tải
         best_path = self.controller.find_path(12, 7)
         self.assertEqual(best_path, [12, 17, 7])
+
+    def test_06_update_port_bandwidth_map_polymorphic(self):
+        """Kiểm tra cập nhật port_bandwidth_map qua hàm update_port_bandwidth_map với key đa hình."""
+        self.controller.port_bandwidth_map.clear()
+        self.controller.update_port_bandwidth_map({(12, 3): 25.0})
+        self.assertEqual(self.controller.port_bandwidth_map.get((12, 3)), 25.0)
+        self.assertEqual(self.controller.port_bandwidth_map.get("12_3"), 25.0)
+        self.assertEqual(self.controller.port_bandwidth_map.get("s12_3"), 25.0)
+
+        # Cập nhật bằng key chuỗi 's12_4'
+        self.controller.update_port_bandwidth_map({"s12_4": 15.5})
+        self.assertEqual(self.controller.port_bandwidth_map.get((12, 4)), 15.5)
+        self.assertEqual(self.controller.port_bandwidth_map.get("12_4"), 15.5)
+        self.assertEqual(self.controller.port_bandwidth_map.get("s12_4"), 15.5)
+
+    def test_07_port_stats_reply_handler_bandwidth_calculation(self):
+        """Kiểm tra tính toán thông lượng thực tế từ EventOFPPortStatsReply."""
+        from unittest.mock import MagicMock
+        import time
+
+        mock_dp = MagicMock()
+        mock_dp.id = 12
+
+        mock_stat1 = MagicMock()
+        mock_stat1.port_no = 3
+        mock_stat1.rx_bytes = 1000000
+        mock_stat1.tx_bytes = 2000000
+
+        mock_ev1 = MagicMock()
+        mock_ev1.msg.datapath = mock_dp
+        mock_ev1.msg.body = [mock_stat1]
+
+        # Lần 1: Khởi tạo mốc byte ban đầu
+        self.controller._port_stats_reply_handler(mock_ev1)
+        self.assertIn((12, 3), self.controller._prev_port_stats)
+
+        # Lần 2: Sau 1.0 giây, truyền thêm 1,250,000 bytes (tương đương 10.0 Mbps tx)
+        time.sleep(0.1)  # Đảm bảo dt > 0
+        mock_stat2 = MagicMock()
+        mock_stat2.port_no = 3
+        mock_stat2.rx_bytes = 1000000
+        # Giả lập prev_time lùi 1.0 giây để kiểm tra chính xác công thức Mbps
+        prev_rx, prev_tx, prev_t = self.controller._prev_port_stats[(12, 3)]
+        self.controller._prev_port_stats[(12, 3)] = (prev_rx, prev_tx, time.time() - 1.0)
+        mock_stat2.tx_bytes = 2000000 + 1250000  # 1.25 MB * 8 = 10.0 Mb trong 1.0s
+
+        mock_ev2 = MagicMock()
+        mock_ev2.msg.datapath = mock_dp
+        mock_ev2.msg.body = [mock_stat2]
+
+        self.controller._port_stats_reply_handler(mock_ev2)
+
+        # Kiểm tra port_bandwidth_map được cập nhật tự động
+        bw = self.controller.port_bandwidth_map.get((12, 3))
+        self.assertIsNotNone(bw)
+        self.assertAlmostEqual(bw, 10.0, delta=0.5)
+        self.assertAlmostEqual(self.controller.port_bandwidth_map.get("s12_3"), 10.0, delta=0.5)
+
+    def test_08_evaluate_path_fail_fast_on_missing_metadata(self):
+        """Kiểm tra LeastLoadedRoutingStrategy ném KeyError fail-fast khi thiếu link, capacity, hoặc cost."""
+        # 1. Thiếu out_port trong links
+        saved_links = dict(self.controller.links)
+        del self.controller.links[(12, 16)]
+        with self.assertRaises(KeyError):
+            self.controller.evaluate_path_metrics([12, 16, 7])
+        self.controller.links = saved_links
+
+        # 2. Thiếu capacity trong link_capacities
+        saved_caps = dict(self.controller.link_capacities)
+        del self.controller.link_capacities[(12, 16)]
+        with self.assertRaises(KeyError):
+            self.controller.evaluate_path_metrics([12, 16, 7])
+        self.controller.link_capacities = saved_caps
+
+        # 3. Thiếu OSPF Cost trong link_costs (cấm tuyệt đối fallback = 1)
+        saved_costs = dict(self.controller.link_costs)
+        del self.controller.link_costs[(12, 16)]
+        with self.assertRaises(KeyError):
+            self.controller.evaluate_path_metrics([12, 16, 7])
+        self.controller.link_costs = saved_costs
 
 
 if __name__ == "__main__":

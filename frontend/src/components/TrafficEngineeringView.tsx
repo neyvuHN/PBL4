@@ -2,28 +2,36 @@
 
 import React, { useState } from 'react';
 import { Sliders, Bot, ArrowRightLeft, Shield, Zap, CheckCircle2, Flame, RefreshCw, Eye, Play, AlertTriangle, Cpu, Layers } from 'lucide-react';
-import { PolicyMode, ActivePolicy, RoutingPath } from '@/lib/simulator';
+import { PolicyMode, ActivePolicy, RoutingPath, PathInfo } from '@/lib/simulator';
 import { NETWORK_DEFAULTS } from '@/lib/constants';
 
 interface TrafficEngineeringViewProps {
   isSpikeActive: boolean;
   mode: PolicyMode;
   activePolicy: ActivePolicy;
-  activePath: RoutingPath;
+  activePath?: RoutingPath | string;
+  activePathId?: string;
+  routingState?: string;
+  availablePaths?: PathInfo[];
   bandwidth: number;
+  capacity?: number;
   primaryCapacity?: number;
   backupCapacity?: number;
   onToggleSpike: (val: boolean) => void;
   onSetMode: (mode: PolicyMode) => void;
-  onExecutePolicy: (policy: ActivePolicy) => void;
+  onExecutePolicy: (policy: ActivePolicy, pathId?: string) => void;
 }
 
 export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
   isSpikeActive,
   mode,
   activePolicy,
-  activePath,
+  activePath = 'PRIMARY',
+  activePathId,
+  routingState = 'DEFAULT',
+  availablePaths = [],
   bandwidth,
+  capacity,
   primaryCapacity = NETWORK_DEFAULTS.PRIMARY_CAPACITY_MBPS,
   backupCapacity = NETWORK_DEFAULTS.BACKUP_CAPACITY_MBPS,
   onToggleSpike,
@@ -455,8 +463,8 @@ export const TrafficEngineeringView: React.FC<TrafficEngineeringViewProps> = ({
         </h3>
 
         <div className="p-4 rounded-xl bg-slate-950 font-mono text-xs text-slate-300 border border-slate-800 space-y-1.5">
-          <div className="text-emerald-400 font-bold">[SDN_ORCHESTRATOR] Active Path: {activePath} | Policy: {activePolicy}</div>
-          <div className="text-cyan-300">OpenFlow 1.3 Command: OFPT_FLOW_MOD (dpid=000000000000000c [Edge SW A], priority=100, match=in_port:1, actions=output:{activePath === 'BACKUP' ? 3 : 2} [WAN {activePath === 'BACKUP' ? 'Path B / Backup (s16/s17)' : 'Path A (s15)'}])</div>
+          <div className="text-emerald-400 font-bold">[SDN_ORCHESTRATOR] Active Path: {activePathId || activePath} ({routingState || (activePath === 'BACKUP' ? 'STEERED' : 'DEFAULT')}) | Policy: {activePolicy}</div>
+          <div className="text-cyan-300">OpenFlow 1.3 Command: OFPT_FLOW_MOD (Multi-Flow Table 0/10, Dynamic Steered: {routingState === 'STEERED' || activePath === 'BACKUP' ? 'Yes' : 'No'})</div>
           {lastActionMsg && <div className="text-amber-300 pt-1 border-t border-slate-800 font-sans">{lastActionMsg}</div>}
         </div>
       </div>

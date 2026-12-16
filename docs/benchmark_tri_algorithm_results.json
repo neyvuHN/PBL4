@@ -1,0 +1,232 @@
+[
+  {
+    "scenario_id": 1,
+    "name": "Kịch bản 1: Mạng rảnh (Normal Workload 15 Mbps)",
+    "description": "Lưu lượng nền bình thường (15 Mbps trên WAN2 50M). Tuyến chính thông thoáng, không suy hao.",
+    "incoming_flow": 15.0,
+    "analysis_focus": "Đánh giá lựa chọn đường cơ sở khi không có tắc nghẽn.",
+    "baseline0": {
+      "path": [
+        12,
+        16,
+        7
+      ],
+      "bottleneck_util_pct": 30.0,
+      "effective_throughput_mbps": 15.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 28.57,
+      "ospf_cost": 40,
+      "cost_p": 0.16
+    },
+    "baseline1": {
+      "path": [
+        12,
+        15,
+        7
+      ],
+      "bottleneck_util_pct": 0.0,
+      "effective_throughput_mbps": 15.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 40.0,
+      "ospf_cost": 100,
+      "cost_p": 0.08
+    },
+    "baseline2_cost_based": {
+      "path": [
+        12,
+        15,
+        7
+      ],
+      "bottleneck_util_pct": 0.0,
+      "effective_throughput_mbps": 15.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 40.0,
+      "ospf_cost": 100,
+      "cost_p": 0.08
+    }
+  },
+  {
+    "scenario_id": 2,
+    "name": "Kịch bản 2: Quá tải Tuyến chính WAN2 (Surge Traffic 48 Mbps)",
+    "description": "Tuyến chính WAN2 (50M) bị quá tải 96% tải nền. Luồng mới 15 Mbps đến sẽ làm sập tuyến nếu không bẻ đường.",
+    "incoming_flow": 15.0,
+    "analysis_focus": "Khả năng phát hiện thắt cổ chai băng thông và chuyển hướng tránh nghẽn.",
+    "baseline0": {
+      "path": [
+        12,
+        16,
+        7
+      ],
+      "bottleneck_util_pct": 96.0,
+      "effective_throughput_mbps": 11.91,
+      "loss_pct": 20.63,
+      "rtt_ms": 500.0,
+      "ospf_cost": 40,
+      "cost_p": 0.424
+    },
+    "baseline1": {
+      "path": [
+        12,
+        17,
+        7
+      ],
+      "bottleneck_util_pct": 0.0,
+      "effective_throughput_mbps": 10.0,
+      "loss_pct": 33.33,
+      "rtt_ms": 60.0,
+      "ospf_cost": 200,
+      "cost_p": 0.12
+    },
+    "baseline2_cost_based": {
+      "path": [
+        12,
+        15,
+        7
+      ],
+      "bottleneck_util_pct": 10.0,
+      "effective_throughput_mbps": 15.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 44.44,
+      "ospf_cost": 100,
+      "cost_p": 0.12
+    }
+  },
+  {
+    "scenario_id": 3,
+    "name": "Kịch bản 3: Nghẽn đồng thời cả WAN2 (50M) và WAN1 (20M)",
+    "description": "Cả hai tuyến chính WAN2 (95%) và phụ WAN1 (92.5%) đều bị nghẽn nặng. Chỉ còn WAN3 (10M) rảnh.",
+    "incoming_flow": 8.0,
+    "analysis_focus": "Khả năng phân phối luồng khi nhiều tuyến đồng thời nghẽn.",
+    "baseline0": {
+      "path": [
+        12,
+        16,
+        7
+      ],
+      "bottleneck_util_pct": 95.0,
+      "effective_throughput_mbps": 7.21,
+      "loss_pct": 9.91,
+      "rtt_ms": 400.0,
+      "ospf_cost": 40,
+      "cost_p": 0.42
+    },
+    "baseline1": {
+      "path": [
+        12,
+        17,
+        7
+      ],
+      "bottleneck_util_pct": 10.0,
+      "effective_throughput_mbps": 8.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 66.67,
+      "ospf_cost": 200,
+      "cost_p": 0.16
+    },
+    "baseline2_cost_based": {
+      "path": [
+        12,
+        17,
+        7
+      ],
+      "bottleneck_util_pct": 10.0,
+      "effective_throughput_mbps": 8.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 66.67,
+      "ospf_cost": 200,
+      "cost_p": 0.16
+    }
+  },
+  {
+    "scenario_id": 4,
+    "name": "Kịch bản 4: Tuyến dung lượng lớn nhưng suy hao vật lý cao (Packet Loss 15% trên WAN2)",
+    "description": "Tuyến WAN2 (50M) tải rất nhẹ (10 Mbps / 20% tải) nhưng cáp quang bị suy hao/nhiễu vật lý gây rớt gói 15%. Tuyến WAN1 (20M) hoàn toàn sạch (0% rớt gói, tải 2 Mbps).",
+    "incoming_flow": 10.0,
+    "analysis_focus": "Đánh giá khả năng nhận thức chất lượng kênh truyền (Packet Loss & SLA Degradation).",
+    "baseline0": {
+      "path": [
+        12,
+        16,
+        7
+      ],
+      "bottleneck_util_pct": 20.0,
+      "effective_throughput_mbps": 8.5,
+      "loss_pct": 15.0,
+      "rtt_ms": 25.0,
+      "ospf_cost": 40,
+      "cost_p": 0.18
+    },
+    "baseline1": {
+      "path": [
+        12,
+        17,
+        7
+      ],
+      "bottleneck_util_pct": 0.0,
+      "effective_throughput_mbps": 10.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 60.0,
+      "ospf_cost": 200,
+      "cost_p": 0.12
+    },
+    "baseline2_cost_based": {
+      "path": [
+        12,
+        15,
+        7
+      ],
+      "bottleneck_util_pct": 10.0,
+      "effective_throughput_mbps": 10.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 44.44,
+      "ospf_cost": 100,
+      "cost_p": 0.12
+    }
+  },
+  {
+    "scenario_id": 5,
+    "name": "Kịch bản 5: Đánh đổi đa mục tiêu giữa Băng thông - Độ trễ - Rớt gói (Trade-off Matrix)",
+    "description": "WAN2 tải cao 85% (42.5M/50M) và rớt gói 5%. WAN1 rảnh (5M/20M = 25% tải, 0% loss) nhưng độ trễ gấp đôi (40ms vs 20ms). WAN3 trễ rất cao (60ms).",
+    "incoming_flow": 8.0,
+    "analysis_focus": "Tối ưu hóa tổng thể hàm chi phí liên hợp đa chiều.",
+    "baseline0": {
+      "path": [
+        12,
+        16,
+        7
+      ],
+      "bottleneck_util_pct": 85.0,
+      "effective_throughput_mbps": 7.52,
+      "loss_pct": 5.94,
+      "rtt_ms": 133.33,
+      "ospf_cost": 40,
+      "cost_p": 0.4
+    },
+    "baseline1": {
+      "path": [
+        12,
+        17,
+        7
+      ],
+      "bottleneck_util_pct": 0.0,
+      "effective_throughput_mbps": 8.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 60.0,
+      "ospf_cost": 200,
+      "cost_p": 0.12
+    },
+    "baseline2_cost_based": {
+      "path": [
+        12,
+        17,
+        7
+      ],
+      "bottleneck_util_pct": 0.0,
+      "effective_throughput_mbps": 8.0,
+      "loss_pct": 0.0,
+      "rtt_ms": 60.0,
+      "ospf_cost": 200,
+      "cost_p": 0.12
+    }
+  }
+]

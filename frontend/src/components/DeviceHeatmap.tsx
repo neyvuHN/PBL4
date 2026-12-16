@@ -5,13 +5,17 @@ import { Activity, ShieldAlert, CheckCircle2, AlertTriangle } from 'lucide-react
 import { RoutingPath } from '@/lib/simulator';
 
 interface DeviceHeatmapProps {
-  activePath: RoutingPath;
+  activePath?: RoutingPath | string;
+  activePathId?: string;
+  routingState?: string;
   isSpikeActive: boolean;
   bandwidth: number;
 }
 
 export const DeviceHeatmap: React.FC<DeviceHeatmapProps> = ({
-  activePath,
+  activePath = 'PRIMARY',
+  activePathId,
+  routingState = 'DEFAULT',
   isSpikeActive,
   bandwidth,
 }) => {
@@ -31,9 +35,9 @@ export const DeviceHeatmap: React.FC<DeviceHeatmapProps> = ({
     { id: 's12', name: 'S12 (Edge A)', type: 'switch', status: isSpikeActive ? 'surge' : 'clear' },
     { id: 's13', name: 'S13 (Acc B)', type: 'switch', status: 'clear' },
     { id: 's14', name: 'S14 (Edge B)', type: 'switch', status: 'clear' },
-    { id: 's15', name: 'S15 (WAN1 Path A)', type: 'wan', status: activePath === 'PRIMARY' ? 'active' : 'clear' },
-    { id: 's16', name: 'S16 (WAN2 Path B)', type: 'wan', status: isSpikeActive ? 'surge' : (activePath === 'PRIMARY' ? (bandwidth > 70 ? 'attention' : 'active') : 'clear') },
-    { id: 's17', name: 'S17 (WAN3 Backup)', type: 'wan', status: activePath === 'BACKUP' ? 'attention' : 'clear' },
+    { id: 's15', name: 'S15 (WAN1 Path A)', type: 'wan', status: (activePathId === '15' || activePathId === 's15') ? 'active' : 'clear' },
+    { id: 's16', name: 'S16 (WAN2 Path B)', type: 'wan', status: isSpikeActive ? 'surge' : ((activePathId === '16' || activePathId === 's16' || (!activePathId && routingState !== 'STEERED')) ? (bandwidth > 70 ? 'attention' : 'active') : 'clear') },
+    { id: 's17', name: 'S17 (WAN3 Backup)', type: 'wan', status: (activePathId === '17' || activePathId === 's17' || (!activePathId && routingState === 'STEERED')) ? 'attention' : 'clear' },
     { id: 'h_a1', name: 'Host Emp A1', type: 'host', status: 'clear' },
     { id: 'h_traf_a', name: 'TrafGen Site A', type: 'host', status: isSpikeActive ? 'surge' : 'clear' },
     { id: 'h_web1', name: 'Web Server 1', type: 'server', status: isSpikeActive ? 'attention' : 'clear' },

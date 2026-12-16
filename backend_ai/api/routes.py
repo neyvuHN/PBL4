@@ -4,218 +4,384 @@ Cung cấp RESTful APIs phục vụ SDN Controller và Web Dashboard Frontend Ne
 """
 
 import asyncio
-from fastapi import APIRouter
+import time
+import logging
+from fastapi import APIRouter, HTTPException
 from backend_ai.schemas import (
-    TelemetryData, ControlRequest, NetworkStatusResponse, PredictionResponse, TopologyResponse, PortStatusEvent, ActiveProbeReport
+    TelemetryData,
+    ControlRequest,
+    NetworkStatusResponse,
+    PredictionResponse,
+    TopologyResponse,
+    TopFlowInfo,
+    PortStatusEvent,
+    ActiveProbeReport,
+    PathInfo
 )
 from backend_ai.ai.predictor import predictor_instance
 from backend_ai.decision.policy import policy_engine
 from backend_ai.services.topology_service import topology_service
-from controller.monitor import ControllerMonitor
-from controller.flow_manager import FlowManager
-from network.config import PRIMARY_PATH_PORT, BACKUP_PATH_PORT, WAN2_PATH_B_BW_MBPS, WAN3_BACKUP_BW_MBPS
+from backend_ai.services.telemetry_service import telemetry_service
+from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
+from typing import Optional, Dict, Any, List
+from backend_ai.adapters.sdn.flow_manager import FlowManager, invert_match_fields
+from network.config import TELEMETRY_POLL_INTERVAL_SEC
 
 router = APIRouter(prefix="/api/network", tags=["Network Telemetry & Control"])
-
-monitor_instance = ControllerMonitor()
-flow_manager_instance = FlowManager()
-topology_service.monitor = monitor_instance
+logger = logging.getLogger("backend_ai.api.routes")
 
 
-def apply_path_steering(target_path: str) -> None:
+def get_monitor_instance() -> ControllerMonitor:
+    """Truy xuất dynamic singleton ControllerMonitor qua TelemetryService (Bước 9)."""
+    return telemetry_service.monitor
+
+
+def get_flow_manager_instance() -> FlowManager:
+    """Truy xuất dynamic singleton FlowManager qua TelemetryService (Bước 9)."""
+    return telemetry_service.flow_manager
+
+
+# Proxy tương thích ngược phục vụ các import cũ
+class _LazyShimProxy:
+    def __init__(self, getter):
+        self._getter = getter
+
+    def __getattr__(self, name):
+        return getattr(self._getter(), name)
+
+    def __setattr__(self, name, value):
+        if name == "_getter":
+            super().__setattr__(name, value)
+        else:
+            setattr(self._getter(), name, value)
+
+
+monitor_instance = _LazyShimProxy(get_monitor_instance)
+flow_manager_instance = _LazyShimProxy(get_flow_manager_instance)
+topology_service.monitor = telemetry_service.monitor
+
+
+def extract_elephant_flow_match(top_flows: list) -> Optional[Dict[str, Any]]:
     """
-    Điều phối đường truyền WAN cho các switch biên chi nhánh s12 (Site A) và s14 (Site B).
-    - PRIMARY: Cổng 3 (WAN2 s16 - 50M)
-    - BACKUP: Cổng 4 (WAN3 s17 - 10M)
+    Trích xuất thông số 5-tuple của luồng nặng nhất (Elephant Flow) để cài đặt selective flow steering.
+    Đảm bảo tính hạt mịn (Flow Granularity) thay vì bẻ thô toàn bộ cổng.
     """
-    target_port = BACKUP_PATH_PORT if target_path == "BACKUP" else PRIMARY_PATH_PORT
-    ok_a = flow_manager_instance.reroute_path(dpid="12", target_port=target_port)
-    ok_b = flow_manager_instance.reroute_path(dpid="14", target_port=target_port)
-    if not (ok_a and ok_b):
-        print(f"[Backend Warning] Nắn luồng sang {target_path} (port {target_port}) tới s12/s14 chưa thành công hoàn toàn.")
+    if not top_flows:
+        return None
+    elephant = top_flows[0]
+    src_ip = elephant.get("src_ip")
+    dst_ip = elephant.get("dst_ip")
+    if not src_ip or not dst_ip:
+        return None
+
+    match: Dict[str, Any] = {
+        "eth_type": 0x0800,
+        "ipv4_src": str(src_ip),
+        "ipv4_dst": str(dst_ip)
+    }
+    proto = str(elephant.get("protocol", "")).upper()
+    dst_port = elephant.get("dst_port")
+    if proto == "TCP":
+        match["ip_proto"] = 6
+        if dst_port is not None and dst_port != 0:
+            try:
+                match["tcp_dst"] = int(dst_port)
+            except (ValueError, TypeError) as e:
+                logger.warning(f"[Backend Path Steering Warning] Không thể ép kiểu dst_port '{dst_port}' cho TCP: {e}")
+    elif proto == "UDP":
+        match["ip_proto"] = 17
+        if dst_port is not None and dst_port != 0:
+            try:
+                match["udp_dst"] = int(dst_port)
+            except (ValueError, TypeError) as e:
+                logger.warning(f"[Backend Path Steering Warning] Không thể ép kiểu dst_port '{dst_port}' cho UDP: {e}")
+    return match
+
+
+def get_emergency_transport_fallback_match() -> Dict[str, Any]:
+    """
+    [Cơ chế Fallback có kiểm soát - Guarded Transport-Level Steering (Mô hình Google B4/SWAN)]
+    Khi phát sinh quá tải mạng (Congestion Surge) nhưng chưa thể trích xuất được 5-tuple chi tiết của luồng voi
+    (ví dụ: lưu lượng phân tán do nhiều kết nối đồng thời hoặc controller chưa kịp tổng hợp flow delta):
+    - TUYỆT ĐỐI KHÔNG dùng match wildcard rỗng {} (ngăn chặn bẻ nhầm ARP, ICMP, DNS, giao thức điều khiển Ryu).
+    - Cài đặt bộ lọc có chọn lọc ở tầng Giao vận (Transport Layer):
+      Chỉ nắn các gói tin IPv4 TCP dữ liệu lớn (eth_type=0x0800, ip_proto=6) sang tuyến thay thế để giải tỏa nghẽn,
+      đồng thời bảo toàn 100% các luồng nhạy cảm độ trễ và luồng quản trị mạng.
+    """
+    return {
+        "eth_type": 0x0800,
+        "ip_proto": 6
+    }
+
+def apply_path_steering(
+    target_path_id: str,
+    match_fields: Optional[Dict[str, Any]] = None,
+    source_id: Optional[str] = None,
+    target_id: Optional[str] = None
+) -> bool:
+    """
+    Điều phối đường truyền WAN hoàn toàn động 100% từ Topology Metadata (Nguyên tắc XI).
+    Không hardcode bất kỳ switch DPID hay số hiệu port nào trong code Python.
+    - target_path_id: ID tuyến đích (vd: '16', '15', '17', 's101').
+      Nếu target_path_id trùng với default_path_id (hoặc chuỗi 'DEFAULT'/'RESTORE'):
+      => Hành động RESTORE: Gỡ bỏ toàn bộ FlowMod bẻ tuyến ưu tiên, luồng tự động trả về tuyến mặc định Dijkstra.
+      Nếu target_path_id khác default_path_id:
+      => Hành động REROUTE: Cài đặt cặp đôi luật đối xứng (Forward & Reverse) dẫn luồng qua tuyến target_path_id.
+    """
+    src_ep = source_id or (match_fields.get("ipv4_src") if match_fields else None)
+    dst_ep = target_id or (match_fields.get("ipv4_dst") if match_fields else None)
+
+    # Nếu endpoint không thuộc topology, hủy giá trị để discover_transit_paths chạy Fabric Discovery
+    res_src = src_ep if (src_ep and topology_service._resolve_switch_for_endpoint(src_ep)) else None
+    res_dst = dst_ep if (dst_ep and topology_service._resolve_switch_for_endpoint(dst_ep)) else None
+
+    transit_info = topology_service.discover_transit_paths(source_id=res_src, target_id=res_dst)
+    default_path_id = str(transit_info.get("default_path_id", ""))
+
+    target_str = str(target_path_id).strip()
+    is_restore = (
+        target_str.upper() in ("RESTORE", "DEFAULT") or
+        (default_path_id and target_str == default_path_id)
+    )
+
+    if is_restore:
+        # RESTORE: Gỡ bỏ flow entry bẻ tuyến ưu tiên (priority 200) trên các switch tham gia nắn tuyến
+        all_dpids = set()
+        for p in transit_info.get("sorted_paths", []):
+            for r in (p.get("forward_rules", []) + p.get("reverse_rules", [])):
+                all_dpids.add(r["dpid"])
+
+        all_ok = True
+        for dp in all_dpids:
+            ok = get_flow_manager_instance().delete_reroute_path(
+                dpid=dp,
+                match_fields=None,
+                priority=200
+            )
+            if not ok:
+                all_ok = False
+        if all_ok:
+            logger.info(f"[Backend Path Steering] RESTORE thành công đối xứng: Đã gỡ flow bẻ tuyến trên {len(all_dpids)} switch ({list(all_dpids)}).")
+        else:
+            logger.warning("[Backend Warning] RESTORE chưa hoàn tất trên một số switch.")
+        return all_ok
     else:
-        print(f"[Backend Path Steering] Đã nắn thành công toàn bộ Edge Switch (s12 & s14) sang {target_path} (port {target_port}).")
+        # REROUTE: Cài đặt cặp đôi luật đối xứng (Forward & Reverse)
+        plan = topology_service.get_path_steering_plan(
+            target_path_id=target_str,
+            source_id=res_src,
+            target_id=res_dst
+        )
+        forward_rules = plan.get("forward_rules", [])
+        reverse_rules = plan.get("reverse_rules", [])
+
+        if not forward_rules and not reverse_rules:
+            logger.error(f"[Backend Path Steering ERROR] Không tìm thấy quy tắc nắn luồng cho tuyến '{target_str}'.")
+            return False
+
+        fwd_match = match_fields if match_fields is not None else {}
+        rev_match = invert_match_fields(fwd_match)
+        all_ok = get_flow_manager_instance().reroute_symmetric_path(
+            forward_rules=forward_rules,
+            reverse_rules=reverse_rules,
+            match_fields=fwd_match,
+            priority=200,
+            idle_timeout=0,
+            hard_timeout=0
+        )
+
+        if all_ok:
+            fwd_names = [f"{r['switch_name']}(p{r['target_port']})" for r in forward_rules]
+            rev_names = [f"{r['switch_name']}(p{r['target_port']})" for r in reverse_rules]
+            logger.info(f"[Backend Path Steering] Nắn tuyến {target_str} THÀNH CÔNG ĐỐI XỨNG:")
+            logger.info(f"  -> Chiều đi (Forward): {', '.join(fwd_names)}")
+            if rev_names and rev_match is not None:
+                logger.info(f"  -> Chiều về (Reverse): {', '.join(rev_names)}")
+        else:
+            logger.warning(f"[Backend Warning] Nắn luồng sang {target_str} chưa thành công hoàn toàn.")
+        return all_ok
 
 
-# Bộ nhớ tạm in-memory theo dõi trạng thái hệ thống
-system_state = {
-    "status": "waiting_controller",
-    "is_controller_connected": False,
-    "active_switches": 0,
-    "current_bandwidth": 0.0,
-    "predicted_bandwidth": 0.0,
-    "latency_ms": 10.0,
-    "packet_loss": 0.0,
-    "active_path": "PRIMARY",
-    "mode": "AUTO_AI",
-    "surge_active": False,
-    "surge_threshold_ratio": policy_engine.surge_threshold_ratio,
-    "history": [0.0] * 5
-}
+# Bộ nhớ tạm in-memory theo dõi trạng thái hệ thống (Ủy quyền SSOT cho TelemetryService)
+system_state = telemetry_service.get_state()
+
+# Biến lưu trữ bản chụp nguyên tử (Atomic Snapshot) phục vụ tương thích ngược
+latest_telemetry_snapshot: Optional[Dict[str, Any]] = None
 
 
-async def ryu_polling_loop():
-    """Vòng lặp tự động đọc chỉ số từ Ryu Controller (cổng 8080) và cập nhật system_state."""
-    log_counter = 0
-    while True:
-        try:
-            telemetry = await asyncio.to_thread(monitor_instance.get_network_telemetry)
-            if telemetry.get("is_connected"):
-                bw = telemetry.get("max_bandwidth_mbps", 0.0)
-                system_state["status"] = "online"
-                system_state["is_controller_connected"] = True
-                system_state["active_switches"] = telemetry.get("active_switches", 0)
-                system_state["current_bandwidth"] = bw
+async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
+    """
+    Hook tự trị điều phối AI & Routing Policy:
+    Tách biệt ranh giới giữa Quan sát thực tế (TelemetryService), Dự báo AI (TrafficPredictor) và Điều phối (AutonomousPolicyEngine).
+    """
+    try:
+        # 1. Dự báo lưu lượng tương lai từ chuỗi quan sát thuần túy
+        history = telemetry_service.get_history()
+        predicted = predictor_instance.predict(history)
+        telemetry_service.set_predicted_bandwidth(predicted)
 
-                system_state["history"].append(bw)
-                if len(system_state["history"]) > 20:
-                    system_state["history"].pop(0)
+        # 2. Đánh giá chính sách điều phối nếu ở chế độ AUTO_AI
+        if system_state.get("mode") == "AUTO_AI":
+            transit_disc = topology_service.discover_transit_paths()
+            available_paths = transit_disc.get("sorted_paths", [])
+            default_path_id = str(transit_disc.get("default_path_id", ""))
 
-                predicted = predictor_instance.predict(system_state["history"])
-                system_state["predicted_bandwidth"] = predicted
+            eval_path_id = system_state.get("active_path_id")
+            if eval_path_id in (None, "IDLE"):
+                eval_path_id = default_path_id
 
-                # Truy xuất động 100% độ trễ danh định và dung lượng thắt cổ chai từ topology graph thực tế
-                base_latency, path_capacity = topology_service.get_active_path_metrics(
-                    active_path=system_state["active_path"]
-                )
-                if path_capacity <= 0:
-                    path_capacity = policy_engine.capacity_mbps
+            action, meta = policy_engine.evaluate(
+                current_bw=system_state.get("current_bandwidth", 0.0),
+                predicted_bw=predicted,
+                active_path_id=eval_path_id,
+                candidate_paths=available_paths,
+                default_path_id=default_path_id
+            )
+            if action == "REROUTE":
+                target_p = str(meta.get("target_path_id", ""))
+                if target_p and target_p != system_state.get("active_path_id"):
+                    elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
+                    if elephant_match is not None:
+                        match_to_use = elephant_match
+                        logger.info(f"[Backend Path Steering] REROUTE (AUTO_AI): Nắn chính xác luồng voi 5-tuple: {match_to_use}")
+                    else:
+                        match_to_use = get_emergency_transport_fallback_match()
+                        logger.warning(
+                            f"[Backend Path Steering Warning] REROUTE (AUTO_AI) sang tuyến {target_p}: "
+                            "Chưa trích xuất được 5-tuple chi tiết của luồng voi. "
+                            f"Kích hoạt Fallback có kiểm soát cấp Giao vận (Transport Guarded Steering: {match_to_use}) "
+                            "để giải tỏa nghẽn tức thời, bảo vệ tuyệt đối luồng điều khiển (Nguyên tắc VIII & XI.3)."
+                        )
+                    ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
+                    if ok:
+                        telemetry_service.update_routing_state(target_p, "STEERED", match_to_use)
+                    else:
+                        logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE (AUTO_AI) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
+            elif action == "RESTORE":
+                if system_state.get("routing_state") == "STEERED" or system_state.get("active_path_id") != default_path_id:
+                    steered_match = system_state.get("steered_match")
+                    ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
+                    if ok:
+                        telemetry_service.update_routing_state(default_path_id, "DEFAULT", None)
+                    else:
+                        logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE (AUTO_AI) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
+    except Exception as e:
+        logger.error(f"[Backend AI Policy Cycle Error] {e}", exc_info=e)
 
-                # 1. Tính độ trễ RTT thực tế theo độ trễ tuyến + mô hình trễ hàng đợi M/M/1
-                system_state["latency_ms"] = monitor_instance.calculate_latency_ms(
-                    throughput_mbps=bw,
-                    base_latency_ms=base_latency,
-                    link_capacity_mbps=path_capacity
-                )
 
-                # 2. Tính tỷ lệ rớt gói (Packet Loss %) từ Active Probing hoặc OpenFlow Stats
-                probe_data = monitor_instance.get_active_probe_metrics()
-                probe_links = probe_data.get("links", {})
-                system_state["active_probe_links"] = probe_links
-                system_state["port_events"] = monitor_instance.get_port_events()
+# Đăng ký hook điều phối tự trị vào TelemetryService
+telemetry_service.set_update_hook(on_telemetry_cycle)
 
-                probe_losses = [l["loss_pct"] for l in probe_links.values() if l.get("loss_pct", 0.0) >= 0.0]
-                avg_probe_loss = round(sum(probe_losses) / float(len(probe_losses)), 2) if probe_losses else 0.0
 
-                of_loss = telemetry.get("packet_loss", 0.0)
-                congestion_loss = round(((bw - path_capacity) / bw) * 100.0, 2) if bw > path_capacity else 0.0
-                system_state["packet_loss"] = max(avg_probe_loss, of_loss, congestion_loss)
-
-                # Đánh giá Policy tự động nếu ở chế độ AUTO_AI
-                if system_state["mode"] == "AUTO_AI":
-                    action, meta = policy_engine.evaluate(
-                        current_bw=bw,
-                        predicted_bw=predicted,
-                        current_path=system_state["active_path"]
-                    )
-                    if action == "REROUTE" and system_state["active_path"] != "BACKUP":
-                        system_state["active_path"] = "BACKUP"
-                        apply_path_steering("BACKUP")
-                    elif action == "RESTORE" and system_state["active_path"] != "PRIMARY":
-                        system_state["active_path"] = "PRIMARY"
-                        apply_path_steering("PRIMARY")
-                elif system_state["mode"] == "BASELINE_0":
-                    # Chế độ Baseline 0 (Static Dijkstra + FIFO): Tuyệt đối KHÔNG bẻ tuyến khi nghẽn
-                    if system_state["active_path"] != "PRIMARY":
-                        system_state["active_path"] = "PRIMARY"
-                        apply_path_steering("PRIMARY")
-                elif system_state["mode"] == "BASELINE_1":
-                    # Chế độ Baseline 1 (Least-Loaded Dynamic Routing):
-                    # Tự động chọn tuyến có mức tải thắt cổ chai thấp nhất (Lowest Bottleneck Utilization).
-                    # Phản ứng thuần túy dựa trên số đo Port Stats thực tế, không can thiệp dự đoán AI.
-                    if bw > (path_capacity * 0.8) and system_state["active_path"] != "BACKUP":
-                        system_state["active_path"] = "BACKUP"
-                        apply_path_steering("BACKUP")
-                    elif bw <= (path_capacity * 0.6) and system_state["active_path"] != "PRIMARY":
-                        system_state["active_path"] = "PRIMARY"
-                        apply_path_steering("PRIMARY")
-
-                log_counter += 1
-                if log_counter % 2 == 0:  # In log thông số mỗi 1 giây
-                    sw_cnt = telemetry.get("active_switches", 0)
-                    print(f"[Backend Telemetry] BW: {bw:.2f} Mbps | Pred: {predicted:.2f} Mbps | Path: {system_state['active_path']} | Switches: {sw_cnt}", flush=True)
-            else:
-                system_state["status"] = "controller_disconnected"
-                system_state["is_controller_connected"] = False
-                system_state["active_switches"] = 0
-                system_state["current_bandwidth"] = 0.0
-                system_state["predicted_bandwidth"] = 0.0
-                system_state["packet_loss"] = 0.0
-                log_counter += 1
-                if log_counter % 4 == 0:  # In cảnh báo chưa kết nối Ryu mỗi 2 giây
-                    print("[Backend Telemetry] Warning: Ryu Controller (http://localhost:8080) not connected yet.", flush=True)
-        except Exception as e:
-            print(f"[Backend Telemetry Error] {e}", flush=True)
-        await asyncio.sleep(0.5)
+async def ryu_polling_loop(shutdown_event: Optional[asyncio.Event] = None):
+    """Vòng lặp tự động đọc chỉ số từ Ryu Controller ủy quyền cho TelemetryService (Bước 6: mỏng hóa router)."""
+    await telemetry_service.start(shutdown_event=shutdown_event)
 
 
 @router.get("/status", response_model=NetworkStatusResponse)
-def get_network_status():
-    """Lấy thông tin trạng thái toàn bộ mạng hiện tại."""
-    return NetworkStatusResponse(
-        status=system_state["status"],
-        is_controller_connected=system_state["is_controller_connected"],
-        active_switches=system_state["active_switches"],
-        has_ai_checkpoint=bool(getattr(predictor_instance, "has_checkpoint", False)),
-        current_bandwidth=system_state["current_bandwidth"],
-        predicted_bandwidth=system_state["predicted_bandwidth"],
-        latency_ms=system_state["latency_ms"],
-        packet_loss=system_state["packet_loss"],
-        active_path=system_state["active_path"],
-        mode=system_state["mode"],
-        surge_active=system_state["surge_active"],
-        surge_threshold_ratio=policy_engine.surge_threshold_ratio,
-        surge_threshold_mbps=policy_engine.surge_threshold_mbps,
-        primary_capacity_mbps=WAN2_PATH_B_BW_MBPS,
-        backup_capacity_mbps=WAN3_BACKUP_BW_MBPS
-    )
+async def get_network_status():
+    """
+    Lấy thông tin trạng thái toàn bộ mạng hiện tại từ Clean Atomic Snapshot (Producer-Consumer).
+    Triệt tiêu việc tính toán lặp lại đồ thị Dijkstra (Bước 6).
+    """
+    snapshot = telemetry_service.get_latest_snapshot(force_refresh=True)
+    snapshot["has_ai_checkpoint"] = bool(getattr(predictor_instance, "has_checkpoint", False))
+    return NetworkStatusResponse(**snapshot)
+
+
+def get_latest_telemetry_snapshot(force_refresh: bool = False) -> Dict[str, Any]:
+    """
+    Lấy bản chụp trạng thái mạng nguyên tử (Atomic Snapshot) phục vụ WebSocket (Producer-Consumer).
+    Triệt tiêu 100% việc tính toán lặp đồ thị Dijkstra cho từng client (Principle IX.1 & Performance).
+    """
+    snapshot = telemetry_service.get_latest_snapshot(force_refresh=force_refresh)
+    snapshot["has_ai_checkpoint"] = bool(getattr(predictor_instance, "has_checkpoint", False))
+    return snapshot
+
+
+@router.get("/top-flows", response_model=list[TopFlowInfo])
+async def get_top_heavy_flows(top_n: int = 5):
+    """Lấy danh sách các luồng chiếm nhiều băng thông nhất từ OpenFlow Flow Stats."""
+    return system_state.get("top_flows", [])[:top_n]
 
 
 @router.get("/topology", response_model=TopologyResponse)
-def get_network_topology(force_refresh: bool = False):
+async def get_network_topology(force_refresh: bool = False):
     """
     Lấy bức tranh đồ thị mạng động thống nhất (Unified Dynamic Topology Graph).
     Hợp nhất đồ thị vật lý thô từ Ryu LLDP/ARP với Semantic Metadata và AI Policy Engine.
     """
-    topo = topology_service.get_unified_topology(
-        active_path=system_state["active_path"],
+    topo = await asyncio.to_thread(
+        topology_service.get_unified_topology,
+        active_path=system_state.get("active_path_id", "DEFAULT"),
         current_bandwidth=system_state["current_bandwidth"],
-        force_refresh=force_refresh
+        force_refresh=force_refresh,
+        active_flows=system_state.get("active_flows"),
+        down_links=system_state.get("down_links")
     )
     return topo
 
 
 @router.post("/telemetry")
-def receive_telemetry(telemetry: TelemetryData):
-    """Tiếp nhận dữ liệu đo đạc telemetry từ Controller hoặc Client."""
-    system_state["current_bandwidth"] = telemetry.bandwidth_mbps
-    system_state["latency_ms"] = telemetry.latency_ms
-    system_state["packet_loss"] = telemetry.packet_loss
-    system_state["active_path"] = telemetry.active_path
+async def receive_telemetry(telemetry: TelemetryData):
+    """Tiếp nhận dữ liệu đo đạc telemetry từ Controller hoặc Client (chuyển tiếp TelemetryService)."""
+    telemetry_service.ingest_external_telemetry(telemetry)
 
-    # Cập nhật chuỗi lịch sử để đưa vào AI Predictor
-    system_state["history"].append(telemetry.bandwidth_mbps)
-    if len(system_state["history"]) > 20:
-        system_state["history"].pop(0)
-
-    # Chạy AI Predictor
-    predicted = predictor_instance.predict(system_state["history"])
-    system_state["predicted_bandwidth"] = predicted
+    # Chạy AI Predictor trên chuỗi lịch sử sạch của TelemetryService
+    predicted = await asyncio.to_thread(predictor_instance.predict, telemetry_service.get_history())
+    telemetry_service.set_predicted_bandwidth(predicted)
 
     # Đánh giá Policy nếu đang ở chế độ AUTO_AI
     action, decision_meta = "NONE", {}
-    if system_state["mode"] == "AUTO_AI":
+    if system_state.get("mode") == "AUTO_AI":
+        transit_disc = topology_service.discover_transit_paths()
+        available_paths = transit_disc.get("sorted_paths", [])
+        default_path_id = str(transit_disc.get("default_path_id", ""))
+        curr_path_id = system_state.get("active_path_id") or default_path_id
+        if curr_path_id == "IDLE":
+            curr_path_id = default_path_id
+
         action, decision_meta = policy_engine.evaluate(
             current_bw=telemetry.bandwidth_mbps,
             predicted_bw=predicted,
-            current_path=system_state["active_path"]
+            active_path_id=curr_path_id,
+            candidate_paths=available_paths,
+            default_path_id=default_path_id
         )
-        if action == "REROUTE" and system_state["active_path"] != "BACKUP":
-            system_state["active_path"] = "BACKUP"
-            apply_path_steering("BACKUP")
-        elif action == "RESTORE" and system_state["active_path"] != "PRIMARY":
-            system_state["active_path"] = "PRIMARY"
-            apply_path_steering("PRIMARY")
+        if action == "REROUTE":
+            target_p = str(decision_meta.get("target_path_id", ""))
+            if target_p and target_p != system_state.get("active_path_id"):
+                elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
+                if elephant_match is not None:
+                    match_to_use = elephant_match
+                    logger.info(f"[Backend Path Steering] POST /telemetry: Nắn chính xác luồng voi 5-tuple: {match_to_use}")
+                else:
+                    match_to_use = get_emergency_transport_fallback_match()
+                    logger.warning(
+                        f"[Backend Path Steering Warning] POST /telemetry sang tuyến {target_p}: "
+                        "Chưa trích xuất được 5-tuple chi tiết của luồng voi. "
+                        f"Kích hoạt Fallback có kiểm soát cấp Giao vận (Transport Guarded Steering: {match_to_use}) "
+                        "để giải tỏa nghẽn tức thời, bảo vệ tuyệt đối luồng điều khiển (Nguyên tắc VIII & XI.3)."
+                    )
+                ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
+                if ok:
+                    system_state["active_path_id"] = target_p
+                    system_state["routing_state"] = "STEERED"
+                    system_state["steered_match"] = match_to_use
+                    telemetry_service.update_routing_state(target_p, "STEERED", match_to_use)
+                else:
+                    logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE (POST /telemetry) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
+        elif action == "RESTORE":
+            if system_state.get("routing_state") == "STEERED" or system_state.get("active_path_id") != default_path_id:
+                steered_match = system_state.get("steered_match")
+                ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
+                if ok:
+                    system_state["active_path_id"] = default_path_id
+                    system_state["routing_state"] = "DEFAULT"
+                    system_state["steered_match"] = None
+                    telemetry_service.update_routing_state(default_path_id, "DEFAULT", None)
+                else:
+                    logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE (POST /telemetry) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
 
     return {
         "success": True,
@@ -227,46 +393,111 @@ def receive_telemetry(telemetry: TelemetryData):
 
 
 @router.post("/control")
-def control_network(req: ControlRequest):
+async def control_network(req: ControlRequest):
     """Tiếp nhận lệnh điều khiển thủ công từ Web NOC (Manual Override / Bật Tắt Surge / Đổi Chế Độ / Đổi Ngưỡng)."""
     if req.mode is not None:
         system_state["mode"] = req.mode
 
     if req.surge_threshold_ratio is not None:
-        policy_engine.set_threshold_ratio(req.surge_threshold_ratio)
-        topology_service.set_congestion_threshold(req.surge_threshold_ratio)
-        system_state["surge_threshold_ratio"] = policy_engine.surge_threshold_ratio
+        try:
+            policy_engine.set_threshold_ratio(req.surge_threshold_ratio)
+            topology_service.set_congestion_threshold(req.surge_threshold_ratio)
+            system_state["surge_threshold_ratio"] = policy_engine.surge_threshold_ratio
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     if req.action == "TOGGLE_SURGE":
         system_state["surge_active"] = bool(req.value)
 
+    transit_disc = topology_service.discover_transit_paths()
+    available_paths = transit_disc.get("sorted_paths", [])
+    default_path_id = str(transit_disc.get("default_path_id", ""))
+    system_state["available_paths"] = available_paths
+
+    steering_ok = True
     if req.action == "REROUTE":
-        system_state["active_path"] = "BACKUP"
-        apply_path_steering("BACKUP")
+        # Xác định target_path_id động: nếu caller không truyền, chọn tuyến thay thế đầu tiên khác default_path_id
+        target_p = req.target_path_id
+        if not target_p:
+            alt_cands = [p for p in available_paths if str(p.get("path_id")) != default_path_id]
+            target_p = str(alt_cands[0]["path_id"]) if alt_cands else default_path_id
+        else:
+            target_p = str(target_p)
+
+        elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
+        if req.match_fields is not None:
+            match_to_use = req.match_fields
+        elif elephant_match is not None:
+            match_to_use = elephant_match
+        else:
+            match_to_use = get_emergency_transport_fallback_match()
+            logger.warning(
+                f"[Backend Path Steering Warning] POST /control sang {target_p}: "
+                "Không có match_fields chỉ định và top_flows chưa có luồng voi. "
+                f"Sử dụng Fallback có kiểm soát cấp Giao vận (Transport Guarded Steering: {match_to_use})."
+            )
+
+        steering_ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
+        if steering_ok:
+            system_state["active_path_id"] = target_p
+            system_state["routing_state"] = "STEERED" if target_p != default_path_id else "DEFAULT"
+            system_state["steered_match"] = match_to_use
+            telemetry_service.update_routing_state(
+                target_p,
+                "STEERED" if target_p != default_path_id else "DEFAULT",
+                match_to_use
+            )
+        else:
+            logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
+
     elif req.action == "RESTORE":
-        system_state["active_path"] = "PRIMARY"
-        apply_path_steering("PRIMARY")
+        steered_match = system_state.get("steered_match")
+        steering_ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
+        if steering_ok:
+            system_state["active_path_id"] = default_path_id
+            system_state["routing_state"] = "DEFAULT"
+            system_state["steered_match"] = None
+            telemetry_service.update_routing_state(default_path_id, "DEFAULT", None)
+        else:
+            logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
+
+    curr_p_id = str(system_state.get("active_path_id") or default_path_id)
+    curr_path_obj = next((p for p in available_paths if str(p.get("path_id")) == curr_p_id), None)
+    if curr_path_obj and "capacity_mbps" in curr_path_obj:
+        curr_cap = float(curr_path_obj["capacity_mbps"])
+    elif curr_p_id == default_path_id:
+        curr_cap = float(policy_engine.capacity_mbps)
+    else:
+        logger.warning(f"[Backend Warning] Không tìm thấy dung lượng danh định cho tuyến '{curr_p_id}'. Đặt 0.0 Mbps theo Principle VIII.2 & X.")
+        curr_cap = 0.0
+
+    msg = (
+        f"Hành động điều khiển [{req.action or 'UPDATE_CONFIG'}] đã được tiếp nhận thành công."
+        if steering_ok
+        else f"Hành động điều khiển [{req.action}] THẤT BẠI: Không thể cài đặt FlowMod xuống Ryu Controller."
+    )
 
     return {
-        "success": True,
+        "success": steering_ok,
         "action": req.action,
         "mode": system_state["mode"],
-        "active_path": system_state["active_path"],
+        "active_path_id": system_state["active_path_id"],
+        "routing_state": system_state["routing_state"],
         "surge_active": system_state["surge_active"],
         "surge_threshold_ratio": policy_engine.surge_threshold_ratio,
-        "surge_threshold_mbps": policy_engine.surge_threshold_mbps,
-        "message": f"Hành động điều khiển [{req.action or 'UPDATE_CONFIG'}] đã được tiếp nhận thành công."
+        "surge_threshold_mbps": round(curr_cap * policy_engine.surge_threshold_ratio, 2),
+        "message": msg
     }
 
 
 @router.get("/port-events", response_model=list[PortStatusEvent])
-def get_port_status_events():
+async def get_port_status_events():
     """Lấy danh sách các sự kiện thay đổi trạng thái cổng và đứt cáp (OFPT_PORT_STATUS)."""
-    return monitor_instance.get_port_events()
+    return await asyncio.to_thread(get_monitor_instance().get_port_events)
 
 
 @router.get("/probe/metrics", response_model=ActiveProbeReport)
-def get_active_probe_metrics():
+async def get_active_probe_metrics():
     """Lấy dữ liệu giám sát chủ động RTT và Packet Loss trên từng liên kết (Active Probing Engine)."""
-    return monitor_instance.get_active_probe_metrics()
+    return await asyncio.to_thread(get_monitor_instance().get_active_probe_metrics)
 

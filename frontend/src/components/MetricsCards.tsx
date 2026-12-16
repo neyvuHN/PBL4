@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Activity, Brain, Clock, AlertTriangle } from 'lucide-react';
+import { Activity, Brain, AlertTriangle } from 'lucide-react';
 import { NetworkMetric } from '@/lib/simulator';
 import { NETWORK_DEFAULTS } from '@/lib/constants';
 
@@ -20,7 +20,7 @@ export const MetricsCards: React.FC<MetricsCardsProps> = ({
   const utilization = Math.min(100, Math.round((currentMetric.actualBandwidth / capacity) * 100));
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
       {/* 1. Actual Bandwidth */}
       <div className="glass-card p-4 rounded-xl border border-slate-200 dark:border-gray-800 flex items-center justify-between shadow-sm">
         <div>
@@ -74,26 +74,7 @@ export const MetricsCards: React.FC<MetricsCardsProps> = ({
         </div>
       </div>
 
-      {/* 3. Latency */}
-      <div className="glass-card p-4 rounded-xl border border-slate-200 dark:border-gray-800 flex items-center justify-between shadow-sm">
-        <div>
-          <p className="text-xs text-slate-600 dark:text-gray-400 font-bold">Độ trễ trung bình</p>
-          <div className="flex items-baseline gap-2 mt-1">
-            <span className={`text-2xl font-extrabold ${currentMetric.latency > 35 ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
-              {currentMetric.latency}
-            </span>
-            <span className="text-xs text-slate-500 dark:text-gray-400 font-bold">ms</span>
-          </div>
-          <p className="text-[11px] text-slate-500 dark:text-gray-500 mt-1 font-medium">
-            SLA Mạng: <span className="text-emerald-700 dark:text-emerald-400 font-extrabold">&lt; 50ms</span>
-          </p>
-        </div>
-        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-emerald-600 dark:text-emerald-400">
-          <Clock className="w-6 h-6" />
-        </div>
-      </div>
-
-      {/* 4. Packet Loss */}
+      {/* 3. Packet Loss */}
       <div className="glass-card p-4 rounded-xl border border-slate-200 dark:border-gray-800 flex items-center justify-between shadow-sm">
         <div>
           <p className="text-xs text-slate-600 dark:text-gray-400 font-bold">Tỷ lệ mất gói (Packet Loss)</p>
