@@ -310,7 +310,12 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
     try:
         # 1. Dự báo lưu lượng tương lai từ chuỗi quan sát thuần túy
         history = telemetry_service.get_history()
-        predicted = predictor_instance.predict(history)
+        try:
+            predicted = predictor_instance.predict(history)
+        except FileNotFoundError as e:
+            # WARNING: FALLBACK - Người dùng yêu cầu tạm dùng current_bandwidth khi chưa có checkpoint gru_model.pt để test điều phối.
+            predicted = float(system_state.get("current_bandwidth", 0.0))
+            logger.warning(f"[Backend AI Warning] Chưa có checkpoint GRU ({e}). Tạm dùng current_bandwidth={predicted} Mbps cho chu kỳ này.")
         telemetry_service.set_predicted_bandwidth(predicted)
 
         # 2. Đánh giá chính sách điều phối nếu ở chế độ AUTO_AI
