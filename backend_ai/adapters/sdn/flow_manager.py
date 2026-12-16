@@ -221,8 +221,9 @@ class FlowManager:
         rev_match = invert_match_fields(fwd_match)
         installed_rules: List[tuple[Any, Dict[str, Any]]] = []
 
-        # 1. Cài đặt Forward Rules
-        for rule in forward_rules:
+        # 1. Cài đặt Forward Rules theo thứ tự Make-Before-Break (từ switch đích/cuối về switch đầu)
+        # Tránh rớt gói tin khi switch đầu bẻ lái trước khi các switch phía sau kịp nhận luật mới.
+        for rule in reversed(forward_rules):
             dpid = rule.get("dpid")
             target_port = rule.get("target_port")
             rule_meter_id = rule.get("meter_id", meter_id)
@@ -241,9 +242,9 @@ class FlowManager:
                 all_ok = False
                 break
 
-        # 2. Cài đặt Reverse Rules với rev_match (chỉ chạy tiếp khi Forward Rules đã thành công 100%)
+        # 2. Cài đặt Reverse Rules với rev_match theo thứ tự Make-Before-Break (từ cuối về đầu)
         if all_ok and reverse_rules and rev_match is not None:
-            for rule in reverse_rules:
+            for rule in reversed(reverse_rules):
                 dpid = rule.get("dpid")
                 target_port = rule.get("target_port")
                 rule_meter_id = rule.get("meter_id", meter_id)

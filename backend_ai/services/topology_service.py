@@ -923,7 +923,11 @@ class TopologyService:
         # Tuân thủ Principle VIII: Tuyệt đối không fallback ngầm nhiều tầng, nếu không tìm thấy phải fail-fast.
         discovery = self.discover_transit_paths(source_id=src, target_id=tgt)
         paths = discovery.get("paths", {})
-        target_p_id = req_path_id or str(discovery.get("default_path_id", ""))
+        target_p_id = (
+            str(discovery.get("default_path_id", ""))
+            if (not req_path_id or req_path_id == "IDLE")
+            else req_path_id
+        )
 
         if target_p_id and target_p_id in paths:
             path_info = paths[target_p_id]
@@ -1002,7 +1006,11 @@ class TopologyService:
         # 2. Khi không có live flow, xây dựng pair_keys từ Simple Path của discover_transit_paths
         discovery = self.discover_transit_paths(source_id=src, target_id=tgt)
         paths = discovery.get("paths", {})
-        target_p_id = req_path_id or str(discovery.get("default_path_id", ""))
+        target_p_id = (
+            str(discovery.get("default_path_id", ""))
+            if (not req_path_id or req_path_id == "IDLE")
+            else req_path_id
+        )
 
         target_path_info = paths.get(target_p_id) or (paths.get(str(discovery.get("default_path_id", ""))) if discovery.get("default_path_id") else None)
         if target_path_info and target_path_info.get("path_nodes"):
@@ -1451,6 +1459,14 @@ class TopologyService:
 
         transit_discovery = self.discover_transit_paths(source_id=res_src, target_id=res_dst)
         paths = transit_discovery.get("paths", {})
+
+        # Nếu tìm theo cặp endpoint không có target_path_id nhưng fabric toàn cục có (ví dụ: target là tuyến WAN tổng quát
+        # nhưng luồng con thuộc vùng DC/LAN không chứa transit đó), fallback sang Fabric Discovery toàn cục
+        if (raw_target not in paths and parse_switch_dpid(raw_target) not in paths) and (res_src or res_dst):
+            fabric_discovery = self.discover_transit_paths(source_id=None, target_id=None)
+            fabric_paths = fabric_discovery.get("paths", {})
+            if raw_target in fabric_paths or parse_switch_dpid(raw_target) in fabric_paths:
+                paths = fabric_paths
 
         if not paths:
             logger.error("[TopologyService ERROR] Không thể sinh kế hoạch nắn luồng: không có đường đi khả dụng.")

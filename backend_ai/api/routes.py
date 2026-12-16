@@ -61,16 +61,69 @@ flow_manager_instance = _LazyShimProxy(get_flow_manager_instance)
 topology_service.monitor = telemetry_service.monitor
 
 
-def extract_elephant_flow_match(top_flows: list) -> Optional[Dict[str, Any]]:
+def extract_elephant_flow_match(
+    top_flows: list,
+    target_path_id: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
     """
     Trích xuất thông số 5-tuple của luồng nặng nhất (Elephant Flow) để cài đặt selective flow steering.
     Đảm bảo tính hạt mịn (Flow Granularity) thay vì bẻ thô toàn bộ cổng.
+    Tuân thủ Nguyên tắc XI & VIII (Topology-Agnostic):
+    - Nếu có target_path_id, ưu tiên chọn luồng có cặp endpoints (src_ip -> dst_ip) có đường đi
+      khả dụng qua transit target_path_id đó (tránh bẻ nhầm luồng nội bộ LAN/Data Center).
+    - Tương thích ngược hoàn toàn: nếu không truyền target_path_id hoặc không khớp luồng riêng biệt,
+      lấy luồng đầu tiên hợp lệ theo thứ tự băng thông.
     """
     if not top_flows:
         return None
-    elephant = top_flows[0]
-    src_ip = elephant.get("src_ip")
-    dst_ip = elephant.get("dst_ip")
+
+    # Lọc ứng viên phù hợp với target_path_id theo đồ thị động
+    selected_flow = None
+    if target_path_id:
+        target_str = str(target_path_id).strip()
+        for flow in top_flows:
+            s_ip = flow.get("src_ip")
+            d_ip = flow.get("dst_ip")
+            if not s_ip or not d_ip:
+                continue
+            # Kiểm tra xem 2 endpoint có cắm cùng 1 switch nội bộ (LAN) không. Nếu cùng switch thì không phải transit flow.
+            sw_src = topology_service._resolve_switch_for_endpoint(s_ip)
+            sw_dst = topology_service._resolve_switch_for_endpoint(d_ip)
+            if not sw_src or not sw_dst or sw_src == sw_dst:
+                continue
+
+            # Kiểm tra xem target_path_id có nằm trong tập transit paths của cặp endpoint này không
+            try:
+                fp_info = topology_service.discover_transit_paths(source_id=s_ip, target_id=d_ip)
+                # Chỉ chấp nhận khi thực sự là flow-specific transit (source_sw != target_sw)
+                if fp_info.get("source_sw") and fp_info.get("target_sw"):
+                    available_transit_ids = set(fp_info.get("paths", {}).keys())
+                    if target_str in available_transit_ids:
+                        selected_flow = flow
+                        break
+            except Exception as e:
+                logger.warning(f"[Elephant Match Warning] Lỗi kiểm tra transit paths cho {s_ip}->{d_ip}: {e}")
+
+    # Nếu có chỉ định target_path_id mà không tìm thấy luồng nào đi qua tuyến đó,
+    # tuyệt đối KHÔNG fallback lấy bừa top_flows[0] (tránh vi phạm Principle VIII: Silent Fallback
+    # và tránh gán nhầm IP của luồng nội bộ LAN/Data Center vào luật nắn tuyến WAN).
+    if target_path_id and selected_flow is None:
+        logger.warning(
+            f"[Elephant Match] Không tìm thấy luồng nào trong top_flows đi qua tuyến '{target_path_id}'. "
+            f"Từ chối gán nhầm luồng nội bộ LAN theo Principle VIII."
+        )
+        return None
+
+    # Trường hợp caller không truyền target_path_id (hỏi luồng nặng nhất chung của toàn mạng, ví dụ Unit Test)
+    if selected_flow is None:
+        logger.info(
+            "[Elephant Match] Caller không truyền target_path_id cụ thể. "
+            "Trích xuất 5-tuple của luồng nặng nhất toàn mạng (top_flows[0]) phục vụ kiểm thử/phân tích chung."
+        )
+        selected_flow = top_flows[0]
+
+    src_ip = selected_flow.get("src_ip")
+    dst_ip = selected_flow.get("dst_ip")
     if not src_ip or not dst_ip:
         return None
 
@@ -79,8 +132,8 @@ def extract_elephant_flow_match(top_flows: list) -> Optional[Dict[str, Any]]:
         "ipv4_src": str(src_ip),
         "ipv4_dst": str(dst_ip)
     }
-    proto = str(elephant.get("protocol", "")).upper()
-    dst_port = elephant.get("dst_port")
+    proto = str(selected_flow.get("protocol", "")).upper()
+    dst_port = selected_flow.get("dst_port")
     if proto == "TCP":
         match["ip_proto"] = 6
         if dst_port is not None and dst_port != 0:
@@ -99,19 +152,8 @@ def extract_elephant_flow_match(top_flows: list) -> Optional[Dict[str, Any]]:
 
 
 def get_emergency_transport_fallback_match() -> Dict[str, Any]:
-    """
-    [Cơ chế Fallback có kiểm soát - Guarded Transport-Level Steering (Mô hình Google B4/SWAN)]
-    Khi phát sinh quá tải mạng (Congestion Surge) nhưng chưa thể trích xuất được 5-tuple chi tiết của luồng voi
-    (ví dụ: lưu lượng phân tán do nhiều kết nối đồng thời hoặc controller chưa kịp tổng hợp flow delta):
-    - TUYỆT ĐỐI KHÔNG dùng match wildcard rỗng {} (ngăn chặn bẻ nhầm ARP, ICMP, DNS, giao thức điều khiển Ryu).
-    - Cài đặt bộ lọc có chọn lọc ở tầng Giao vận (Transport Layer):
-      Chỉ nắn các gói tin IPv4 TCP dữ liệu lớn (eth_type=0x0800, ip_proto=6) sang tuyến thay thế để giải tỏa nghẽn,
-      đồng thời bảo toàn 100% các luồng nhạy cảm độ trễ và luồng quản trị mạng.
-    """
-    return {
-        "eth_type": 0x0800,
-        "ip_proto": 6
-    }
+    """Fallback có kiểm soát cấp Giao vận (IPv4 TCP) khi chưa trích xuất được 5-tuple đơn lẻ."""
+    return {"eth_type": 0x0800, "ip_proto": 6}
 
 def apply_path_steering(
     target_path_id: str,
@@ -179,11 +221,14 @@ def apply_path_steering(
             logger.error(f"[Backend Path Steering ERROR] Không tìm thấy quy tắc nắn luồng cho tuyến '{target_str}'.")
             return False
 
-        fwd_match = match_fields if match_fields is not None else {}
+        fwd_match = match_fields if match_fields is not None else get_emergency_transport_fallback_match()
         rev_match = invert_match_fields(fwd_match)
+        # Chỉ cài đặt chiều về (reverse_rules) khi match có ipv4_src/ipv4_dst để tách bạch 2 chiều,
+        # tránh đá ngược gói tin chiều đi tại các switch trung gian.
+        effective_reverse_rules = reverse_rules if ("ipv4_src" in fwd_match and "ipv4_dst" in fwd_match) else []
         all_ok = get_flow_manager_instance().reroute_symmetric_path(
             forward_rules=forward_rules,
-            reverse_rules=reverse_rules,
+            reverse_rules=effective_reverse_rules,
             match_fields=fwd_match,
             priority=200,
             idle_timeout=0,
@@ -240,18 +285,11 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
             if action == "REROUTE":
                 target_p = str(meta.get("target_path_id", ""))
                 if target_p and target_p != system_state.get("active_path_id"):
-                    elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
-                    if elephant_match is not None:
-                        match_to_use = elephant_match
-                        logger.info(f"[Backend Path Steering] REROUTE (AUTO_AI): Nắn chính xác luồng voi 5-tuple: {match_to_use}")
-                    else:
-                        match_to_use = get_emergency_transport_fallback_match()
-                        logger.warning(
-                            f"[Backend Path Steering Warning] REROUTE (AUTO_AI) sang tuyến {target_p}: "
-                            "Chưa trích xuất được 5-tuple chi tiết của luồng voi. "
-                            f"Kích hoạt Fallback có kiểm soát cấp Giao vận (Transport Guarded Steering: {match_to_use}) "
-                            "để giải tỏa nghẽn tức thời, bảo vệ tuyệt đối luồng điều khiển (Nguyên tắc VIII & XI.3)."
-                        )
+                    elephant_match = extract_elephant_flow_match(
+                        system_state.get("top_flows", []),
+                        target_path_id=target_p
+                    )
+                    match_to_use = elephant_match if elephant_match is not None else get_emergency_transport_fallback_match()
                     ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
                     if ok:
                         telemetry_service.update_routing_state(target_p, "STEERED", match_to_use)
@@ -278,6 +316,15 @@ async def ryu_polling_loop(shutdown_event: Optional[asyncio.Event] = None):
     await telemetry_service.start(shutdown_event=shutdown_event)
 
 
+def _has_gru_checkpoint() -> bool:
+    """Kiểm tra trạng thái checkpoint GRU sẵn sàng mà không dùng fallback giả lập."""
+    try:
+        return bool(getattr(predictor_instance, "has_checkpoint", False))
+    except (FileNotFoundError, ValueError, KeyError) as e:
+        logger.warning(f"[Backend AI] Checkpoint GRU chưa sẵn sàng: {e}")
+        return False
+
+
 @router.get("/status", response_model=NetworkStatusResponse)
 async def get_network_status():
     """
@@ -285,7 +332,7 @@ async def get_network_status():
     Triệt tiêu việc tính toán lặp lại đồ thị Dijkstra (Bước 6).
     """
     snapshot = telemetry_service.get_latest_snapshot(force_refresh=True)
-    snapshot["has_ai_checkpoint"] = bool(getattr(predictor_instance, "has_checkpoint", False))
+    snapshot["has_ai_checkpoint"] = _has_gru_checkpoint()
     return NetworkStatusResponse(**snapshot)
 
 
@@ -295,7 +342,7 @@ def get_latest_telemetry_snapshot(force_refresh: bool = False) -> Dict[str, Any]
     Triệt tiêu 100% việc tính toán lặp đồ thị Dijkstra cho từng client (Principle IX.1 & Performance).
     """
     snapshot = telemetry_service.get_latest_snapshot(force_refresh=force_refresh)
-    snapshot["has_ai_checkpoint"] = bool(getattr(predictor_instance, "has_checkpoint", False))
+    snapshot["has_ai_checkpoint"] = _has_gru_checkpoint()
     return snapshot
 
 
@@ -327,13 +374,17 @@ async def receive_telemetry(telemetry: TelemetryData):
     """Tiếp nhận dữ liệu đo đạc telemetry từ Controller hoặc Client (chuyển tiếp TelemetryService)."""
     telemetry_service.ingest_external_telemetry(telemetry)
 
-    # Chạy AI Predictor trên chuỗi lịch sử sạch của TelemetryService
-    predicted = await asyncio.to_thread(predictor_instance.predict, telemetry_service.get_history())
-    telemetry_service.set_predicted_bandwidth(predicted)
+    # Chạy AI Predictor GRU thuần túy trên chuỗi lịch sử sạch của TelemetryService (Zero Fallback)
+    predicted: Optional[float] = None
+    try:
+        predicted = await asyncio.to_thread(predictor_instance.predict, telemetry_service.get_history())
+        telemetry_service.set_predicted_bandwidth(predicted)
+    except (FileNotFoundError, ValueError, KeyError) as e:
+        logger.warning(f"[Backend AI Prediction Skipped] Không thể suy luận GRU: {e}")
 
-    # Đánh giá Policy nếu đang ở chế độ AUTO_AI
+    # Đánh giá Policy nếu đang ở chế độ AUTO_AI và đã có kết quả dự báo GRU hợp lệ
     action, decision_meta = "NONE", {}
-    if system_state.get("mode") == "AUTO_AI":
+    if predicted is not None and system_state.get("mode") == "AUTO_AI":
         transit_disc = topology_service.discover_transit_paths()
         available_paths = transit_disc.get("sorted_paths", [])
         default_path_id = str(transit_disc.get("default_path_id", ""))
@@ -351,18 +402,11 @@ async def receive_telemetry(telemetry: TelemetryData):
         if action == "REROUTE":
             target_p = str(decision_meta.get("target_path_id", ""))
             if target_p and target_p != system_state.get("active_path_id"):
-                elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
-                if elephant_match is not None:
-                    match_to_use = elephant_match
-                    logger.info(f"[Backend Path Steering] POST /telemetry: Nắn chính xác luồng voi 5-tuple: {match_to_use}")
-                else:
-                    match_to_use = get_emergency_transport_fallback_match()
-                    logger.warning(
-                        f"[Backend Path Steering Warning] POST /telemetry sang tuyến {target_p}: "
-                        "Chưa trích xuất được 5-tuple chi tiết của luồng voi. "
-                        f"Kích hoạt Fallback có kiểm soát cấp Giao vận (Transport Guarded Steering: {match_to_use}) "
-                        "để giải tỏa nghẽn tức thời, bảo vệ tuyệt đối luồng điều khiển (Nguyên tắc VIII & XI.3)."
-                    )
+                elephant_match = extract_elephant_flow_match(
+                    system_state.get("top_flows", []),
+                    target_path_id=target_p
+                )
+                match_to_use = elephant_match if elephant_match is not None else get_emergency_transport_fallback_match()
                 ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
                 if ok:
                     system_state["active_path_id"] = target_p
@@ -424,19 +468,11 @@ async def control_network(req: ControlRequest):
         else:
             target_p = str(target_p)
 
-        elephant_match = extract_elephant_flow_match(system_state.get("top_flows", []))
-        if req.match_fields is not None:
-            match_to_use = req.match_fields
-        elif elephant_match is not None:
-            match_to_use = elephant_match
-        else:
-            match_to_use = get_emergency_transport_fallback_match()
-            logger.warning(
-                f"[Backend Path Steering Warning] POST /control sang {target_p}: "
-                "Không có match_fields chỉ định và top_flows chưa có luồng voi. "
-                f"Sử dụng Fallback có kiểm soát cấp Giao vận (Transport Guarded Steering: {match_to_use})."
-            )
-
+        elephant_match = extract_elephant_flow_match(
+            system_state.get("top_flows", []),
+            target_path_id=target_p
+        )
+        match_to_use = elephant_match if elephant_match is not None else get_emergency_transport_fallback_match()
         steering_ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
         if steering_ok:
             system_state["active_path_id"] = target_p

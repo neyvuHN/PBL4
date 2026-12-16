@@ -85,19 +85,24 @@ class TestTopologyService(unittest.TestCase):
         self.service = TopologyService()
         self.service.monitor.get_raw_topology = MagicMock(return_value=_get_test_fixture_topology())
         self.service.monitor.is_connected = True
+        self.service.monitor.get_active_probe_metrics = MagicMock(return_value={"links": {}})
         self.service.monitor.get_active_routes = MagicMock(return_value=[
             {"src_mac": "00:00:00:00:05:30", "dst_mac": "00:00:00:00:04:11", "path_dpids": [11, 12, 16, 7, 9]}
         ])
         from backend_ai.services.topology_service import topology_service as global_topology_service
         self.orig_global_get_raw = getattr(global_topology_service.monitor, "get_raw_topology", None)
         self.orig_global_is_connected = getattr(global_topology_service.monitor, "is_connected", False)
+        self.orig_global_get_probe = getattr(global_topology_service.monitor, "get_active_probe_metrics", None)
         global_topology_service.monitor.get_raw_topology = MagicMock(return_value=_get_test_fixture_topology())
         global_topology_service.monitor.is_connected = True
+        global_topology_service.monitor.get_active_probe_metrics = MagicMock(return_value={"links": {}})
 
     def tearDown(self):
         from backend_ai.services.topology_service import topology_service as global_topology_service
         if self.orig_global_get_raw:
             global_topology_service.monitor.get_raw_topology = self.orig_global_get_raw
+        if self.orig_global_get_probe:
+            global_topology_service.monitor.get_active_probe_metrics = self.orig_global_get_probe
         global_topology_service.monitor.is_connected = self.orig_global_is_connected
 
     def test_metadata_loaded(self):

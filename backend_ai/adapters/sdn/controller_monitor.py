@@ -846,10 +846,6 @@ class ControllerMonitor:
                         delta_pkts = packet_count - prev_pkts
                         packet_rate = round(delta_pkts / dt, 1)
                 elif byte_count > 0:
-                    # [Nguyên tắc Mahout / Hedera Instant Elephant Detection]
-                    # Ngay ở chu kỳ đầu tiên (khi flow_sig chưa có trong prev_flow_map):
-                    # Nếu flow đã tích lũy lượng byte đáng kể, ước tính tốc độ dựa trên duration_sec
-                    # để trích xuất 5-tuple tức thời, không để mạng bị nghẽn chờ đợi chu kỳ đo đạc thứ hai.
                     eff_duration = max(0.5, float(duration_sec))
                     flow_mbps = round((byte_count * 8.0) / (eff_duration * 1e6), 2)
                     packet_rate = round(packet_count / eff_duration, 1)
