@@ -50,3 +50,5 @@ docs/PHASE4_ACCURACY_VERIFICATION_REPORT.md
 paper_original_repo/
 benchmark_original_paper/
 
+data/raw/
+data/processed/
