@@ -308,6 +308,15 @@ async def ryu_polling_loop(shutdown_event: Optional[asyncio.Event] = None):
     await telemetry_service.start(shutdown_event=shutdown_event)
 
 
+def _has_gru_checkpoint() -> bool:
+    """Kiểm tra trạng thái checkpoint GRU sẵn sàng mà không dùng fallback giả lập."""
+    try:
+        return bool(getattr(predictor_instance, "has_checkpoint", False))
+    except (FileNotFoundError, ValueError, KeyError) as e:
+        logger.warning(f"[Backend AI] Checkpoint GRU chưa sẵn sàng: {e}")
+        return False
+
+
 @router.get("/status", response_model=NetworkStatusResponse)
 async def get_network_status():
     """
@@ -315,7 +324,7 @@ async def get_network_status():
     Triệt tiêu việc tính toán lặp lại đồ thị Dijkstra (Bước 6).
     """
     snapshot = telemetry_service.get_latest_snapshot(force_refresh=True)
-    snapshot["has_ai_checkpoint"] = bool(getattr(predictor_instance, "has_checkpoint", False))
+    snapshot["has_ai_checkpoint"] = _has_gru_checkpoint()
     return NetworkStatusResponse(**snapshot)
 
 
@@ -325,7 +334,7 @@ def get_latest_telemetry_snapshot(force_refresh: bool = False) -> Dict[str, Any]
     Triệt tiêu 100% việc tính toán lặp đồ thị Dijkstra cho từng client (Principle IX.1 & Performance).
     """
     snapshot = telemetry_service.get_latest_snapshot(force_refresh=force_refresh)
-    snapshot["has_ai_checkpoint"] = bool(getattr(predictor_instance, "has_checkpoint", False))
+    snapshot["has_ai_checkpoint"] = _has_gru_checkpoint()
     return snapshot
 
 
@@ -357,13 +366,17 @@ async def receive_telemetry(telemetry: TelemetryData):
     """Tiếp nhận dữ liệu đo đạc telemetry từ Controller hoặc Client (chuyển tiếp TelemetryService)."""
     telemetry_service.ingest_external_telemetry(telemetry)
 
-    # Chạy AI Predictor trên chuỗi lịch sử sạch của TelemetryService
-    predicted = await asyncio.to_thread(predictor_instance.predict, telemetry_service.get_history())
-    telemetry_service.set_predicted_bandwidth(predicted)
+    # Chạy AI Predictor GRU thuần túy trên chuỗi lịch sử sạch của TelemetryService (Zero Fallback)
+    predicted: Optional[float] = None
+    try:
+        predicted = await asyncio.to_thread(predictor_instance.predict, telemetry_service.get_history())
+        telemetry_service.set_predicted_bandwidth(predicted)
+    except (FileNotFoundError, ValueError, KeyError) as e:
+        logger.warning(f"[Backend AI Prediction Skipped] Không thể suy luận GRU: {e}")
 
-    # Đánh giá Policy nếu đang ở chế độ AUTO_AI
+    # Đánh giá Policy nếu đang ở chế độ AUTO_AI và đã có kết quả dự báo GRU hợp lệ
     action, decision_meta = "NONE", {}
-    if system_state.get("mode") == "AUTO_AI":
+    if predicted is not None and system_state.get("mode") == "AUTO_AI":
         transit_disc = topology_service.discover_transit_paths()
         available_paths = transit_disc.get("sorted_paths", [])
         default_path_id = str(transit_disc.get("default_path_id", ""))

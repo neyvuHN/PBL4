@@ -261,20 +261,45 @@ class TestMainLifespan(unittest.IsolatedAsyncioTestCase):
 
     async def test_app_state_and_lazy_singletons_initialization(self):
         """Bước 9: Kiểm tra lifespan gán đúng các core services vào app.state và lazy proxies hoạt động trơn tru."""
-        with patch("backend_ai.main.ryu_polling_loop") as mock_loop:
-            async def dummy_polling(shutdown_event=None):
-                pass
-            mock_loop.side_effect = dummy_polling
+        import tempfile
+        import numpy as np
+        import pandas as pd
+        from backend_ai.ai.train import train_model
+        from backend_ai.ai.predictor import predictor_instance, get_prediction_service
 
-            async with lifespan(app):
-                self.assertTrue(hasattr(app.state, "topology_service"))
-                self.assertTrue(hasattr(app.state, "telemetry_service"))
-                self.assertTrue(hasattr(app.state, "policy_engine"))
-                self.assertTrue(hasattr(app.state, "predictor_instance"))
-                # Kiểm tra lazy proxy của predictor_instance
-                from backend_ai.ai.predictor import predictor_instance, get_prediction_service
-                self.assertIsNotNone(predictor_instance.predict([10.0, 20.0]))
-                self.assertIsNotNone(get_prediction_service())
+        with tempfile.TemporaryDirectory() as tmpdir:
+            csv_path = os.path.join(tmpdir, "traffic.csv")
+            ckpt_path = os.path.join(tmpdir, "gru_test.pt")
+            series = 20.0 + 5.0 * np.sin(np.linspace(0, 8 * np.pi, 40))
+            pd.DataFrame({"bandwidth_mbps": series}).to_csv(csv_path, index=False)
+            train_model(
+                data_path=csv_path,
+                save_path=ckpt_path,
+                feature_mode="bw_delta",
+                lookback=2,
+                horizon_steps=1,
+                hidden_size=8,
+                num_layers=1,
+                epochs=1,
+                batch_size=8,
+            )
+
+            with patch.dict(os.environ, {"AI_GRU_CHECKPOINT_PATH": ckpt_path}), \
+                 patch("backend_ai.main.ryu_polling_loop") as mock_loop:
+                async def dummy_polling(shutdown_event=None):
+                    pass
+                mock_loop.side_effect = dummy_polling
+                predictor_instance._instance = None
+                try:
+                    async with lifespan(app):
+                        self.assertTrue(hasattr(app.state, "topology_service"))
+                        self.assertTrue(hasattr(app.state, "telemetry_service"))
+                        self.assertTrue(hasattr(app.state, "policy_engine"))
+                        self.assertTrue(hasattr(app.state, "predictor_instance"))
+                        self.assertIsNotNone(predictor_instance.predict([10.0, 20.0]))
+                        self.assertIsNotNone(get_prediction_service())
+                finally:
+                    predictor_instance._instance = None
 
 
 if __name__ == "__main__":
