@@ -12,11 +12,9 @@ import argparse
 import copy
 import logging
 import os
-import time
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
-from numpy.lib.stride_tricks import sliding_window_view
 import pandas as pd
 
 import torch
@@ -27,17 +25,13 @@ from torch.utils.data import DataLoader, TensorDataset
 from backend_ai.ai.features import (
     FEATURE_INPUT_SIZES,
     FEATURE_MODES,
-    SCALE_MODES,
     FeatureScaler,
-    WindowMaxScaler,
+    extract_feature_matrix,
     validate_feature_mode,
-    validate_scale_mode,
 )
 from backend_ai.ai.model import GRUForecaster
 
 logger = logging.getLogger("backend_ai.ai.train")
-LOSS_MODES = ("smooth_l1", "mse")
-SCHEDULER_MODES = ("cosine", "plateau", "none")
 
 
 def load_bandwidth_series(data_path: str, target_col: str = "bandwidth_mbps") -> np.ndarray:
@@ -110,205 +104,36 @@ def create_sliding_windows(
     lookback: int,
     horizon_steps: int,
     feature_mode: str,
-    stride: int = 1,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
-    Tạo cặp dữ liệu cửa sổ trượt (X, y) bằng thao tác vector hóa từ chuỗi băng thông 1D.
+    Tạo cặp dữ liệu cửa sổ trượt (X, y) từ chuỗi băng thông 1D.
     X[i] chứa `lookback` bước kết thúc tại t; y[i] là giá trị tại t + horizon_steps.
     """
     mode = validate_feature_mode(feature_mode)
-    if lookback < 1 or horizon_steps < 1 or stride < 1:
+    if lookback < 1 or horizon_steps < 1:
         raise ValueError(
-            f"[AI Train ERROR] lookback ({lookback}), horizon_steps ({horizon_steps}) và stride ({stride}) phải >= 1."
+            f"[AI Train ERROR] lookback ({lookback}) và horizon_steps ({horizon_steps}) phải >= 1."
         )
 
-    arr = np.asarray(series, dtype=np.float32).reshape(-1)
     min_len = lookback + horizon_steps
-    if arr.size < min_len:
+    if len(series) < min_len:
         raise ValueError(
-            f"[AI Train ERROR] Độ dài chuỗi ({arr.size}) nhỏ hơn ngưỡng tối thiểu "
+            f"[AI Train ERROR] Độ dài chuỗi ({len(series)}) nhỏ hơn ngưỡng tối thiểu "
             f"lookback + horizon_steps = {min_len}."
         )
 
-    x_bw = sliding_window_view(arr[: arr.size - horizon_steps], window_shape=lookback)[::stride]
-    y = arr[lookback + horizon_steps - 1 :][::stride].reshape(-1, 1)
+    num_samples = len(series) - lookback - horizon_steps + 1
+    x_list = []
+    y_list = []
 
-    if mode == "bw_only":
-        x = np.ascontiguousarray(x_bw[..., None], dtype=np.float32)
-    else:
-        # mode == "bw_delta": Sai phân bậc 1 nhân quả (delta[0] = 0.0, delta[t] = bw[t] - bw[t-1])
-        delta = np.diff(x_bw, axis=1, prepend=x_bw[:, :1])
-        x = np.stack((x_bw, delta), axis=-1).astype(np.float32, copy=False)
+    for idx in range(num_samples):
+        window = series[idx : idx + lookback]
+        target = series[idx + lookback + horizon_steps - 1]
+        feat_mat = extract_feature_matrix(window, mode)
+        x_list.append(feat_mat)
+        y_list.append([float(target)])
 
-    return x, np.ascontiguousarray(y, dtype=np.float32)
-
-
-def _is_segmented_csv(data_path: str) -> bool:
-    """Kiểm tra file CSV có chứa bộ cột đa đoạn ('inst_id', 'segment_id', 'id_time') hay không."""
-    if os.path.splitext(data_path)[1].lower() != ".csv":
-        return False
-    header_cols = set(pd.read_csv(data_path, nrows=0).columns)
-    return {"inst_id", "segment_id", "id_time"}.issubset(header_cols)
-
-
-def _extract_windows_from_split_df(
-    split_df: pd.DataFrame,
-    target_col: str,
-    lookback: int,
-    horizon_steps: int,
-    feature_mode: str,
-    stride: int,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """Cắt cửa sổ trượt độc lập trong từng đoạn liên tục (inst_id, segment_id, id_time liên tiếp)."""
-    if split_df.empty:
-        raise ValueError("[AI Train ERROR] Tập phân chia bị rỗng, không thể cắt cửa sổ.")
-
-    ordered = split_df.sort_values(["inst_id", "segment_id", "id_time"], kind="mergesort")
-    inst_arr = ordered["inst_id"].to_numpy()
-    seg_arr = ordered["segment_id"].to_numpy(dtype=np.int64)
-    time_arr = ordered["id_time"].to_numpy(dtype=np.int64)
-    bw_arr = ordered[target_col].to_numpy(dtype=np.float32)
-
-    is_boundary = (
-        (inst_arr[:-1] != inst_arr[1:])
-        | (seg_arr[:-1] != seg_arr[1:])
-        | ((time_arr[1:] - time_arr[:-1]) != 1)
-    )
-    cut_indices = np.flatnonzero(is_boundary) + 1
-    starts = np.concatenate(([0], cut_indices))
-    ends = np.concatenate((cut_indices, [len(bw_arr)]))
-
-    min_len = lookback + horizon_steps
-    x_parts: List[np.ndarray] = []
-    y_parts: List[np.ndarray] = []
-
-    for start, end in zip(starts, ends):
-        if (end - start) < min_len:
-            continue
-        x_seg, y_seg = create_sliding_windows(
-            bw_arr[start:end],
-            lookback=lookback,
-            horizon_steps=horizon_steps,
-            feature_mode=feature_mode,
-            stride=stride,
-        )
-        x_parts.append(x_seg)
-        y_parts.append(y_seg)
-
-    if not x_parts:
-        raise ValueError(
-            f"[AI Train ERROR] Không có đoạn liên tục nào đủ dài (>= {min_len} bước) để tạo cửa sổ."
-        )
-
-    return np.concatenate(x_parts, axis=0), np.concatenate(y_parts, axis=0)
-
-
-def load_segmented_splits(
-    data_path: str,
-    target_col: str = "bandwidth_mbps",
-    lookback: int = 10,
-    horizon_steps: int = 1,
-    feature_mode: str = "bw_delta",
-    train_ratio: float = 0.7,
-    val_ratio: float = 0.15,
-    stride: int = 1,
-) -> Tuple[Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray]]:
-    """
-    Nạp dataset đa tổ chức/đa đoạn (như `all_clean_segments.csv`), chia Train/Val/Test theo trục `id_time`
-    và cắt cửa sổ trượt riêng biệt trên từng `(inst_id, segment_id)` (không vắt ngang gap/tổ chức).
-    """
-    if not data_path or not os.path.exists(data_path):
-        raise FileNotFoundError(f"[AI Train ERROR] Không tìm thấy file dataset tại: '{data_path}'.")
-    if not (0.0 < train_ratio < 1.0) or not (0.0 < val_ratio < 1.0) or (train_ratio + val_ratio >= 1.0):
-        raise ValueError(f"[AI Train ERROR] Tỷ lệ chia train_ratio={train_ratio}, val_ratio={val_ratio} không hợp lệ.")
-
-    required_cols = ["inst_id", "segment_id", "id_time", target_col]
-    header_cols = list(pd.read_csv(data_path, nrows=0).columns)
-    for col in required_cols:
-        if col not in header_cols:
-            raise KeyError(
-                f"[AI Train ERROR] Thiếu cột '{col}' trong '{data_path}'. Các cột hiện có: {header_cols}"
-            )
-
-    df = pd.read_csv(
-        data_path,
-        usecols=required_cols,
-        dtype={
-            "inst_id": str,
-            "segment_id": np.int64,
-            "id_time": np.int64,
-            target_col: np.float32,
-        },
-    )
-    if df.empty:
-        raise ValueError(f"[AI Train ERROR] File dataset '{data_path}' rỗng.")
-    if not np.all(np.isfinite(df[target_col].to_numpy())):
-        raise ValueError(f"[AI Train ERROR] Cột '{target_col}' trong '{data_path}' chứa NaN hoặc Inf.")
-
-    unique_times = np.sort(df["id_time"].unique())
-    if unique_times.size < 3:
-        raise ValueError(f"[AI Train ERROR] Số mốc id_time ({unique_times.size}) quá ít để chia train/val/test.")
-
-    train_idx = max(0, int(unique_times.size * train_ratio) - 1)
-    val_idx = max(train_idx + 1, int(unique_times.size * (train_ratio + val_ratio)) - 1)
-    if val_idx >= unique_times.size - 1:
-        val_idx = unique_times.size - 2
-
-    t_train_end = int(unique_times[train_idx])
-    t_val_end = int(unique_times[val_idx])
-
-    train_df = df[df["id_time"] <= t_train_end]
-    val_df = df[(df["id_time"] > t_train_end) & (df["id_time"] <= t_val_end)]
-    test_df = df[df["id_time"] > t_val_end]
-
-    train_xy = _extract_windows_from_split_df(train_df, target_col, lookback, horizon_steps, feature_mode, stride)
-    val_xy = _extract_windows_from_split_df(val_df, target_col, lookback, horizon_steps, feature_mode, stride)
-    test_xy = _extract_windows_from_split_df(test_df, target_col, lookback, horizon_steps, feature_mode, stride)
-    return train_xy, val_xy, test_xy
-
-
-def _resolve_device(device: str) -> torch.device:
-    """Xác định thiết bị chạy PyTorch ('auto', 'cuda', hoặc 'cpu', Fail-Fast nếu yêu cầu 'cuda' mà thiếu)."""
-    if device == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if device == "cuda":
-        if not torch.cuda.is_available():
-            raise RuntimeError("[AI Train ERROR] Đã chọn device='cuda' nhưng PyTorch không phát hiện GPU CUDA.")
-        return torch.device("cuda")
-    if device == "cpu":
-        return torch.device("cpu")
-    raise ValueError(f"[AI Train ERROR] device='{device}' không hợp lệ. Chỉ hỗ trợ: 'auto', 'cuda', 'cpu'.")
-
-
-def _build_loss_fn(loss_fn: str) -> nn.Module:
-    """Khởi tạo hàm loss hợp lệ ('smooth_l1' hoặc 'mse')."""
-    if loss_fn == "smooth_l1":
-        return nn.SmoothL1Loss()
-    if loss_fn == "mse":
-        return nn.MSELoss()
-    raise ValueError(f"[AI Train ERROR] loss_fn='{loss_fn}' không hợp lệ. Chỉ hỗ trợ: {LOSS_MODES}")
-
-
-def _build_scheduler(
-    optimizer: optim.Optimizer,
-    scheduler_mode: str,
-    epochs: int,
-    min_lr: float,
-) -> Optional[Any]:
-    """Khởi tạo Learning Rate Scheduler ('cosine', 'plateau', hoặc 'none')."""
-    if min_lr < 0.0:
-        raise ValueError(f"[AI Train ERROR] min_lr phải >= 0, nhận {min_lr}")
-    if scheduler_mode == "none":
-        return None
-    if scheduler_mode == "cosine":
-        return optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs), eta_min=min_lr)
-    if scheduler_mode == "plateau":
-        return optim.lr_scheduler.ReduceLROnPlateau(
-            optimizer, mode="min", factor=0.5, patience=2, min_lr=min_lr
-        )
-    raise ValueError(
-        f"[AI Train ERROR] scheduler='{scheduler_mode}' không hợp lệ. Chỉ hỗ trợ: {SCHEDULER_MODES}"
-    )
+    return np.asarray(x_list, dtype=np.float32), np.asarray(y_list, dtype=np.float32)
 
 
 def compute_rmse(y_true: np.ndarray, y_pred: np.ndarray) -> float:
@@ -332,35 +157,15 @@ def _evaluate_model(
     model: "GRUForecaster",
     x_scaled: np.ndarray,
     y_raw: np.ndarray,
-    scaler: Union[FeatureScaler, WindowMaxScaler],
-    device: torch.device,
-    eval_batch_size: int = 4096,
-    scales: Optional[np.ndarray] = None,
+    scaler: FeatureScaler,
 ) -> float:
-    """Đánh giá RMSE (đơn vị Mbps thực tế) theo batch trên GPU/CPU để tránh quá tải VRAM."""
+    """Đánh giá RMSE (đơn vị Mbps thực tế) trên tập dữ liệu."""
     model.eval()
-    sq_err_sum = 0.0
-    total_count = 0
-    n_samples = len(x_scaled)
-
     with torch.no_grad():
-        for start in range(0, n_samples, eval_batch_size):
-            end = min(start + eval_batch_size, n_samples)
-            x_batch = torch.from_numpy(x_scaled[start:end]).to(device, non_blocking=True)
-            pred_scaled = model(x_batch).cpu().numpy()
-
-            if isinstance(scaler, WindowMaxScaler):
-                if scales is None:
-                    raise ValueError("[AI Train ERROR] Thiếu vector scales khi đánh giá WindowMaxScaler.")
-                pred_mbps = scaler.inverse_transform_target(pred_scaled, scales[start:end].reshape(-1, 1))
-            else:
-                pred_mbps = scaler.inverse_transform_target(pred_scaled)
-
-            diff = y_raw[start:end].astype(np.float64) - np.asarray(pred_mbps, dtype=np.float64)
-            sq_err_sum += float(np.sum(diff ** 2))
-            total_count += (end - start)
-
-    return float(np.sqrt(sq_err_sum / max(1, total_count)))
+        x_tensor = torch.from_numpy(x_scaled)
+        pred_scaled = model(x_tensor).cpu().numpy()
+    pred_mbps = scaler.inverse_transform_target(pred_scaled)
+    return compute_rmse(y_raw, pred_mbps)
 
 
 def train_model(
@@ -368,16 +173,9 @@ def train_model(
     target_col: str = "bandwidth_mbps",
     save_path: str = "data/checkpoints/gru_model.pt",
     feature_mode: str = "bw_delta",
-    scale_mode: Optional[str] = None,
-    min_window_scale: float = 0.05,
-    loss_fn: str = "smooth_l1",
-    residual: bool = True,
-    scheduler: str = "cosine",
-    min_lr: float = 1e-5,
     lookback: int = 10,
     horizon_steps: int = 10,
     horizon_seconds: int = 5,
-    stride: int = 1,
     hidden_size: int = 64,
     num_layers: int = 2,
     dropout: float = 0.1,
@@ -386,80 +184,36 @@ def train_model(
     lr: float = 1e-3,
     train_ratio: float = 0.7,
     val_ratio: float = 0.15,
-    device: str = "auto",
     seed: int = 42,
-    progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """
     Quy trình huấn luyện chuẩn hóa mô hình GRUForecaster trên dữ liệu chuỗi thời gian thật.
-    Hỗ trợ cả dataset chuỗi đơn lẫn dataset đa đoạn (`all_clean_segments.csv`), chạy GPU CUDA hoặc CPU,
-    tích hợp Residual Prediction (`pred = last_bw + delta`) và LR Scheduler (`cosine` / `plateau`).
+    Trả về dictionary metadata & metrics huấn luyện và lưu checkpoint bundle ra đĩa.
     """
     mode = validate_feature_mode(feature_mode)
     if epochs < 1 or batch_size < 1 or lr <= 0:
         raise ValueError("[AI Train ERROR] epochs >= 1, batch_size >= 1 và lr > 0.")
 
-    target_device = _resolve_device(device)
-    criterion = _build_loss_fn(loss_fn)
-
     # Principle IV: Đặt seed cố định để tái lập kết quả thực nghiệm
     np.random.seed(seed)
     torch.manual_seed(seed)
-    if target_device.type == "cuda":
-        torch.cuda.manual_seed_all(seed)
 
-    is_segmented = _is_segmented_csv(data_path)
-    resolved_scale_mode = validate_scale_mode(
-        scale_mode if scale_mode is not None else ("window_max" if is_segmented else "zscore")
-    )
+    series = load_bandwidth_series(data_path=data_path, target_col=target_col)
+    train_raw, val_raw, test_raw = split_time_series(series, train_ratio=train_ratio, val_ratio=val_ratio)
 
-    if is_segmented:
-        (x_train_raw, y_train_raw), (x_val_raw, y_val_raw), (x_test_raw, y_test_raw) = load_segmented_splits(
-            data_path=data_path,
-            target_col=target_col,
-            lookback=lookback,
-            horizon_steps=horizon_steps,
-            feature_mode=mode,
-            train_ratio=train_ratio,
-            val_ratio=val_ratio,
-            stride=stride,
-        )
-    else:
-        series = load_bandwidth_series(data_path=data_path, target_col=target_col)
-        train_raw, val_raw, test_raw = split_time_series(series, train_ratio=train_ratio, val_ratio=val_ratio)
-        x_train_raw, y_train_raw = create_sliding_windows(train_raw, lookback, horizon_steps, mode, stride=stride)
-        x_val_raw, y_val_raw = create_sliding_windows(val_raw, lookback, horizon_steps, mode, stride=stride)
-        x_test_raw, y_test_raw = create_sliding_windows(test_raw, lookback, horizon_steps, mode, stride=stride)
+    x_train_raw, y_train_raw = create_sliding_windows(train_raw, lookback, horizon_steps, mode)
+    x_val_raw, y_val_raw = create_sliding_windows(val_raw, lookback, horizon_steps, mode)
+    x_test_raw, y_test_raw = create_sliding_windows(test_raw, lookback, horizon_steps, mode)
 
-    scaler: Union[FeatureScaler, WindowMaxScaler]
-    val_scales: Optional[np.ndarray] = None
-    test_scales: Optional[np.ndarray] = None
-
-    if resolved_scale_mode == "window_max":
-        scaler = WindowMaxScaler(min_window_scale=min_window_scale)
-        x_train_raw, y_train_raw, train_scales = scaler.filter_valid_windows(x_train_raw, y_train_raw)
-        x_val_raw, y_val_raw, val_scales = scaler.filter_valid_windows(x_val_raw, y_val_raw)
-        x_test_raw, y_test_raw, test_scales = scaler.filter_valid_windows(x_test_raw, y_test_raw)
-
-        x_train = scaler.transform_features_batch(x_train_raw, train_scales)
-        y_train = scaler.transform_target_batch(y_train_raw, train_scales)
-        x_val = scaler.transform_features_batch(x_val_raw, val_scales)
-        x_test = scaler.transform_features_batch(x_test_raw, test_scales)
-    else:
-        # Fit Z-score scaler duy nhất trên tập train (zero data leakage)
-        scaler = FeatureScaler.fit(x_train_raw, y_train_raw)
-        x_train = scaler.transform_features(x_train_raw)
-        y_train = scaler.transform_target(y_train_raw)
-        x_val = scaler.transform_features(x_val_raw)
-        x_test = scaler.transform_features(x_test_raw)
+    # Fit scaler duy nhất trên tập train (zero data leakage)
+    scaler = FeatureScaler.fit(x_train_raw, y_train_raw)
+    x_train = scaler.transform_features(x_train_raw)
+    y_train = scaler.transform_target(y_train_raw)
+    x_val = scaler.transform_features(x_val_raw)
+    x_test = scaler.transform_features(x_test_raw)
 
     train_dataset = TensorDataset(torch.from_numpy(x_train), torch.from_numpy(y_train))
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=min(batch_size, len(train_dataset)),
-        shuffle=True,
-        pin_memory=(target_device.type == "cuda"),
-    )
+    train_loader = DataLoader(train_dataset, batch_size=min(batch_size, len(train_dataset)), shuffle=True)
 
     input_size = FEATURE_INPUT_SIZES[mode]
     model = GRUForecaster(
@@ -467,29 +221,17 @@ def train_model(
         hidden_size=hidden_size,
         num_layers=num_layers,
         dropout=dropout,
-        residual=residual,
-    ).to(target_device)
+    )
+    criterion = nn.MSELoss()
     optimizer = optim.Adam(model.parameters(), lr=lr)
-    lr_scheduler = _build_scheduler(optimizer, scheduler_mode=scheduler, epochs=epochs, min_lr=min_lr)
 
     best_val_rmse = float("inf")
-    best_state_dict = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-    history: List[Dict[str, Any]] = []
-
-    logger.info(
-        f"[AI Train] Bắt đầu train GRU ({mode}, {resolved_scale_mode}, residual={residual}, "
-        f"scheduler={scheduler}, loss={loss_fn}) trên {target_device} | "
-        f"train={len(x_train):,}, val={len(x_val):,}, test={len(x_test):,}"
-    )
+    best_state_dict = copy.deepcopy(model.state_dict())
 
     for epoch in range(1, epochs + 1):
-        t0 = time.perf_counter()
-        current_lr = float(optimizer.param_groups[0]["lr"])
         model.train()
         epoch_loss = 0.0
         for batch_x, batch_y in train_loader:
-            batch_x = batch_x.to(target_device, non_blocking=True)
-            batch_y = batch_y.to(target_device, non_blocking=True)
             optimizer.zero_grad()
             preds = model(batch_x)
             loss = criterion(preds, batch_y)
@@ -498,48 +240,20 @@ def train_model(
             optimizer.step()
             epoch_loss += float(loss.item()) * batch_x.size(0)
 
-        avg_loss = epoch_loss / len(train_dataset)
-        val_rmse = _evaluate_model(
-            model, x_val, y_val_raw, scaler, device=target_device,
-            eval_batch_size=max(batch_size, 4096), scales=val_scales,
-        )
+        val_rmse = _evaluate_model(model, x_val, y_val_raw, scaler)
         if val_rmse < best_val_rmse:
             best_val_rmse = val_rmse
-            best_state_dict = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            best_state_dict = copy.deepcopy(model.state_dict())
 
-        if lr_scheduler is not None:
-            if scheduler == "plateau":
-                lr_scheduler.step(val_rmse)
-            else:
-                lr_scheduler.step()
-
-        epoch_sec = time.perf_counter() - t0
-        epoch_record = {
-            "epoch": epoch,
-            "epochs": epochs,
-            "lr": current_lr,
-            "train_loss": round(avg_loss, 6),
-            "val_rmse": round(val_rmse, 4),
-            "best_val_rmse": round(best_val_rmse, 4),
-            "epoch_sec": round(epoch_sec, 2),
-        }
-        history.append(epoch_record)
-
-        if progress_callback is not None:
-            progress_callback(epoch_record)
-
-        if epoch == 1 or epoch == epochs or epoch % 5 == 0:
+        if epoch == 1 or epoch == epochs or epoch % 10 == 0:
+            avg_loss = epoch_loss / len(train_dataset)
             logger.info(
-                f"[AI Train] Epoch {epoch}/{epochs} ({epoch_sec:.1f}s) | lr={current_lr:.2e} | "
-                f"train_loss={avg_loss:.6f} | val_rmse={val_rmse:.4f} Mbps | best={best_val_rmse:.4f} Mbps"
+                f"[AI Train] Epoch {epoch}/{epochs} | train_loss={avg_loss:.6f} | "
+                f"val_rmse={val_rmse:.4f} Mbps | best_val_rmse={best_val_rmse:.4f} Mbps"
             )
 
     model.load_state_dict(best_state_dict)
-    model.to(target_device)
-    test_rmse = _evaluate_model(
-        model, x_test, y_test_raw, scaler, device=target_device,
-        eval_batch_size=max(batch_size, 4096), scales=test_scales,
-    )
+    test_rmse = _evaluate_model(model, x_test, y_test_raw, scaler)
     test_std = float(np.std(y_test_raw))
     confidence_score = compute_confidence_score(test_rmse, test_std)
 
@@ -555,18 +269,12 @@ def train_model(
             "hidden_size": hidden_size,
             "num_layers": num_layers,
             "dropout": dropout,
-            "residual": bool(residual),
         },
         "data_config": {
             "feature_mode": mode,
-            "scale_mode": resolved_scale_mode,
-            "loss_fn": loss_fn,
-            "scheduler": scheduler,
-            "min_lr": float(min_lr),
             "lookback": lookback,
             "horizon_steps": horizon_steps,
             "horizon_seconds": horizon_seconds,
-            "stride": stride,
             "target_col": target_col,
         },
         "scaler": scaler.to_dict(),
@@ -578,11 +286,10 @@ def train_model(
             "val_samples": int(len(x_val_raw)),
             "test_samples": int(len(x_test_raw)),
         },
-        "history": history,
     }
     torch.save(checkpoint, save_path)
     logger.info(
-        f"[AI Train] Hoàn tất huấn luyện GRU ({mode}, {resolved_scale_mode}, residual={residual}). "
+        f"[AI Train] Hoàn tất huấn luyện GRU ({mode}). "
         f"test_rmse={test_rmse:.4f} Mbps | confidence={confidence_score} | Checkpoint: {save_path}"
     )
     return checkpoint
@@ -599,28 +306,15 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default="bw_delta",
         help="Chế độ đặc trưng đầu vào: 'bw_only' (1 feature) hoặc 'bw_delta' (2 features)",
     )
-    parser.add_argument(
-        "--scale-mode",
-        choices=SCALE_MODES,
-        default=None,
-        help="Phương pháp chuẩn hóa ('zscore' hoặc 'window_max'; mặc định tự chọn theo dataset)",
-    )
-    parser.add_argument("--min-window-scale", type=float, default=0.05, help="Ngưỡng max(Mbps) tối thiểu cho window_max")
-    parser.add_argument("--loss-fn", choices=LOSS_MODES, default="smooth_l1", help="Hàm loss huấn luyện")
-    parser.add_argument("--no-residual", action="store_true", help="Tắt skip-connection Residual Prediction")
-    parser.add_argument("--scheduler", choices=SCHEDULER_MODES, default="cosine", help="Learning rate scheduler")
-    parser.add_argument("--min-lr", type=float, default=1e-5, help="Learning rate tối thiểu cho scheduler")
     parser.add_argument("--lookback", type=int, default=10, help="Độ dài cửa sổ quan sát quá khứ")
     parser.add_argument("--horizon-steps", type=int, default=10, help="Số bước dự báo tương lai")
     parser.add_argument("--horizon-seconds", type=int, default=5, help="Tầm nhìn dự báo theo giây (metadata)")
-    parser.add_argument("--stride", type=int, default=1, help="Bước nhảy khi cắt sliding window")
     parser.add_argument("--hidden-size", type=int, default=64, help="Số hidden units của GRU")
     parser.add_argument("--num-layers", type=int, default=2, help="Số tầng GRU")
     parser.add_argument("--dropout", type=float, default=0.1, help="Tỷ lệ dropout giữa các tầng GRU")
     parser.add_argument("--epochs", type=int, default=30, help="Số epoch huấn luyện")
     parser.add_argument("--batch-size", type=int, default=32, help="Kích thước batch")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate Adam")
-    parser.add_argument("--device", default="auto", choices=("auto", "cuda", "cpu"), help="Thiết bị huấn luyện")
     parser.add_argument("--seed", type=int, default=42, help="Random seed tái lập kết quả")
     return parser
 
@@ -633,22 +327,14 @@ if __name__ == "__main__":
         target_col=args.target_col,
         save_path=args.save_path,
         feature_mode=args.feature_mode,
-        scale_mode=args.scale_mode,
-        min_window_scale=args.min_window_scale,
-        loss_fn=args.loss_fn,
-        residual=not args.no_residual,
-        scheduler=args.scheduler,
-        min_lr=args.min_lr,
         lookback=args.lookback,
         horizon_steps=args.horizon_steps,
         horizon_seconds=args.horizon_seconds,
-        stride=args.stride,
         hidden_size=args.hidden_size,
         num_layers=args.num_layers,
         dropout=args.dropout,
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,
-        device=args.device,
         seed=args.seed,
     )

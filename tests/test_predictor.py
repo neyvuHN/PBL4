@@ -16,9 +16,7 @@ import torch
 from backend_ai.ai.features import (
     FEATURE_INPUT_SIZES,
     FeatureScaler,
-    WindowMaxScaler,
     extract_feature_matrix,
-    scaler_from_dict,
 )
 from backend_ai.ai.model import GRUForecaster
 from backend_ai.ai.predictor import TrafficPredictor, PredictionService
@@ -146,137 +144,6 @@ class TestPredictionService(unittest.TestCase):
         sample = extract_feature_matrix([10.0, 12.0], "bw_delta")
         scaled = restored.transform_features(sample)
         self.assertEqual(scaled.shape, (2, 2))
-
-    def test_08_window_max_scaler_and_factory(self):
-        """Kiểm thử WindowMaxScaler: lọc scale < min_window_scale, chuẩn hóa/khôi phục và scaler_from_dict."""
-        scaler = WindowMaxScaler(min_window_scale=0.05)
-        x = np.array(
-            [
-                [[0.01, 0.0], [0.02, 0.01]],  # max=0.02 < 0.05 -> bị lọc
-                [[10.0, 0.0], [20.0, 10.0]],  # max=20.0 >= 0.05 -> giữ lại
-            ],
-            dtype=np.float32,
-        )
-        y = np.array([[0.03], [25.0]], dtype=np.float32)
-
-        x_valid, y_valid, scales = scaler.filter_valid_windows(x, y)
-        self.assertEqual(len(x_valid), 1)
-        self.assertAlmostEqual(float(scales[0]), 20.0)
-
-        x_scaled = scaler.transform_features_batch(x_valid, scales)
-        y_scaled = scaler.transform_target_batch(y_valid, scales)
-        self.assertAlmostEqual(float(x_scaled[0, 0, 0]), 0.5)
-        self.assertAlmostEqual(float(x_scaled[0, 1, 0]), 1.0)
-        self.assertAlmostEqual(float(x_scaled[0, 1, 1]), 0.5)
-        self.assertAlmostEqual(float(y_scaled[0, 0]), 1.25)
-        self.assertAlmostEqual(float(scaler.inverse_transform_target(y_scaled[0, 0], float(scales[0]))), 25.0)
-
-        restored = scaler_from_dict(scaler.to_dict())
-        self.assertIsInstance(restored, WindowMaxScaler)
-        self.assertAlmostEqual(restored.min_window_scale, 0.05)
-
-        with self.assertRaises(ValueError):
-            scaler_from_dict({"method": "unknown_method"})
-
-    def test_09_segmented_training_window_max_and_callback(self):
-        """Kiểm thử train đa đoạn (inst_id, segment_id, id_time) với window_max, SmoothL1Loss và callback."""
-        rows = []
-        # Inst 0: hai đoạn tách biệt có gap id_time (0..49 và 60..109)
-        for seg_id, t_start in ((0, 0), (1, 60)):
-            for step in range(50):
-                t = t_start + step
-                bw = 30.0 + 10.0 * np.sin(step / 4.0)
-                rows.append({"inst_id": "0", "segment_id": seg_id, "id_time": t, "bandwidth_mbps": float(bw)})
-
-        # Inst 1: dải băng thông khác (200..300 Mbps) + một đoạn nhiễu < 0.05 Mbps
-        for step in range(110):
-            bw = 0.01 if step < 20 else 220.0 + 30.0 * np.cos(step / 5.0)
-            rows.append({"inst_id": "1", "segment_id": 0, "id_time": step, "bandwidth_mbps": float(bw)})
-
-        epoch_events = []
-        with tempfile.TemporaryDirectory() as tmpdir:
-            csv_path = os.path.join(tmpdir, "segments.csv")
-            ckpt_path = os.path.join(tmpdir, "gru_seg.pt")
-            pd.DataFrame(rows).to_csv(csv_path, index=False)
-
-            ckpt = train_model(
-                data_path=csv_path,
-                save_path=ckpt_path,
-                feature_mode="bw_delta",
-                scale_mode="window_max",
-                min_window_scale=0.05,
-                loss_fn="smooth_l1",
-                lookback=5,
-                horizon_steps=1,
-                hidden_size=16,
-                num_layers=1,
-                epochs=2,
-                batch_size=16,
-                device="cpu",
-                seed=42,
-                progress_callback=epoch_events.append,
-            )
-
-            self.assertEqual(len(epoch_events), 2)
-            self.assertEqual(ckpt["data_config"]["scale_mode"], "window_max")
-            self.assertEqual(ckpt["scaler"]["method"], "window_max")
-
-            predictor = TrafficPredictor(checkpoint_path=ckpt_path)
-            self.assertEqual(predictor.scale_mode, "window_max")
-            pred_active = predictor.predict([20.0, 22.0, 25.0, 28.0, 30.0])
-            self.assertGreater(pred_active, 0.0)
-            self.assertEqual(predictor.predict([0.0, 0.0, 0.0, 0.0, 0.0]), 0.0)
-
-    def test_10_residual_gru_forecaster_math(self):
-        """Kiểm thử skip-connection residual=True trong GRUForecaster cộng đúng với bước cuối x[:, -1, 0:1]."""
-        model = GRUForecaster(input_size=2, hidden_size=8, num_layers=1, dropout=0.0, residual=True)
-        with torch.no_grad():
-            model.fc.weight.zero_()
-            model.fc.bias.zero_()
-        x = torch.tensor([[[0.2, 0.0], [0.5, 0.3], [0.8, 0.3]]], dtype=torch.float32)
-        out = model(x)
-        self.assertEqual(tuple(out.shape), (1, 1))
-        self.assertAlmostEqual(float(out.item()), 0.8, places=6)
-
-    def test_11_residual_and_lr_scheduler_training(self):
-        """Kiểm thử train với residual=True và LR scheduler ('cosine' / 'plateau') lưu & nạp đúng checkpoint."""
-        t = np.linspace(0, 10 * np.pi, 140)
-        bw_series = 30.0 + 12.0 * np.sin(t) + 0.1 * np.arange(len(t))
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            csv_path = os.path.join(tmpdir, "traffic.csv")
-            pd.DataFrame({"bandwidth_mbps": bw_series}).to_csv(csv_path, index=False)
-
-            for sched in ("cosine", "plateau"):
-                ckpt_path = os.path.join(tmpdir, f"gru_{sched}.pt")
-                ckpt = train_model(
-                    data_path=csv_path,
-                    save_path=ckpt_path,
-                    feature_mode="bw_delta",
-                    scale_mode="window_max",
-                    residual=True,
-                    scheduler=sched,
-                    min_lr=1e-5,
-                    lookback=6,
-                    horizon_steps=1,
-                    hidden_size=16,
-                    num_layers=1,
-                    epochs=4,
-                    batch_size=16,
-                    lr=1e-3,
-                    device="cpu",
-                    seed=42,
-                )
-                self.assertTrue(ckpt["model_config"]["residual"])
-                self.assertEqual(ckpt["data_config"]["scheduler"], sched)
-                self.assertIn("lr", ckpt["history"][0])
-                if sched == "cosine":
-                    self.assertLess(ckpt["history"][-1]["lr"], ckpt["history"][0]["lr"])
-
-                predictor = TrafficPredictor(checkpoint_path=ckpt_path)
-                self.assertTrue(predictor.model.residual)
-                pred = predictor.predict([25.0, 27.0, 29.0, 31.0, 33.0, 35.0])
-                self.assertGreater(pred, 0.0)
 
 
 if __name__ == "__main__":
