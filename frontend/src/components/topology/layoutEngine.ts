@@ -385,15 +385,15 @@ export function buildTopologyLayoutExportBundle(
 
 export type ImportTopologyLayoutResult =
   | {
-      ok: true;
-      nodePositions: NodePositionMap;
-      zoneCustomizations: ZoneCustomizationMap;
-      savedVersions: SavedLayoutVersion[];
-    }
+    ok: true;
+    nodePositions: NodePositionMap;
+    zoneCustomizations: ZoneCustomizationMap;
+    savedVersions: SavedLayoutVersion[];
+  }
   | {
-      ok: false;
-      error: string;
-    };
+    ok: false;
+    error: string;
+  };
 
 /**
  * Validates and imports a layout JSON bundle into browser `localStorage`.

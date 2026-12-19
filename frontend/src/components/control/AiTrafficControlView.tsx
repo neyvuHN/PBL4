@@ -5,6 +5,7 @@ import {
   AlertCircle,
   ArrowRightLeft,
   Bot,
+  GitBranch,
   Lock,
   RotateCcw,
   Sliders,
@@ -17,6 +18,7 @@ import {
   PolicyMode,
   ThemeMode,
   TopFlowInfo,
+  TopologyData,
 } from '@/types/network';
 import { TrafficChart } from '@/components/common/TrafficChart';
 
@@ -48,6 +50,7 @@ function flowToMatchFields(flow: TopFlowInfo): Record<string, unknown> {
 
 interface AiTrafficControlViewProps {
   status: NetworkStatusPayload | null;
+  topology?: TopologyData | null;
   connectionState: OperationalConnectionState;
   chartHistory: ChartSeriesPoint[];
   theme: ThemeMode;
@@ -60,6 +63,7 @@ interface AiTrafficControlViewProps {
 
 export function AiTrafficControlView({
   status,
+  topology = null,
   connectionState,
   chartHistory,
   theme,
@@ -77,6 +81,11 @@ export function AiTrafficControlView({
   const isAutoAi = status?.mode === 'AUTO_AI';
   const availablePaths = status?.available_paths ?? [];
   const topFlows = status?.top_flows ?? [];
+  const activeFlowPaths = topology?.active_flow_paths ?? [];
+  const steeredRoutesCount = activeFlowPaths.filter(
+    (fp) => fp.routing_state === 'STEERED' || fp.state === 'STEERED_PATH'
+  ).length;
+  const defaultRoutesCount = activeFlowPaths.length - steeredRoutesCount;
 
   const [selectedPathId, setSelectedPathId] = useState<string>('');
   const [matchMode, setMatchMode] = useState<'top_flow' | 'custom_tuple'>('top_flow');
@@ -412,6 +421,84 @@ export function AiTrafficControlView({
           </div>
         </section>
       </div>
+
+      {/* Per-Flow Installed Paths (from Ryu Controller /v1.0/topology/active_routes) */}
+      <section className="noc-panel rounded-2xl p-5 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-noc-text flex items-center gap-2">
+              <GitBranch className="w-4 h-4 text-noc-steered" />
+              Active Installed Routes — Host-to-Host MAC Paths ({activeFlowPaths.length})
+            </h3>
+            <p className="text-[11px] text-noc-muted mt-0.5">
+              Live forwarding rules installed per host MAC pair (showing DEFAULT vs STEERED transit paths separately from 5-tuple Heavy Flows).
+            </p>
+          </div>
+          {!isDisconnected && (
+            <div className="flex items-center gap-2 text-[11px] font-mono">
+              <span className="px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/40 text-purple-300">
+                STEERED: {steeredRoutesCount}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/40 text-blue-300">
+                DEFAULT: {defaultRoutesCount}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {isDisconnected ? (
+          <p className="noc-card rounded-xl p-3 text-xs text-noc-muted">
+            Unavailable while backend is disconnected.
+          </p>
+        ) : activeFlowPaths.length === 0 ? (
+          <p className="noc-card rounded-xl p-3 text-xs text-noc-muted">
+            Network idle — zero active OpenFlow forwarding routes reported in `topology.active_flow_paths`.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 max-h-[300px] overflow-y-auto pr-1">
+            {activeFlowPaths.map((fp, idx) => {
+              const isSteered =
+                fp.routing_state === 'STEERED' || fp.state === 'STEERED_PATH';
+              const hopChain =
+                fp.path_nodes && fp.path_nodes.length > 0
+                  ? fp.path_nodes.join(' → ')
+                  : fp.links.map((lk) => lk.from).concat(fp.links[fp.links.length - 1]?.to ?? '').filter(Boolean).join(' → ');
+
+              return (
+                <div
+                  key={`${fp.flow_id}-${idx}`}
+                  className="noc-card rounded-xl p-3 text-xs flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-semibold text-noc-text truncate">
+                      {fp.source} → {fp.target}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {fp.active_path_id && (
+                        <span className="px-2 py-0.5 text-[10px] font-mono rounded-full bg-noc-elevated border border-noc-border text-noc-secondary">
+                          Path #{fp.active_path_id}
+                        </span>
+                      )}
+                      <span
+                        className={`px-2 py-0.5 text-[10px] font-bold rounded-full border ${
+                          isSteered
+                            ? 'bg-purple-500/20 border-purple-500/40 text-purple-300'
+                            : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+                        }`}
+                      >
+                        {isSteered ? 'STEERED' : 'DEFAULT'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="font-mono text-[11px] text-noc-muted break-all">
+                    {hopChain || 'No switch hops recorded'}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
