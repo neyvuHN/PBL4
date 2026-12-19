@@ -301,6 +301,8 @@ class TelemetryService:
                             self._state["active_path_id"] = "IDLE"
                             self._state["routing_state"] = "IDLE"
                             self._state["bottleneck_dpid"] = None
+                            self._state["latency_ms"] = None
+                            self._state["packet_loss"] = None
                     else:
                         if self._state.get("active_path_id") in (None, "IDLE"):
                             self._state["active_path_id"] = default_path_id

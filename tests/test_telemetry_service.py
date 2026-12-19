@@ -100,6 +100,8 @@ class TestTelemetryService(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot["current_bandwidth"], 0.0)
         self.assertEqual(snapshot["active_path_id"], "IDLE")
         self.assertEqual(snapshot["routing_state"], "IDLE")
+        self.assertIsNone(snapshot["latency_ms"])
+        self.assertIsNone(snapshot["packet_loss"])
 
     async def test_05_disconnect_zero_stale_metrics(self):
         """Khi Controller ngắt kết nối: Triệt tiêu dữ liệu đọng (Zero Stale Data), trả None cho latency/loss."""

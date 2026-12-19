@@ -1,0 +1,212 @@
+import { describe, expect, it } from 'vitest';
+import {
+  MAX_CHART_POINTS,
+  MAX_EVENT_LOGS,
+  appendChartSample,
+  appendLogEntries,
+  buildMatchFieldsFrom5Tuple,
+  deriveConnectionState,
+  freezeChartOnDisconnect,
+  normalizePortEventsToLogs,
+  normalizeWarningsToLogs,
+} from '@/hooks/useNocTelemetry';
+import { ChartSeriesPoint, NetworkStatusPayload, TopologyData, UnifiedEventLogEntry } from '@/types/network';
+
+function createStatus(overrides: Partial<NetworkStatusPayload> = {}): NetworkStatusPayload {
+  return {
+    status: 'online',
+    is_controller_connected: true,
+    active_switches: 4,
+    has_ai_checkpoint: true,
+    current_bandwidth: 12.5,
+    predicted_bandwidth: 15.0,
+    latency_ms: 4.2,
+    packet_loss: 0.0,
+    active_path_id: 'path-a',
+    routing_state: 'DEFAULT',
+    available_paths: [],
+    active_path_capacity_mbps: 50,
+    mode: 'AUTO_AI',
+    surge_active: false,
+    surge_threshold_ratio: 0.7,
+    surge_threshold_mbps: 35,
+    top_flows: [],
+    port_events: [],
+    active_probe_links: {},
+    ...overrides,
+  };
+}
+
+function createEmptyTopology(overrides: Partial<TopologyData> = {}): TopologyData {
+  return {
+    timestamp: 1000,
+    is_live_connected: true,
+    zones: [],
+    warnings: [],
+    nodes: [],
+    links: [],
+    active_flow_paths: [],
+    ...overrides,
+  };
+}
+
+describe('useNocTelemetry state helpers (T009)', () => {
+  it('derives all 5 operational connection states accurately', () => {
+    expect(
+      deriveConnectionState({
+        configError: 'Missing NEXT_PUBLIC_API_URL',
+        isBackendOnline: true,
+        status: createStatus(),
+        topology: createEmptyTopology(),
+      })
+    ).toBe('BACKEND_CONFIG_ERROR');
+
+    expect(
+      deriveConnectionState({
+        configError: null,
+        isBackendOnline: false,
+        status: null,
+        topology: null,
+      })
+    ).toBe('BACKEND_OFFLINE');
+
+    expect(
+      deriveConnectionState({
+        configError: null,
+        isBackendOnline: true,
+        status: createStatus({ is_controller_connected: false, active_switches: 0 }),
+        topology: createEmptyTopology({ is_live_connected: false }),
+      })
+    ).toBe('CONTROLLER_OFFLINE');
+
+    expect(
+      deriveConnectionState({
+        configError: null,
+        isBackendOnline: true,
+        status: createStatus({
+          routing_state: 'IDLE',
+          current_bandwidth: 0,
+          top_flows: [],
+          latency_ms: null,
+          packet_loss: null,
+        }),
+        topology: createEmptyTopology({
+          active_flow_paths: [
+            {
+              flow_id: 'stale_rule',
+              source: 'ep-a',
+              target: 'ep-b',
+              links: [{ from: 'ep-a', to: 'sw-1' }],
+            },
+          ],
+          links: [],
+        }),
+      })
+    ).toBe('LIVE_IDLE');
+
+    expect(
+      deriveConnectionState({
+        configError: null,
+        isBackendOnline: true,
+        status: createStatus({ routing_state: 'DEFAULT', current_bandwidth: 22.4 }),
+        topology: createEmptyTopology(),
+      })
+    ).toBe('LIVE_ACTIVE');
+  });
+
+  it('freezes existing chart history with a single disconnection marker on backend loss', () => {
+    let history: ChartSeriesPoint[] = [];
+    for (let i = 0; i < MAX_CHART_POINTS + 10; i++) {
+      history = appendChartSample(
+        history,
+        createStatus({ current_bandwidth: i, predicted_bandwidth: i + 2 }),
+        1700000000000 + i * 500
+      );
+    }
+    expect(history).toHaveLength(MAX_CHART_POINTS);
+
+    const frozen = freezeChartOnDisconnect(history, 1700000100000);
+    expect(frozen).toHaveLength(MAX_CHART_POINTS);
+    const last = frozen[frozen.length - 1];
+    expect(last.isDisconnectionMarker).toBe(true);
+    expect(last.actualBandwidth).toBeNull();
+    expect(last.predictedBandwidth).toBeNull();
+    expect(last.thresholdMbps).toBeNull();
+
+    // Repeated disconnect transitions do not append duplicate markers
+    const frozenAgain = freezeChartOnDisconnect(frozen, 1700000105000);
+    expect(frozenAgain).toEqual(frozen);
+
+    // Empty history stays empty without fabricating dummy zero waves
+    expect(freezeChartOnDisconnect([], 1700000105000)).toEqual([]);
+
+    // IDLE snapshot omits fake 0.0 threshold line by storing null thresholdMbps
+    const idleChart = appendChartSample(
+      [],
+      createStatus({ routing_state: 'IDLE', active_path_id: 'IDLE', surge_threshold_mbps: 0 }),
+      1700000200000
+    );
+    expect(idleChart[0].thresholdMbps).toBeNull();
+  });
+
+  it('deduplicates port_events and topology warnings and caps event log at 100 entries', () => {
+    const seenPorts = new Set<string>();
+    const portEvents = [
+      {
+        timestamp: 1700000001,
+        dpid: 12,
+        port_no: 3,
+        port_name: 'sw-a-eth3',
+        reason: 'MODIFY',
+        status: 'DOWN',
+        link_down: true,
+      },
+    ];
+    const firstPass = normalizePortEventsToLogs(portEvents, seenPorts);
+    const secondPass = normalizePortEventsToLogs(portEvents, seenPorts);
+    expect(firstPass).toHaveLength(1);
+    expect(firstPass[0].category).toBe('PORT');
+    expect(secondPass).toHaveLength(0);
+
+    const seenWarnings = new Set<string>();
+    const warnFirst = normalizeWarningsToLogs(['Switch 0x10 unconfigured', 'Switch 0x10 unconfigured'], seenWarnings);
+    expect(warnFirst).toHaveLength(1);
+    expect(warnFirst[0].category).toBe('WARNING');
+
+    const bulk: UnifiedEventLogEntry[] = Array.from({ length: MAX_EVENT_LOGS + 25 }, (_, i) => ({
+      id: `id-${i}`,
+      timestamp: '00:00:00',
+      category: 'CONTROL',
+      source: 'USER_ACTION',
+      title: `Action ${i}`,
+    }));
+    const capped = appendLogEntries([], bulk);
+    expect(capped).toHaveLength(MAX_EVENT_LOGS);
+  });
+
+  it('validates custom 5-tuple input cleanly for IDLE manual pre-install', () => {
+    expect(
+      buildMatchFieldsFrom5Tuple({
+        ipv4_src: '10.0.1.10',
+        ipv4_dst: '10.0.2.20',
+        ip_proto: 6,
+        dst_port: 5201,
+      })
+    ).toEqual({
+      eth_type: 0x0800,
+      ipv4_src: '10.0.1.10',
+      ipv4_dst: '10.0.2.20',
+      ip_proto: 6,
+      tcp_dst: 5201,
+    });
+
+    expect(() =>
+      buildMatchFieldsFrom5Tuple({
+        ipv4_src: '999.0.0.1',
+        ipv4_dst: '10.0.2.20',
+        ip_proto: 17,
+        dst_port: 5001,
+      })
+    ).toThrow(/Invalid source IPv4/);
+  });
+});

@@ -19,10 +19,10 @@
 
 **Purpose**: Install graph & test dependencies, enforce fail-fast environment config, and establish Dark/Light theme tokens
 
-- [ ] T001 Install `@xyflow/react`, `vitest`, `@vitejs/plugin-react`, `@testing-library/react`, `@testing-library/jest-dom`, and `jsdom` and add `"test": "vitest run"` script in `frontend/package.json`
-- [ ] T002 [P] Create Vitest configuration with `@/` path alias and `jsdom` test environment in `frontend/vitest.config.ts`
-- [ ] T003 [P] Verify `frontend/.env.example`, `frontend/.env.local`, and fail-fast environment getters (`getBackendUrl`, `getPublicApiUrl`, `getPublicWsUrl` throwing explicit `Error` when unset) in `frontend/src/lib/config.ts`
-- [ ] T004 [P] Configure Tailwind `darkMode: 'class'` and semantic CSS custom properties for Dark Mode (default) and Light Mode without `!important` overrides in `frontend/tailwind.config.js` and `frontend/src/app/globals.css`
+- [X] T001 Install `@xyflow/react`, `vitest`, `@vitejs/plugin-react`, `@testing-library/react`, `@testing-library/jest-dom`, and `jsdom` and add `"test": "vitest run"` script in `frontend/package.json`
+- [X] T002 [P] Create Vitest configuration with `@/` path alias and `jsdom` test environment in `frontend/vitest.config.ts`
+- [X] T003 [P] Verify `frontend/.env.example`, `frontend/.env.local`, and fail-fast environment getters (`getBackendUrl`, `getPublicApiUrl`, `getPublicWsUrl` throwing explicit `Error` when unset) in `frontend/src/lib/config.ts`
+- [X] T004 [P] Configure Tailwind `darkMode: 'class'` and semantic CSS custom properties for Dark Mode (default) and Light Mode without `!important` overrides in `frontend/tailwind.config.js` and `frontend/src/app/globals.css`
 
 ---
 
@@ -32,11 +32,11 @@
 
 **⚠️ CRITICAL**: No user story implementation can begin until this phase is complete
 
-- [ ] T005 Extend TypeScript domain contracts and UI view models (`TopologyNode`, `TopologyLink`, `ActiveFlowPath`, `PathInfo`, `NetworkStatusPayload`, `PortStatusEvent`, `LinkProbeMetric`, `ChartSeriesPoint`, `UnifiedEventLogEntry` with `category: 'CONTROL' | 'PORT' | 'WARNING' | 'ERROR'`, `OperationalConnectionState`, `Custom5TupleMatch`, `NodePositionMap`) in `frontend/src/types/network.ts`
-- [ ] T006 [P] Upgrade REST + WebSocket client (`getStatus`, `getTopology`, `getPortEvents`, `getProbeMetrics`, `sendControl` surfacing HTTP `400`/`500`/`503` detail, and `connectTelemetrySocket` for `WS /ws/telemetry` with `"ping"`/`"pong"` heartbeat and bounded `1s -> 2s -> 5s` reconnect) in `frontend/src/services/networkService.ts`
-- [ ] T007 [P] Verify stateless Next.js proxy route handlers returning exact `400`/`500`/`503` statuses without silent fallbacks in `frontend/src/app/api/network/route.ts` and `frontend/src/app/api/network/topology/route.ts`
-- [ ] T008 Implement central NOC state hook `useNocTelemetry` managing the 5-state connection machine (`BACKEND_CONFIG_ERROR`, `BACKEND_OFFLINE`, `CONTROLLER_OFFLINE`, `LIVE_IDLE`, `LIVE_ACTIVE`), `120`-point `ChartSeriesPoint` buffer (freezing with `isDisconnectionMarker: true` on `BACKEND_OFFLINE`), `2s` topology polling, and `100`-entry deduplicated `UnifiedEventLogEntry` timeline (merging `port_events`, `topology.warnings`, and control actions/errors with Clear support) in `frontend/src/hooks/useNocTelemetry.ts`
-- [ ] T009 Write unit tests (depends on `T008`) for 5-state connection transitions, chart freeze-on-disconnect marker, empty-state handling (`null` metrics/top_flows), and event deduplication in `frontend/src/__tests__/telemetryStore.test.ts`
+- [X] T005 Extend TypeScript domain contracts and UI view models (`TopologyNode`, `TopologyLink`, `ActiveFlowPath`, `PathInfo`, `NetworkStatusPayload`, `PortStatusEvent`, `LinkProbeMetric`, `ChartSeriesPoint`, `UnifiedEventLogEntry` with `category: 'CONTROL' | 'PORT' | 'WARNING' | 'ERROR'`, `OperationalConnectionState`, `Custom5TupleMatch`, `NodePositionMap`) in `frontend/src/types/network.ts`
+- [X] T006 [P] Upgrade REST + WebSocket client (`getStatus`, `getTopology`, `getPortEvents`, `getProbeMetrics`, `sendControl` surfacing HTTP `400`/`500`/`503` detail, and `connectTelemetrySocket` for `WS /ws/telemetry` with `"ping"`/`"pong"` heartbeat and bounded `1s -> 2s -> 5s` reconnect) in `frontend/src/services/networkService.ts`
+- [X] T007 [P] Verify stateless Next.js proxy route handlers returning exact `400`/`500`/`503` statuses without silent fallbacks in `frontend/src/app/api/network/route.ts` and `frontend/src/app/api/network/topology/route.ts`
+- [X] T008 Implement central NOC state hook `useNocTelemetry` managing the 5-state connection machine (`BACKEND_CONFIG_ERROR`, `BACKEND_OFFLINE`, `CONTROLLER_OFFLINE`, `LIVE_IDLE`, `LIVE_ACTIVE`), `120`-point `ChartSeriesPoint` buffer (freezing with `isDisconnectionMarker: true` on `BACKEND_OFFLINE`), `2s` topology polling, and `100`-entry deduplicated `UnifiedEventLogEntry` timeline (merging `port_events`, `topology.warnings`, and control actions/errors with Clear support) in `frontend/src/hooks/useNocTelemetry.ts`
+- [X] T009 Write unit tests (depends on `T008`) for 5-state connection transitions, chart freeze-on-disconnect marker, empty-state handling (`null` metrics/top_flows), and event deduplication in `frontend/src/__tests__/telemetryStore.test.ts`
 
 **Checkpoint**: Foundation ready — user story phases can proceed in priority order or parallel by team
 
@@ -50,17 +50,17 @@
 
 ### Tests for User Story 1
 
-- [ ] T010 [P] [US1] Write unit tests for Zone & Tier topology-agnostic layout across diverse topology fixtures (Leaf-Spine, Ring/Mesh, and a large synthetic graph with `>= 35` nodes and `>= 50` links verifying zero coordinate overlap for `SC-003`/`SC-004`), `localStorage` layout persistence/reset keyed by `pbl4_topo_layout_v1_<fingerprint>`, parallel undirected link offset calculation, and node incident-link filtering (`source === node.id || target === node.id`) in `frontend/src/__tests__/layoutEngine.test.ts`
+- [X] T010 [P] [US1] Write unit tests for Zone & Tier topology-agnostic layout across diverse topology fixtures (Leaf-Spine, Ring/Mesh, and a large synthetic graph with `>= 35` nodes and `>= 50` links verifying zero coordinate overlap for `SC-003`/`SC-004`), `localStorage` layout persistence/reset keyed by `pbl4_topo_layout_v1_<fingerprint>`, parallel undirected link offset calculation, and node incident-link filtering (`source === node.id || target === node.id`) in `frontend/src/__tests__/layoutEngine.test.ts`
 
 ### Implementation for User Story 1
 
-- [ ] T011 [P] [US1] Create deterministic `node.type` to `lucide-react` icon mapping and Principle II OpenFlow forwarding switch capability disclosure metadata (`firewall`, `lb`) in `frontend/src/components/topology/deviceIcons.ts`
-- [ ] T012 [P] [US1] Implement topology-agnostic Zone & Tier auto-layout (`computeZoneTierLayout`), topology fingerprint helper, `localStorage` save/load/reset helpers, and parallel physical link Bezier curve offset grouping (`groupParallelLinks`) in `frontend/src/components/topology/layoutEngine.ts`
-- [ ] T013 [P] [US1] Build custom React Flow `DeviceNode` component rendering rounded-box card (`#0f172a` dark / crisp light token), centered `node.type` icon, upper-right corner status dot, border strictly reflecting `Online` (green), `Offline` (red), or `Unconfigured` (dashed amber), and device label below (never changing node color on congestion) in `frontend/src/components/topology/DeviceNode.tsx`
-- [ ] T014 [P] [US1] Build custom React Flow `TrafficEdge` SVG component rendering symmetric curved parallel links, styling strictly by `discovery_status === 'DOWN'`, `is_unconfigured`/`FALLBACK_DEFAULT`, authoritative `link.is_congested`, and `active_flow_paths` `highlight_color`, with `<animateMotion>` packet particles active strictly when `current_traffic_mbps > 0` or flow is active with traffic `> 0` (static when `IDLE` or `DOWN`) in `frontend/src/components/topology/TrafficEdge.tsx`
-- [ ] T015 [P] [US1] Build `NodeInspectorDrawer` component displaying selected node attributes (`id`, `dpid`, `ip`, `mac`, `zone`), Principle II capability disclosure for `firewall`/`lb`, **Peak Port Load** (`load_percent` labeled as highest incident port load for reference), and full incident links table (`source === node.id || target === node.id`) with capacity, measured traffic, `%` load, RTT, loss, and `is_congested`/`DOWN` state in `frontend/src/components/topology/NodeInspectorDrawer.tsx`
-- [ ] T016 [US1] Build interactive `@xyflow/react` container `TopologyMap` integrating `DeviceNode`, `TrafficEdge`, zone header overlays, `Zoom In` / `Zoom Out` / `Fit View` / `Reset Layout` controls, hover tooltip, compact Legend, explicit empty/disconnected states, and `NodeInspectorDrawer` on node click in `frontend/src/components/topology/TopologyMap.tsx`
-- [ ] T017 [US1] Delete superseded legacy 2D Canvas topology files (`frontend/src/components/TopologyCanvas.tsx`, `frontend/src/components/topology/canvasRenderer.ts`, `frontend/src/components/topology/NodeTooltip.tsx`, `frontend/src/components/topology/TopologyLegend.tsx`, `frontend/src/components/topology/types.ts`) after `TopologyMap` integration per Principle XII
+- [X] T011 [P] [US1] Create deterministic `node.type` to `lucide-react` icon mapping and Principle II OpenFlow forwarding switch capability disclosure metadata (`firewall`, `lb`) in `frontend/src/components/topology/deviceIcons.ts`
+- [X] T012 [P] [US1] Implement topology-agnostic Zone & Tier auto-layout (`computeZoneTierLayout`), topology fingerprint helper, `localStorage` save/load/reset helpers, and parallel physical link Bezier curve offset grouping (`groupParallelLinks`) in `frontend/src/components/topology/layoutEngine.ts`
+- [X] T013 [P] [US1] Build custom React Flow `DeviceNode` component rendering rounded-box card (`#0f172a` dark / crisp light token), centered `node.type` icon, upper-right corner status dot, border strictly reflecting `Online` (green), `Offline` (red), or `Unconfigured` (dashed amber), and device label below (never changing node color on congestion) in `frontend/src/components/topology/DeviceNode.tsx`
+- [X] T014 [P] [US1] Build custom React Flow `TrafficEdge` SVG component rendering symmetric curved parallel links, styling strictly by `discovery_status === 'DOWN'`, `is_unconfigured`/`FALLBACK_DEFAULT`, authoritative `link.is_congested`, and `active_flow_paths` `highlight_color`, with `<animateMotion>` packet particles active strictly when `current_traffic_mbps > 0` or flow is active with traffic `> 0` (static when `IDLE` or `DOWN`) in `frontend/src/components/topology/TrafficEdge.tsx`
+- [X] T015 [P] [US1] Build `NodeInspectorDrawer` component displaying selected node attributes (`id`, `dpid`, `ip`, `mac`, `zone`), Principle II capability disclosure for `firewall`/`lb`, **Peak Port Load** (`load_percent` labeled as highest incident port load for reference), and full incident links table (`source === node.id || target === node.id`) with capacity, measured traffic, `%` load, RTT, loss, and `is_congested`/`DOWN` state in `frontend/src/components/topology/NodeInspectorDrawer.tsx`
+- [X] T016 [US1] Build interactive `@xyflow/react` container `TopologyMap` integrating `DeviceNode`, `TrafficEdge`, zone header overlays, `Zoom In` / `Zoom Out` / `Fit View` / `Reset Layout` controls, hover tooltip, compact Legend, explicit empty/disconnected states, and `NodeInspectorDrawer` on node click in `frontend/src/components/topology/TopologyMap.tsx`
+- [X] T017 [US1] Delete superseded legacy 2D Canvas topology files (`frontend/src/components/TopologyCanvas.tsx`, `frontend/src/components/topology/canvasRenderer.ts`, `frontend/src/components/topology/NodeTooltip.tsx`, `frontend/src/components/topology/TopologyLegend.tsx`, `frontend/src/components/topology/types.ts`) after `TopologyMap` integration per Principle XII
 
 **Checkpoint**: User Story 1 (`TopologyMap` MVP) is independently functional and testable
 
@@ -72,9 +72,9 @@
 
 **Independent Test**: Toggle Backend and Ryu Controller off/on while observing `StatusBanner`, `MetricsCards`, and `TrafficChart`—verifying explicit offline banners, `'N/A'` placeholders, zero fabricated waves, and chart freeze marker on mid-session disconnect
 
-- [ ] T018 [P] [US2] Build `StatusBanner` displaying explicit alerts for `BACKEND_CONFIG_ERROR`, `BACKEND_OFFLINE`, `CONTROLLER_OFFLINE`, and `topology.warnings[]` in `frontend/src/components/layout/StatusBanner.tsx`
-- [ ] T019 [P] [US2] Rebuild `MetricsCards` displaying `current_bandwidth`, `predicted_bandwidth` (T+5s) with `has_ai_checkpoint` state, and `latency_ms` / `packet_loss` showing `'N/A'` when null or disconnected (zero hardcoded packet-loss/confidence values) in `frontend/src/components/common/MetricsCards.tsx`
-- [ ] T020 [P] [US2] Rebuild `TrafficChart` plotting `actualBandwidth`, `predictedBandwidth`, and `thresholdMbps` from `ChartSeriesPoint[]` with Chart.js Theme-aware styling and visual disconnection freeze marker when `isDisconnectionMarker` is true in `frontend/src/components/common/TrafficChart.tsx`
+- [X] T018 [P] [US2] Build `StatusBanner` displaying explicit alerts for `BACKEND_CONFIG_ERROR`, `BACKEND_OFFLINE`, `CONTROLLER_OFFLINE`, and `topology.warnings[]` in `frontend/src/components/layout/StatusBanner.tsx`
+- [X] T019 [P] [US2] Rebuild `MetricsCards` displaying `current_bandwidth`, `predicted_bandwidth` (T+5s) with `has_ai_checkpoint` state, and `latency_ms` / `packet_loss` showing `'N/A'` when null or disconnected (zero hardcoded packet-loss/confidence values) in `frontend/src/components/common/MetricsCards.tsx`
+- [X] T020 [P] [US2] Rebuild `TrafficChart` plotting `actualBandwidth`, `predictedBandwidth`, and `thresholdMbps` from `ChartSeriesPoint[]` with Chart.js Theme-aware styling and visual disconnection freeze marker when `isDisconnectionMarker` is true in `frontend/src/components/common/TrafficChart.tsx`
 
 **Checkpoint**: User Stories 1 & 2 deliver truthful live monitoring and topology visualization
 
@@ -88,13 +88,13 @@
 
 ### Tests for User Story 3
 
-- [ ] T021 [P] [US3] Write unit tests for `AUTO_AI` lockout of manual `REROUTE`/`RESTORE`, `Custom5TupleMatch` IPv4/port validation & `match_fields` serialization, and explicit HTTP `400` error logging in `frontend/src/__tests__/trafficControl.test.ts`
+- [X] T021 [P] [US3] Write unit tests for `AUTO_AI` lockout of manual `REROUTE`/`RESTORE`, `Custom5TupleMatch` IPv4/port validation & `match_fields` serialization, and explicit HTTP `400` error logging in `frontend/src/__tests__/trafficControl.test.ts`
 
 ### Implementation for User Story 3
 
-- [ ] T022 [P] [US3] Build `AiTrafficControlView` (depends on `T020` `TrafficChart`) displaying AI checkpoint readiness, forecast chart, `AUTO_AI` / `MANUAL` mode toggle, dynamic `available_paths` selector (`PathInfo[]` with capacity/delay/OSPF cost, zero `PRIMARY`/`BACKUP` strings), `top_flows` selector + toggleable `Custom5TupleMatch` form for `IDLE` pre-install, and `REROUTE` / `RESTORE` buttons (disabled with explicit English prompt `"Switch to MANUAL mode to perform manual steering."` when `mode === 'AUTO_AI'`) in `frontend/src/components/control/AiTrafficControlView.tsx`
-- [ ] T023 [P] [US3] Rebuild `SettingsModal` in `frontend/src/components/common/SettingsModal.tsx` to configure `surge_threshold_ratio` within `[0.1, 1.0]` (`10%–100%`), disable saving when disconnected, and display backend HTTP `400` validation rejections
-- [ ] T024 [US3] Wire `setMode`, `rerouteFlow`, `restoreDefault`, and `setThresholdRatio` actions in `frontend/src/hooks/useNocTelemetry.ts` (extending `T008` sequentially) to append `CONTROL`/`ERROR` entries to `UnifiedEventLogEntry[]` and immediately trigger topology/status sync
+- [X] T022 [P] [US3] Build `AiTrafficControlView` (depends on `T020` `TrafficChart`) displaying AI checkpoint readiness, forecast chart, `AUTO_AI` / `MANUAL` mode toggle, dynamic `available_paths` selector (`PathInfo[]` with capacity/delay/OSPF cost, zero `PRIMARY`/`BACKUP` strings), `top_flows` selector + toggleable `Custom5TupleMatch` form for `IDLE` pre-install, and `REROUTE` / `RESTORE` buttons (disabled with explicit English prompt `"Switch to MANUAL mode to perform manual steering."` when `mode === 'AUTO_AI'`) in `frontend/src/components/control/AiTrafficControlView.tsx`
+- [X] T023 [P] [US3] Rebuild `SettingsModal` in `frontend/src/components/common/SettingsModal.tsx` to configure `surge_threshold_ratio` within `[0.1, 1.0]` (`10%–100%`), disable saving when disconnected, and display backend HTTP `400` validation rejections
+- [X] T024 [US3] Wire `setMode`, `rerouteFlow`, `restoreDefault`, and `setThresholdRatio` actions in `frontend/src/hooks/useNocTelemetry.ts` (extending `T008` sequentially) to append `CONTROL`/`ERROR` entries to `UnifiedEventLogEntry[]` and immediately trigger topology/status sync
 
 **Checkpoint**: User Story 3 enables full topology-agnostic manual & AI traffic steering
 
@@ -106,9 +106,9 @@
 
 **Independent Test**: Search/filter discovered devices by name/IP/MAC/DPID/zone, inspect Peak Port Load and link RTT/loss metrics, verify `port_events` and warnings populate the unified Event Console with category filters and Clear action
 
-- [ ] T025 [P] [US4] Build `DevicesDiagnosticsView` with searchable & zone-filterable discovered Devices table (showing `Peak Port Load` and Principle II forwarding disclosure for `firewall`/`lb`), Physical Links table (`capacity`, `current_traffic_mbps`, `rtt_ms`, `loss_pct` from `active_probe_links`, `is_congested`, `discovery_status`), and `OFPT_PORT_STATUS` events list in `frontend/src/components/diagnostics/DevicesDiagnosticsView.tsx`
-- [ ] T026 [P] [US4] Rebuild `EventConsole` displaying the `100`-entry `UnifiedEventLogEntry` timeline with category filter (`ALL`, `CONTROL`, `PORT`, `WARNING`, `ERROR`), text filter, and Clear button in `frontend/src/components/common/EventConsole.tsx`
-- [ ] T027 [US4] Delete superseded legacy UI view files (`frontend/src/components/AiPredictionView.tsx`, `frontend/src/components/DeviceHeatmap.tsx`, `frontend/src/components/DeviceInventoryView.tsx`, `frontend/src/components/TrafficEngineeringView.tsx`, `frontend/src/components/MetricsCards.tsx`, `frontend/src/components/TrafficChart.tsx`, `frontend/src/components/EventConsole.tsx`, `frontend/src/components/SettingsModal.tsx`, `frontend/src/components/Header.tsx`) once replaced in new subdirectories per Principle XII
+- [X] T025 [P] [US4] Build `DevicesDiagnosticsView` with searchable & zone-filterable discovered Devices table (showing `Peak Port Load` and Principle II forwarding disclosure for `firewall`/`lb`), Physical Links table (`capacity`, `current_traffic_mbps`, `rtt_ms`, `loss_pct` from `active_probe_links`, `is_congested`, `discovery_status`), and `OFPT_PORT_STATUS` events list in `frontend/src/components/diagnostics/DevicesDiagnosticsView.tsx`
+- [X] T026 [P] [US4] Rebuild `EventConsole` displaying the `100`-entry `UnifiedEventLogEntry` timeline with category filter (`ALL`, `CONTROL`, `PORT`, `WARNING`, `ERROR`), text filter, and Clear button in `frontend/src/components/common/EventConsole.tsx`
+- [X] T027 [US4] Delete superseded legacy UI view files (`frontend/src/components/AiPredictionView.tsx`, `frontend/src/components/DeviceHeatmap.tsx`, `frontend/src/components/DeviceInventoryView.tsx`, `frontend/src/components/TrafficEngineeringView.tsx`, `frontend/src/components/MetricsCards.tsx`, `frontend/src/components/TrafficChart.tsx`, `frontend/src/components/EventConsole.tsx`, `frontend/src/components/SettingsModal.tsx`, `frontend/src/components/Header.tsx`) once replaced in new subdirectories per Principle XII
 
 **Checkpoint**: User Story 4 completes full inventory, active probing, and audit console diagnostics
 
@@ -120,9 +120,9 @@
 
 **Independent Test**: Switch across all 4 tabs, open `Settings`, toggle Dark/Light mode (`pbl4_theme`), and confirm zero broken links, zero dead tabs, and consistent high contrast
 
-- [ ] T028 [P] [US5] Build `TopNavBar` with 4 primary navigation tabs (`Dashboard`, `Topology Map`, `AI & Traffic Control`, `Devices & Diagnostics`), live connectivity badge, `AUTO_AI`/`MANUAL` & `routing_state` pills, Dark/Light theme switcher, and `Settings` trigger in `frontend/src/components/layout/TopNavBar.tsx`
-- [ ] T029 [US5] Assemble the 4-view NOC application shell (`Dashboard` combining `MetricsCards` + `TopologyMap` + `TrafficChart` + `EventConsole`; dedicated `Topology Map`; `AI & Traffic Control`; `Devices & Diagnostics`; and `SettingsModal`) in `frontend/src/app/page.tsx` and update root metadata in `frontend/src/app/layout.tsx`
-- [ ] T030 [US5] Refine Dark & Light theme contrast tokens and React Flow control/minimap styling in `frontend/src/app/globals.css` (extending `T004` sequentially)
+- [X] T028 [P] [US5] Build left-sidebar navigation `TopNavBar` with 4 primary workspace tabs (`Dashboard`, `Topology Map`, `AI & Traffic Control`, `Devices & Diagnostics`), live connectivity badge, `AUTO_AI`/`MANUAL` & `routing_state` pills, Dark/Light theme switcher, and `Settings` trigger in `frontend/src/components/layout/TopNavBar.tsx`
+- [X] T029 [US5] Assemble the uncluttered 4-view NOC shell (Sidebar + `Dashboard` with `MetricsCards` + Topology summary + `TrafficChart` + `EventConsole`; dedicated full-viewport `Topology Map`; `AI & Traffic Control`; `Devices & Diagnostics`; and `SettingsModal`) in `frontend/src/app/page.tsx` and update root metadata in `frontend/src/app/layout.tsx`
+- [X] T030 [US5] Refine Dark & Light theme contrast tokens and React Flow control/minimap styling in `frontend/src/app/globals.css` (extending `T004` sequentially)
 
 **Checkpoint**: All 5 user stories are integrated into the cohesive 4-view Web NOC application
 
@@ -132,10 +132,10 @@
 
 **Purpose**: Verify Constitutional compliance, static type/lint/test/build checks, and end-to-end scenario truthfulness
 
-- [ ] T031 [P] Run full `frontend/src/` compliance scan verifying zero hardcoded topologies/IDs, zero `'s'`-prefix parsing, zero `PRIMARY`/`BACKUP`, zero silent catches, and zero dead files (Principles VIII–XIII)
-- [ ] T032 Run `cd frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` and fix any issues until all checks pass cleanly
+- [X] T031 [P] Run full `frontend/src/` compliance scan verifying zero hardcoded topologies/IDs, zero `'s'`-prefix parsing, zero `PRIMARY`/`BACKUP`, zero silent catches, and zero dead files (Principles VIII–XIII)
+- [X] T032 Run `cd frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` and fix any issues until all checks pass cleanly
 - [ ] T033 Execute live verification Scenarios A, B, C, and D documented in `specs/001-noc-frontend-rebuild/quickstart.md` against FastAPI + Ryu + Mininet, and confirm smooth interactive pan/zoom/drag under a `>= 35`-node / `>= 50`-link topology (`SC-003`)
-- [ ] T034 [P] Update remediation status note in `docs/TH lỗi hard_FRONTEND WEB NOC (PRESENTATION LAYER).md` referencing the completed clean frontend rebuild
+- [X] T034 [P] Update remediation status note in `docs/TH lỗi hard_FRONTEND WEB NOC (PRESENTATION LAYER).md` referencing the completed clean frontend rebuild
 
 ---
 

@@ -2,284 +2,117 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --background: #080d1a;
-  --foreground: #f3f4f6;
+:root,
+html.dark {
+  color-scheme: dark;
+  --noc-canvas: #070b14;
+  --noc-surface: #0b1120;
+  --noc-panel: #0f172a;
+  --noc-elevated: #1e293b;
+  --noc-node: #0f172a;
+  --noc-input: #0b1120;
+  --noc-text-primary: #f1f5f9;
+  --noc-text-secondary: #cbd5e1;
+  --noc-text-muted: #94a3b8;
+  --noc-border-subtle: rgba(148, 163, 184, 0.16);
+  --noc-border-strong: rgba(148, 163, 184, 0.32);
+  --noc-accent: #3b82f6;
+  --noc-online: #10b981;
+  --noc-offline: #ef4444;
+  --noc-warn: #f59e0b;
+  --noc-steered: #a855f7;
+  --noc-grid-dot: rgba(148, 163, 184, 0.22);
+  --noc-edge-idle: #475569;
 }
 
-.light,
-html.light,
-body.light {
-  --background: #f1f5f9;
-  --foreground: #0f172a;
-  background-color: #f1f5f9 !important;
-  color: #0f172a !important;
-}
-
-html.dark,
-body.dark {
-  background-color: #080d1a !important;
-  color: #f3f4f6 !important;
+html.light {
+  color-scheme: light;
+  --noc-canvas: #f1f5f9;
+  --noc-surface: #f8fafc;
+  --noc-panel: #ffffff;
+  --noc-elevated: #e2e8f0;
+  --noc-node: #ffffff;
+  --noc-input: #ffffff;
+  --noc-text-primary: #0f172a;
+  --noc-text-secondary: #334155;
+  --noc-text-muted: #475569;
+  --noc-border-subtle: rgba(15, 23, 42, 0.12);
+  --noc-border-strong: rgba(15, 23, 42, 0.24);
+  --noc-accent: #2563eb;
+  --noc-online: #059669;
+  --noc-offline: #dc2626;
+  --noc-warn: #d97706;
+  --noc-steered: #7c3aed;
+  --noc-grid-dot: rgba(15, 23, 42, 0.18);
+  --noc-edge-idle: #64748b;
 }
 
 body {
-  color: var(--foreground);
-  background-color: var(--background);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  background-color: var(--noc-canvas);
+  color: var(--noc-text-primary);
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   overflow-x: hidden;
-  transition: background-color 0.3s ease, color 0.3s ease;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-/* Glassmorphism utilities - Dark Mode (Default) */
-.glass-panel {
-  background: rgba(17, 24, 39, 0.75);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-  transition: background 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+.noc-panel {
+  background-color: var(--noc-panel);
+  border: 1px solid var(--noc-border-subtle);
 }
 
-.glass-card {
-  background: rgba(31, 41, 55, 0.6);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  transition: background 0.3s ease, border-color 0.3s ease;
+.noc-card {
+  background-color: var(--noc-surface);
+  border: 1px solid var(--noc-border-subtle);
 }
 
-/* Glassmorphism utilities - Light Mode */
-.light .glass-panel {
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid #cbd5e1;
-  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.06), 0 8px 10px -6px rgba(15, 23, 42, 0.03);
+/* React Flow theme integration without !important hacks */
+.react-flow__controls {
+  background-color: var(--noc-panel);
+  border: 1px solid var(--noc-border-subtle);
+  border-radius: 0.75rem;
+  overflow: hidden;
+  box-shadow: 0 10px 25px -10px rgba(0, 0, 0, 0.45);
 }
 
-.light .glass-card {
-  background: rgba(255, 255, 255, 0.98);
-  backdrop-filter: blur(8px);
-  border: 1px solid #e2e8f0;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+.react-flow__controls-button {
+  background-color: var(--noc-panel);
+  color: var(--noc-text-secondary);
+  border-bottom: 1px solid var(--noc-border-subtle);
 }
 
-/* Light Mode Text Overrides - High Contrast Readability */
-.light .text-slate-100,
-.light .text-slate-200,
-.light .text-gray-200,
-.light .text-gray-100 {
-  color: #0f172a !important;
+.react-flow__controls-button:hover {
+  background-color: var(--noc-elevated);
+  color: var(--noc-text-primary);
 }
 
-.light .text-slate-300,
-.light .text-gray-300 {
-  color: #1e293b !important;
+.react-flow__controls-button svg {
+  fill: currentColor;
 }
 
-.light .text-gray-400,
-.light .text-slate-400 {
-  color: #334155 !important;
+.react-flow__minimap {
+  background-color: var(--noc-panel);
+  border: 1px solid var(--noc-border-subtle);
+  border-radius: 0.75rem;
 }
 
-.light .text-gray-500,
-.light .text-slate-500 {
-  color: #475569 !important;
+.react-flow__attribution {
+  display: none;
 }
 
-/* Colored Text Contrast Boost in Light Mode */
-.light .text-emerald-300,
-.light .text-emerald-400 {
-  color: #047857 !important;
-}
-
-.light .text-blue-300,
-.light .text-blue-400 {
-  color: #1d4ed8 !important;
-}
-
-.light .text-cyan-300,
-.light .text-cyan-400 {
-  color: #0369a1 !important;
-}
-
-.light .text-amber-300,
-.light .text-amber-400 {
-  color: #b45309 !important;
-}
-
-.light .text-purple-300,
-.light .text-purple-400 {
-  color: #6b21a8 !important;
-}
-
-.light .text-rose-300,
-.light .text-rose-400 {
-  color: #be123c !important;
-}
-
-.light .text-indigo-300,
-.light .text-indigo-400 {
-  color: #3730a3 !important;
-}
-
-/* Light Mode Background Overrides */
-.light .bg-slate-950,
-.light .bg-slate-950\/90,
-.light .bg-slate-950\/70,
-.light .bg-slate-950\/60,
-.light .bg-slate-900,
-.light .bg-slate-900\/90,
-.light .bg-slate-900\/80,
-.light .bg-slate-900\/60,
-.light .bg-slate-900\/50,
-.light .bg-slate-900\/40,
-.light .bg-slate-800,
-.light .bg-slate-800\/80,
-.light .bg-slate-800\/60,
-.light .bg-slate-800\/50,
-.light .bg-slate-700,
-.light .bg-gray-800 {
-  background-color: #f8fafc !important;
-}
-
-/* Container accent backgrounds in Light Mode */
-.light .bg-blue-950\/70,
-.light .bg-blue-950\/20,
-.light .bg-blue-950\/10 {
-  background-color: #eff6ff !important;
-  border-color: #bfdbfe !important;
-}
-
-.light .bg-indigo-950\/10 {
-  background-color: #eef2ff !important;
-  border-color: #c7d2fe !important;
-}
-
-.light .bg-purple-950\/20 {
-  background-color: #f3e8ff !important;
-  border-color: #e9d5ff !important;
-}
-
-.light .bg-rose-950\/20 {
-  background-color: #fff1f2 !important;
-  border-color: #fecdd3 !important;
-}
-
-/* Light Mode Border Overrides */
-.light .border-slate-800,
-.light .border-slate-800\/80,
-.light .border-slate-800\/60,
-.light .border-slate-700,
-.light .border-gray-800,
-.light .border-gray-700,
-.light .border-gray-900 {
-  border-color: #cbd5e1 !important;
-}
-
-/* Light Mode Inputs, Selects & Modals */
-.light input,
-.light select,
-.light textarea {
-  background-color: #ffffff !important;
-  color: #0f172a !important;
-  border-color: #cbd5e1 !important;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-}
-
-.light select option {
-  background-color: #ffffff !important;
-  color: #0f172a !important;
-}
-
-.light input::placeholder,
-.light textarea::placeholder {
-  color: #64748b !important;
-}
-
-/* Table Light Mode Adjustments */
-.light table th {
-  background-color: #f1f5f9 !important;
-  color: #0f172a !important;
-  font-weight: 700 !important;
-  border-bottom: 2px solid #cbd5e1 !important;
-}
-
-.light table td {
-  color: #0f172a !important;
-  border-color: #e2e8f0 !important;
-}
-
-.light table tr:hover {
-  background-color: #f8fafc !important;
-}
-
-/* Heatmap Tiles Light Mode Overrides */
-.light .bg-emerald-500\/20,
-.light .bg-emerald-500\/10 {
-  background-color: #d1fae5 !important;
-  border-color: #6ee7b7 !important;
-  color: #065f46 !important;
-}
-
-.light .bg-amber-500\/25,
-.light .bg-amber-500\/10 {
-  background-color: #fef3c7 !important;
-  border-color: #fcd34d !important;
-  color: #92400e !important;
-}
-
-.light .bg-blue-500\/25,
-.light .bg-blue-500\/10 {
-  background-color: #dbeafe !important;
-  border-color: #93c5fd !important;
-  color: #1e40af !important;
-}
-
-.light .bg-rose-500\/30,
-.light .bg-rose-500\/20,
-.light .bg-rose-500\/10 {
-  background-color: #ffe4e6 !important;
-  border-color: #fca5a5 !important;
-  color: #991b1b !important;
-}
-
-/* Glow effects */
-.glow-blue {
-  box-shadow: 0 0 20px rgba(59, 130, 246, 0.35);
-}
-
-.glow-emerald {
-  box-shadow: 0 0 20px rgba(16, 185, 129, 0.35);
-}
-
-.glow-rose {
-  box-shadow: 0 0 25px rgba(244, 63, 94, 0.45);
-}
-
-.glow-amber {
-  box-shadow: 0 0 20px rgba(245, 158, 11, 0.35);
-}
-
-/* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.6);
-}
-
-.light ::-webkit-scrollbar-track {
-  background: rgba(226, 232, 240, 0.8);
+  background: var(--noc-surface);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(59, 130, 246, 0.4);
-  border-radius: 4px;
+  background: var(--noc-border-strong);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(59, 130, 246, 0.7);
+  background: var(--noc-accent);
 }
-

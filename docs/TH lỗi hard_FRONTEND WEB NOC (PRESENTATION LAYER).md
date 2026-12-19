@@ -523,3 +523,19 @@ flowchart TD
 #### 5. Điều Khiển Thủ Công (`ManualOrchestrationView.tsx` / `ControlPanel.tsx` & `POST /api/network/control`):
 * Backend đã loại bỏ fallback `get_emergency_transport_fallback_match()` theo Principle VIII: khi người dùng bấm nút **Reroute thủ công** lúc mạng đang `IDLE` (`top_flows` rỗng) và chưa chọn cặp `src/dst` (`match_fields`), API `POST /api/network/control` sẽ trả về **`HTTP 400 Bad Request`** kèm thông báo chi tiết.
 * **Yêu cầu Frontend:** Bắt buộc bắt HTTP `400` từ `/api/network/control` và hiển thị thông báo rõ ràng trên UI (toast/banner/EventConsole) thay vì nuốt lỗi; đồng thời cung cấp bộ chọn cặp endpoint (`src_ip -> dst_ip` / `match_fields`) hoặc vô hiệu hóa kèm tooltip giải thích khi mạng đang `IDLE` (`top_flows` rỗng).
+
+---
+
+### PHẦN 6: TRẠNG THÁI KHẮC PHỤC & TÁI XÂY DỰNG HOÀN CHỈNH (`001-noc-frontend-rebuild` — 2026-12-19)
+
+Toàn bộ các vi phạm Principle II và Principles VIII–XIII ở Tầng 3 (`frontend/`) đã được **xóa bỏ triệt để và tái xây dựng mới hoàn toàn** theo quy trình Spec-Kit (`specs/001-noc-frontend-rebuild/`):
+
+1. **Xóa sạch mã vi phạm & mã chết (Principle VIII & XII)**:
+   - Đã xóa hoàn toàn `simulator.ts`, `defaultTopology.ts`, `constants.ts` cùng toàn bộ các component giao diện cũ (`TopologyCanvas.tsx`, `canvasRenderer.ts`, `NodeTooltip.tsx`, `TopologyLegend.tsx`, `ControlPanel.tsx`, `SdnControlView.tsx`, v.v.).
+2. **Đọc cấu hình & Telemetry trung thực 100% (Principle VIII & X)**:
+   - `frontend/src/lib/config.ts` fail-fast khi thiếu `BACKEND_URL`, `NEXT_PUBLIC_API_URL`, hoặc `NEXT_PUBLIC_WS_URL` (không fallback `localhost`).
+   - `useNocTelemetry.ts` kết hợp `WS /ws/telemetry` và poll `/api/network/topology` theo 5 trạng thái (`BACKEND_CONFIG_ERROR`, `BACKEND_OFFLINE`, `CONTROLLER_OFFLINE`, `LIVE_IDLE`, `LIVE_ACTIVE`). Khi mất kết nối Backend, `MetricsCards` hiển thị `N/A`, `TopologyMap` hiển thị trạng thái ngắt kết nối tường minh và `TrafficChart` đóng băng chuỗi lịch sử với disconnection marker (không bịa số).
+3. **Trực quan hóa Topology phi cấu trúc & trung thực năng lực (Principle II & XI)**:
+   - `TopologyMap` (`@xyflow/react`) sử dụng card bo góc (`DeviceNode`) phân icon theo `node.type`, chỉ đổi màu viền theo trạng thái thiết bị (`Online` / `Offline` / `Unconfigured`), tách riêng cảnh báo nghẽn lên `TrafficEdge` qua cờ `link.is_congested`, hiển thị **Peak Port Load** kèm danh sách liên kết kề trong `NodeInspectorDrawer`, công bố rõ `firewall`/`lb` là OpenFlow Forwarding Switch, và hỗ trợ Dark/Light Mode với token riêng.
+4. **Điều phối AI / Thủ công & Kiểm soát lỗi tường minh (`FR-010`–`FR-012`)**:
+   - `AiTrafficControlView` khóa `REROUTE`/`RESTORE` thủ công khi `AUTO_AI` đang bật (`"Switch to MANUAL mode to perform manual steering."`), hỗ trợ chọn `top_flows` hoặc nhập `Custom 5-Tuple` khi `IDLE`, đồng thời hiển thị nguyên văn lỗi HTTP `400`/`500`/`503` lên banner và `EventConsole` hợp nhất.

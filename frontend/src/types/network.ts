@@ -1,6 +1,7 @@
 /**
- * Pure TypeScript interfaces matching Backend FastAPI Pydantic schemas (backend_ai/schemas.py).
- * Zero hardcoded defaults, zero mock data, zero fallback constants (Principle VIII & X).
+ * Authoritative TypeScript domain contracts matching backend_ai/schemas.py
+ * plus pure presentation ViewModels for the NOC rebuild (Principles VIII, X, XIII).
+ * Zero hardcoded topologies, zero mock data, zero silent fallback constants.
  */
 
 export interface PathInfo {
@@ -30,6 +31,33 @@ export interface TopFlowInfo {
   actions: string[];
 }
 
+export interface PortStatusEvent {
+  timestamp: number;
+  dpid: number | string;
+  port_no: number;
+  port_name: string;
+  reason: string;
+  status: 'UP' | 'DOWN' | string;
+  link_down: boolean;
+}
+
+export interface LinkProbeMetric {
+  src_dpid: number | string;
+  dst_dpid: number | string;
+  sent: number;
+  recv: number;
+  last_rtt_ms: number;
+  avg_rtt_ms: number;
+  loss_pct: number;
+  last_update: number;
+}
+
+export interface ActiveProbeReport {
+  timestamp: number;
+  total_probed_links: number;
+  links: Record<string, LinkProbeMetric>;
+}
+
 export interface NetworkStatusPayload {
   status: string;
   is_controller_connected: boolean;
@@ -48,30 +76,9 @@ export interface NetworkStatusPayload {
   surge_threshold_ratio: number;
   surge_threshold_mbps: number;
   top_flows: TopFlowInfo[];
-  port_events: Record<string, unknown>[];
-  active_probe_links: Record<string, unknown>;
+  port_events: PortStatusEvent[];
+  active_probe_links: Record<string, LinkProbeMetric>;
 }
-
-export interface NetworkMetric {
-  timestamp: string;
-  actualBandwidth: number;
-  predictedBandwidth: number;
-  latency: number | null;
-  packetLoss: number | null;
-  pathLoad: number | null;
-}
-
-export interface LogEntry {
-  id: string;
-  timestamp: string;
-  type: 'INFO' | 'WARNING' | 'ERROR' | 'ORCHESTRATE' | 'SUCCESS';
-  message: string;
-  details?: string;
-}
-
-export type PolicyMode = 'AUTO_AI' | 'MANUAL';
-export type RoutingAction = 'REROUTE' | 'RESTORE';
-export type NetworkDataSource = 'LIVE_SDN' | 'BACKEND_NO_CONTROLLER' | 'BACKEND_OFFLINE';
 
 export interface TopologyZone {
   id: string;
@@ -79,7 +86,7 @@ export interface TopologyZone {
   order: number;
   color: string;
   color_hex?: string;
-  description?: string;
+  description?: string | null;
 }
 
 export interface TopologyNode {
@@ -146,3 +153,70 @@ export interface TopologyData {
   links: TopologyLink[];
   active_flow_paths: ActiveFlowPath[];
 }
+
+export type PolicyMode = 'AUTO_AI' | 'MANUAL';
+export type RoutingAction = 'REROUTE' | 'RESTORE' | 'SET_THRESHOLD';
+
+export type OperationalConnectionState =
+  | 'BACKEND_CONFIG_ERROR'
+  | 'BACKEND_OFFLINE'
+  | 'CONTROLLER_OFFLINE'
+  | 'LIVE_IDLE'
+  | 'LIVE_ACTIVE';
+
+export type NocViewTab = 'dashboard' | 'topology' | 'control' | 'diagnostics';
+export type ThemeMode = 'dark' | 'light';
+
+export interface ChartSeriesPoint {
+  timestamp: string;
+  actualBandwidth: number | null;
+  predictedBandwidth: number | null;
+  thresholdMbps: number | null;
+  isDisconnectionMarker?: boolean;
+}
+
+export type EventCategory = 'CONTROL' | 'PORT' | 'WARNING' | 'ERROR';
+export type EventSource =
+  | 'USER_ACTION'
+  | 'RYU_PORT_STATUS'
+  | 'TOPOLOGY_WARNING'
+  | 'SYSTEM_ERROR';
+
+export interface UnifiedEventLogEntry {
+  id: string;
+  timestamp: string;
+  category: EventCategory;
+  source: EventSource;
+  title: string;
+  details?: string;
+}
+
+export interface Custom5TupleMatch {
+  ipv4_src: string;
+  ipv4_dst: string;
+  ip_proto: 6 | 17 | null;
+  dst_port: number | null;
+}
+
+export interface ControlMatchFields {
+  eth_type: number;
+  ipv4_src: string;
+  ipv4_dst: string;
+  ip_proto?: number;
+  tcp_dst?: number;
+  udp_dst?: number;
+}
+
+export interface ControlResponse {
+  success: boolean;
+  action: string | null;
+  mode: string;
+  active_path_id: string | null;
+  routing_state: string;
+  surge_active: boolean;
+  surge_threshold_ratio: number;
+  surge_threshold_mbps: number;
+  message: string;
+}
+
+export type NodePositionMap = Record<string, { x: number; y: number }>;

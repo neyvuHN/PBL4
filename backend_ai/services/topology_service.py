@@ -446,7 +446,16 @@ class TopologyService:
             # Tạo liên kết từ Host tới Switch mà nó cắm vào
             if h_sw:
                 attached_dpid = h.get("attached_dpid", "")
-                sw_target = (meta.get("attached_switch") if meta and meta.get("attached_switch") else None) or sw_id_map.get(attached_dpid) or sw_id_map.get(h_sw, h_sw)
+                raw_attached_sw = (
+                    str(meta["attached_switch"]).strip()
+                    if (meta and meta.get("attached_switch"))
+                    else ""
+                )
+                sw_target = (
+                    (sw_id_map.get(raw_attached_sw, raw_attached_sw) if raw_attached_sw else None)
+                    or sw_id_map.get(attached_dpid)
+                    or sw_id_map.get(h_sw, h_sw)
+                )
 
                 # Đọc lưu lượng thực tế đo được trên cổng switch mà host kết nối vào (dùng target_dpid đảm bảo luôn có khóa tra cứu)
                 target_dpid = attached_dpid or sw_target or h_sw
@@ -466,9 +475,13 @@ class TopologyService:
 
                 # Tra cứu liên kết Host-to-Switch trực tiếp từ SSOT self.links_by_pair
                 # Tuân thủ Principle X (SSOT Architecture Discipline) & Principle VIII.1 (No Hardcoding)
-                pair_k1 = f"{host_id}-{sw_target}"
-                pair_k2 = f"{sw_target}-{host_id}"
-                link_meta = self.links_by_pair.get(pair_k1) or self.links_by_pair.get(pair_k2)
+                link_meta = None
+                for sw_candidate in (sw_target, raw_attached_sw):
+                    if sw_candidate and not link_meta:
+                        link_meta = (
+                            self.links_by_pair.get(f"{host_id}-{sw_candidate}")
+                            or self.links_by_pair.get(f"{sw_candidate}-{host_id}")
+                        )
 
                 if link_meta:
                     link_capacity = str(link_meta.get("capacity") or link_meta.get("bandwidth", "100M"))

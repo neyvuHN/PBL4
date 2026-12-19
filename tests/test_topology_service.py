@@ -586,6 +586,16 @@ class TestTopologyService(unittest.TestCase):
             if os.path.exists(temp_path):
                 os.remove(temp_path)
 
+    def test_host_to_switch_links_match_canonical_switch_node_ids(self):
+        """Regression test (Lỗi #1): 100% host-to-switch link targets must match switch node IDs."""
+        topo = self.service.get_unified_topology()
+        node_ids = {n["id"] for n in topo["nodes"]}
+        host_links = [lk for lk in topo["links"] if lk["discovery_status"] == "CONFIGURED"]
+        self.assertGreater(len(host_links), 0)
+        for lk in host_links:
+            self.assertIn(lk["source"], node_ids, f"Link source '{lk['source']}' not found in nodes")
+            self.assertIn(lk["target"], node_ids, f"Link target '{lk['target']}' not found in nodes")
+
 
 if __name__ == "__main__":
     unittest.main()
