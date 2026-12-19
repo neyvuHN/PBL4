@@ -93,7 +93,14 @@ except ImportError as e:
     killprocs = None
     cleanUpScreens = None
 
-from network.config import CONTROLLER_IP, CONTROLLER_PORT, TOPOLOGY_METADATA_PATH
+from network.config import (
+    CONTROLLER_IP,
+    CONTROLLER_PORT,
+    MININET_CONTROL_HOST,
+    MININET_CONTROL_PORT,
+    TOPOLOGY_METADATA_PATH,
+)
+from network.scaling_agent import MininetScalingAgent
 from backend_ai.utils.topology_validator import (
     validate_topology_metadata,
     parse_bandwidth_mbps,
@@ -281,39 +288,54 @@ def create_topology(metadata_path: Optional[str] = None, scenario_path: Optional
     info('*** Đang khởi chạy Mininet Network...\n')
     net.start()
 
+    scaling_agent = MininetScalingAgent(
+        net=net,
+        host=MININET_CONTROL_HOST,
+        port=MININET_CONTROL_PORT,
+    )
+    try:
+        _, bound_port = scaling_agent.start()
+        info(f'*** [ScalingAgent] Đã mở kênh điều khiển băng thông động tại port {bound_port}\n')
+    except Exception as e:
+        logger.error(f"Không thể khởi động MininetScalingAgent: {e}", exc_info=True)
+        info(f'*** [CẢNH BÁO] Không thể khởi động MininetScalingAgent: {e}\n')
+
     info(f'*** Đã kết nối thành công tới Ryu SDN Controller tại {CONTROLLER_IP}:{CONTROLLER_PORT}\n')
 
     # Nếu có kịch bản YAML, khởi chạy ScenarioEngine
     engine = None
-    if args.scenario:
-        try:
-            from network.scenario_engine import ScenarioEngine
-            info(f'*** Khởi chạy Scenario Engine với kịch bản: {args.scenario}...\n')
-            engine = ScenarioEngine(scenario_path=args.scenario, seed=args.seed, dry_run=False)
+    try:
+        if args.scenario:
+            try:
+                from network.scenario_engine import ScenarioEngine
+                info(f'*** Khởi chạy Scenario Engine với kịch bản: {args.scenario}...\n')
+                engine = ScenarioEngine(scenario_path=args.scenario, seed=args.seed, dry_run=False)
 
-            if args.headless:
-                engine.run(net=net)
-            else:
-                import threading
-                scenario_thread = threading.Thread(target=engine.run, args=(net,), daemon=True)
-                scenario_thread.start()
-                info('*** Bắt đầu CLI giao diện Mininet song song với Scenario Engine...\n')
+                if args.headless:
+                    engine.run(net=net)
+                else:
+                    import threading
+                    scenario_thread = threading.Thread(target=engine.run, args=(net,), daemon=True)
+                    scenario_thread.start()
+                    info('*** Bắt đầu CLI giao diện Mininet song song với Scenario Engine...\n')
+                    CLI(net)
+            except Exception as e:
+                logger.error(f"Lỗi khi chạy Scenario Engine: {e}", exc_info=True)
+                info(f'*** [LỖI] Không thể chạy Scenario Engine: {e}\n')
                 CLI(net)
-        except Exception as e:
-            logger.error(f"Lỗi khi chạy Scenario Engine: {e}", exc_info=True)
-            info(f'*** [LỖI] Không thể chạy Scenario Engine: {e}\n')
+            finally:
+                if engine:
+                    info('*** Dọn dẹp Scenario Engine và reset telemetry...\n')
+                    try:
+                        engine.cleanup(net=net)
+                    except Exception as e:
+                        logger.error(f"Dọn dẹp Scenario Engine thất bại: {e}", exc_info=True)
+                        info(f'*** [CẢNH BÁO] Dọn dẹp Scenario Engine thất bại: {e}\n')
+        else:
+            info('*** Bắt đầu CLI giao diện Mininet...\n')
             CLI(net)
-        finally:
-            if engine:
-                info('*** Dọn dẹp Scenario Engine và reset telemetry...\n')
-                try:
-                    engine.cleanup(net=net)
-                except Exception as e:
-                    logger.error(f"Dọn dẹp Scenario Engine thất bại: {e}", exc_info=True)
-                    info(f'*** [CẢNH BÁO] Dọn dẹp Scenario Engine thất bại: {e}\n')
-    else:
-        info('*** Bắt đầu CLI giao diện Mininet...\n')
-        CLI(net)
+    finally:
+        scaling_agent.stop()
 
     info('*** Đang dừng Mininet Network...\n')
     net.stop()

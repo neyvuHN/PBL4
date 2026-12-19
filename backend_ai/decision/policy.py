@@ -19,6 +19,7 @@ import os
 import time
 import logging
 import threading
+from dataclasses import dataclass, field
 from typing import Dict, Any, Tuple, List, Optional
 
 # Đảm bảo nhận diện thư mục gốc của project PBL4
@@ -32,6 +33,112 @@ from backend_ai.decision.cost_math import compute_multi_objective_cost
 logger = logging.getLogger("backend_ai.decision.policy")
 
 
+@dataclass(frozen=True)
+class ScalingPolicyConfig:
+    """Cấu hình ngưỡng Dynamic Bandwidth Scaling nạp từ metadata SSOT (FR-001)."""
+
+    safety_margin_ratio: float
+    scale_down_ratio: float
+    scale_down_hold_sec: float
+
+    @classmethod
+    def from_metadata(cls, policy_cfg: Dict[str, Any], congestion_ratio: float) -> "ScalingPolicyConfig":
+        """Phân tích và kiểm tra fail-fast bộ tham số scaling từ policy_thresholds."""
+        required = ("safety_margin_ratio", "scale_down_ratio", "scale_down_hold_sec")
+        for key in required:
+            if key not in policy_cfg or policy_cfg[key] is None:
+                raise KeyError(
+                    f"[PolicyEngine ERROR] Thiếu '{key}' trong 'policy_thresholds' của metadata! (FR-001 & Principle X)"
+                )
+            if isinstance(policy_cfg[key], bool):
+                raise ValueError(
+                    f"[PolicyEngine ERROR] '{key}' trong 'policy_thresholds' không thể là kiểu boolean."
+                )
+
+        safety_margin = float(policy_cfg["safety_margin_ratio"])
+        scale_down_ratio = float(policy_cfg["scale_down_ratio"])
+        hold_sec = float(policy_cfg["scale_down_hold_sec"])
+
+        if not (0.0 <= safety_margin <= 1.0):
+            raise ValueError(
+                f"[PolicyEngine ERROR] safety_margin_ratio phải nằm trong [0.0, 1.0], nhận: {safety_margin}"
+            )
+        if not (0.05 <= scale_down_ratio < congestion_ratio):
+            raise ValueError(
+                f"[PolicyEngine ERROR] scale_down_ratio ({scale_down_ratio}) phải nằm trong [0.05, congestion_ratio={congestion_ratio})."
+            )
+        if hold_sec <= 0.0:
+            raise ValueError(
+                f"[PolicyEngine ERROR] scale_down_hold_sec phải > 0.0, nhận: {hold_sec}"
+            )
+
+        return cls(
+            safety_margin_ratio=safety_margin,
+            scale_down_ratio=scale_down_ratio,
+            scale_down_hold_sec=hold_sec,
+        )
+
+
+@dataclass
+class ScalingTargetLink:
+    """Thông tin một liên kết thành phần trên tuyến được nâng/hạ băng thông."""
+
+    pair_key: str
+    src: str
+    src_port: int
+    dst: str
+    dst_port: int
+    baseline_capacity_mbps: float
+    target_capacity_mbps: float
+    scaling_cost_per_mbps: float
+
+    def to_executor_payload(self, rate_mbps: Optional[float] = None) -> Dict[str, Any]:
+        """Xuất payload gửi tới MininetScalingAgent / TopologyService."""
+        return {
+            "pair_key": self.pair_key,
+            "src": self.src,
+            "src_port": int(self.src_port),
+            "dst": self.dst,
+            "dst_port": int(self.dst_port),
+            "baseline_capacity_mbps": float(self.baseline_capacity_mbps),
+            "rate_mbps": float(self.target_capacity_mbps if rate_mbps is None else rate_mbps),
+        }
+
+
+@dataclass
+class ScalingState:
+    """Trạng thái runtime của Dynamic Bandwidth Scaling (FR-008, FR-009)."""
+
+    is_scaled: bool = False
+    scaled_path_id: Optional[str] = None
+    baseline_capacity_mbps: Optional[float] = None
+    effective_capacity_mbps: Optional[float] = None
+    scaled_links: List[ScalingTargetLink] = field(default_factory=list)
+    scale_down_hold_sec: float = 0.0
+    scale_down_since_monotonic: Optional[float] = None
+    last_scaling_action: str = "NONE"
+    last_scaling_reason: str = ""
+    last_scaling_error: Optional[str] = None
+
+    def to_public_dict(self, now_monotonic: Optional[float] = None) -> Dict[str, Any]:
+        """Xuất bản sao read-only phục vụ TelemetryService và NetworkStatusResponse."""
+        elapsed = 0.0
+        if self.is_scaled and self.scale_down_since_monotonic is not None:
+            now_val = time.monotonic() if now_monotonic is None else float(now_monotonic)
+            elapsed = round(max(0.0, now_val - self.scale_down_since_monotonic), 2)
+        return {
+            "is_scaled": bool(self.is_scaled),
+            "scaled_path_id": self.scaled_path_id,
+            "baseline_capacity_mbps": self.baseline_capacity_mbps,
+            "effective_capacity_mbps": self.effective_capacity_mbps,
+            "scale_down_hold_sec": float(self.scale_down_hold_sec),
+            "scale_down_elapsed_sec": elapsed,
+            "last_scaling_action": self.last_scaling_action,
+            "last_scaling_reason": self.last_scaling_reason,
+            "last_scaling_error": self.last_scaling_error,
+        }
+
+
 class AutonomousPolicyEngine:
     """Khối ra quyết định điều phối lưu lượng mạng đa mục tiêu, độc lập cấu trúc topology."""
 
@@ -43,9 +150,14 @@ class AutonomousPolicyEngine:
         alpha: float = 0.5,
         beta: float = 0.3,
         gamma: float = 0.2,
-        consecutive_normal_count: Optional[int] = None
+        consecutive_normal_count: Optional[int] = None,
+        policy_thresholds: Optional[Dict[str, Any]] = None,
     ):
-        policy_cfg = (getattr(topology_service, "metadata", None) or {}).get("policy_thresholds", {})
+        policy_cfg = (
+            policy_thresholds
+            if policy_thresholds is not None
+            else ((getattr(topology_service, "metadata", None) or {}).get("policy_thresholds", {}))
+        )
 
         if surge_threshold_ratio is not None:
             self.surge_threshold_ratio = float(surge_threshold_ratio)
@@ -133,10 +245,398 @@ class AutonomousPolicyEngine:
         self._consecutive_normal_count = 0
         self._state_lock = threading.Lock()
 
+        # Nạp cấu hình Dynamic Bandwidth Scaling (fail-fast nếu khai báo sai; nếu metadata thiếu key thì fail-fast khi evaluate_scaling)
+        self._scaling_config: Optional[ScalingPolicyConfig] = None
+        self._scaling_config_error: Optional[Exception] = None
+        scaling_keys = ("safety_margin_ratio", "scale_down_ratio", "scale_down_hold_sec")
+        if any(k in policy_cfg for k in scaling_keys):
+            self._scaling_config = ScalingPolicyConfig.from_metadata(policy_cfg, self.surge_threshold_ratio)
+        else:
+            self._scaling_config_error = KeyError(
+                "[PolicyEngine ERROR] Thiếu tham số scaling ('safety_margin_ratio', 'scale_down_ratio', "
+                "'scale_down_hold_sec') trong 'policy_thresholds' của metadata! (FR-001 & Principle X)"
+            )
+
+        initial_hold = self._scaling_config.scale_down_hold_sec if self._scaling_config else 0.0
+        self.scaling_state = ScalingState(scale_down_hold_sec=initial_hold)
+
+    def get_scaling_config(self) -> ScalingPolicyConfig:
+        """Trả về ScalingPolicyConfig đã kiểm tra; ném lỗi fail-fast nếu thiếu trong metadata."""
+        if self._scaling_config is not None:
+            return self._scaling_config
+        if self._scaling_config_error is not None:
+            raise self._scaling_config_error
+        raise KeyError("[PolicyEngine ERROR] Chưa khởi tạo ScalingPolicyConfig từ metadata.")
+
+    def get_scaling_state_snapshot(self, now_monotonic: Optional[float] = None) -> Dict[str, Any]:
+        """Lấy bản sao trạng thái scaling chỉ đọc (Thread-Safe)."""
+        with self._state_lock:
+            return self.scaling_state.to_public_dict(now_monotonic=now_monotonic)
+
     def reset_state(self) -> None:
         """Reset bộ đếm trạng thái nội bộ của PolicyEngine (Clean State)."""
         with self._state_lock:
             self._consecutive_normal_count = 0
+            hold_sec = self._scaling_config.scale_down_hold_sec if self._scaling_config else 0.0
+            self.scaling_state = ScalingState(scale_down_hold_sec=hold_sec)
+
+    def pause_scaling_non_auto(self) -> None:
+        """Tạm dừng auto scaling khi hệ thống rời chế độ AUTO_AI (giữ nguyên băng thông đang scale)."""
+        with self._state_lock:
+            self.scaling_state.scale_down_since_monotonic = None
+            if self.scaling_state.is_scaled:
+                self.scaling_state.last_scaling_reason = (
+                    f"Tạm dừng auto scaling ngoài chế độ AUTO_AI; giữ nguyên {self.scaling_state.effective_capacity_mbps} Mbps "
+                    f"trên tuyến {self.scaling_state.scaled_path_id}."
+                )
+
+    def confirm_scale_up(
+        self,
+        scaled_path_id: str,
+        baseline_capacity_mbps: float,
+        effective_capacity_mbps: float,
+        scaled_links: List[Dict[str, Any]],
+        reason: str = "",
+    ) -> None:
+        """Xác nhận đã nâng cấp tầng dữ liệu thành công và đồng bộ ScalingState."""
+        cfg_hold = self._scaling_config.scale_down_hold_sec if self._scaling_config else 30.0
+        target_objs: List[ScalingTargetLink] = []
+        for lk in scaled_links:
+            if isinstance(lk, ScalingTargetLink):
+                target_objs.append(lk)
+            else:
+                target_objs.append(
+                    ScalingTargetLink(
+                        pair_key=str(lk["pair_key"]),
+                        src=str(lk["src"]),
+                        src_port=int(lk["src_port"]),
+                        dst=str(lk["dst"]),
+                        dst_port=int(lk["dst_port"]),
+                        baseline_capacity_mbps=float(lk["baseline_capacity_mbps"]),
+                        target_capacity_mbps=float(lk.get("rate_mbps", effective_capacity_mbps)),
+                        scaling_cost_per_mbps=float(lk.get("scaling_cost_per_mbps") or 0.0),
+                    )
+                )
+
+        with self._state_lock:
+            self.scaling_state.is_scaled = True
+            self.scaling_state.scaled_path_id = str(scaled_path_id)
+            if self.scaling_state.baseline_capacity_mbps is None:
+                self.scaling_state.baseline_capacity_mbps = float(baseline_capacity_mbps)
+            self.scaling_state.effective_capacity_mbps = float(effective_capacity_mbps)
+            self.scaling_state.scaled_links = target_objs
+            self.scaling_state.scale_down_hold_sec = cfg_hold
+            self.scaling_state.scale_down_since_monotonic = None
+            self.scaling_state.last_scaling_action = "SCALE_UP"
+            self.scaling_state.last_scaling_reason = reason
+            self.scaling_state.last_scaling_error = None
+
+    def confirm_scale_down(self, reason: str = "") -> None:
+        """Xác nhận đã hạ băng thông tầng dữ liệu về mức gốc thành công."""
+        cfg_hold = self._scaling_config.scale_down_hold_sec if self._scaling_config else 30.0
+        with self._state_lock:
+            self.scaling_state = ScalingState(
+                is_scaled=False,
+                scaled_path_id=None,
+                baseline_capacity_mbps=None,
+                effective_capacity_mbps=None,
+                scaled_links=[],
+                scale_down_hold_sec=cfg_hold,
+                scale_down_since_monotonic=None,
+                last_scaling_action="SCALE_DOWN",
+                last_scaling_reason=reason,
+                last_scaling_error=None,
+            )
+
+    def record_scaling_error(self, error_msg: str) -> None:
+        """Ghi nhận lỗi thực thi tầng dữ liệu mà không làm sai lệch ScalingState hiện tại (FR-006, FR-010)."""
+        with self._state_lock:
+            self.scaling_state.last_scaling_action = "ERROR"
+            self.scaling_state.last_scaling_error = str(error_msg)
+            self.scaling_state.last_scaling_reason = f"Lỗi thực thi scaling tầng dữ liệu: {error_msg}"
+
+    @staticmethod
+    def _compute_distinct_aggregate_safe_capacity(
+        candidate_paths: List[Dict[str, Any]],
+        constituent_links_by_path: Dict[str, List[Dict[str, Any]]],
+        congestion_ratio: float,
+    ) -> float:
+        """Tính tổng năng lực an toàn khử trùng lặp trên các nút thắt cổ chai riêng biệt (I1 & Principle XI)."""
+        distinct_bottlenecks: Dict[str, float] = {}
+        for p in candidate_paths:
+            p_id = str(p.get("path_id", "")).strip()
+            p_cap = float(p.get("capacity_mbps", 0.0))
+            if not p_id or p_cap <= 0.0:
+                continue
+            c_links = constituent_links_by_path.get(p_id) or []
+            if c_links:
+                min_lk = min(c_links, key=lambda lk: float(lk.get("effective_capacity_mbps", lk.get("baseline_capacity_mbps", 0.0))))
+                bn_key = str(min_lk.get("pair_key") or f"path:{p_id}")
+                eff_cap = float(min_lk.get("effective_capacity_mbps", p_cap))
+                distinct_bottlenecks[bn_key] = max(distinct_bottlenecks.get(bn_key, 0.0), eff_cap)
+            else:
+                distinct_bottlenecks[f"path:{p_id}"] = p_cap
+        return sum(cap * congestion_ratio for cap in distinct_bottlenecks.values())
+
+    @staticmethod
+    def _select_scalable_path_and_tier(
+        required_cap: float,
+        candidate_paths: List[Dict[str, Any]],
+        constituent_links_by_path: Dict[str, List[Dict[str, Any]]],
+        default_path_id: Optional[str],
+        min_effective_tier: Optional[float] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Chọn tuyến mở rộng có tổng chi phí gia tăng thấp nhất trên các liên kết < tier (FR-003, FR-004)."""
+        scored: List[Tuple[Tuple[float, float, int, str], Dict[str, Any]]] = []
+        for p in candidate_paths:
+            p_id = str(p.get("path_id", "")).strip()
+            c_links = constituent_links_by_path.get(p_id) or []
+            if not c_links:
+                continue
+
+            # Các liên kết có băng thông gốc < required_cap cần có tiers & cost hợp lệ; liên kết >= required_cap giữ nguyên
+            upgradable = [lk for lk in c_links if float(lk["baseline_capacity_mbps"]) < required_cap]
+            if not upgradable:
+                continue
+            if any(
+                not lk.get("scaling_tiers_mbps") or lk.get("scaling_cost_per_mbps") is None or float(lk["scaling_cost_per_mbps"]) <= 0.0
+                for lk in upgradable
+            ):
+                continue
+
+            common_ceiling = min(max(float(t) for t in lk["scaling_tiers_mbps"]) for lk in upgradable)
+            tier_sets = [set(float(t) for t in lk["scaling_tiers_mbps"] if float(t) <= common_ceiling) for lk in upgradable]
+            common_tiers = sorted(set.intersection(*tier_sets)) if tier_sets else []
+            if not common_tiers:
+                common_tiers = sorted({float(t) for lk in upgradable for t in lk["scaling_tiers_mbps"] if float(t) <= common_ceiling})
+            if not common_tiers:
+                continue
+
+            selected_tier = next((t for t in common_tiers if t >= required_cap), common_tiers[-1])
+            if min_effective_tier is not None and selected_tier <= float(min_effective_tier):
+                continue
+
+            target_links = [lk for lk in upgradable if float(lk["baseline_capacity_mbps"]) < selected_tier]
+            if not target_links:
+                continue
+
+            total_cost = sum(
+                (selected_tier - float(lk["baseline_capacity_mbps"])) * float(lk["scaling_cost_per_mbps"])
+                for lk in target_links
+            )
+            base_delay = float(p.get("base_delay_ms", 0.0))
+            is_default_rank = 0 if (default_path_id is not None and p_id == str(default_path_id)) else 1
+            sort_key = (round(total_cost, 6), base_delay, is_default_rank, p_id)
+
+            payload_links = [
+                {
+                    "pair_key": str(lk["pair_key"]),
+                    "src": str(lk["src"]),
+                    "src_port": int(lk["src_port"]),
+                    "dst": str(lk["dst"]),
+                    "dst_port": int(lk["dst_port"]),
+                    "baseline_capacity_mbps": float(lk["baseline_capacity_mbps"]),
+                    "rate_mbps": float(selected_tier),
+                    "scaling_cost_per_mbps": float(lk["scaling_cost_per_mbps"]),
+                }
+                for lk in target_links
+            ]
+            baseline_path_cap = min(float(lk["baseline_capacity_mbps"]) for lk in c_links)
+            scored.append(
+                (
+                    sort_key,
+                    {
+                        "target_path_id": p_id,
+                        "target_tier_mbps": float(selected_tier),
+                        "baseline_capacity_mbps": float(baseline_path_cap),
+                        "total_scaling_cost": round(total_cost, 4),
+                        "target_links": payload_links,
+                        "capped_at_max_tier": bool(required_cap > selected_tier),
+                    },
+                )
+            )
+
+        if not scored:
+            return None
+        scored.sort(key=lambda item: item[0])
+        return scored[0][1]
+
+    def evaluate_scaling(
+        self,
+        current_bw: float,
+        predicted_bw: float,
+        candidate_paths: List[Dict[str, Any]],
+        constituent_links_by_path: Dict[str, List[Dict[str, Any]]],
+        default_path_id: Optional[str] = None,
+        mode: str = "AUTO_AI",
+        now_monotonic: Optional[float] = None,
+    ) -> Tuple[str, Dict[str, Any]]:
+        """
+        Đánh giá điều phối mở rộng/thu hồi băng thông động (SCALE_UP / SCALE_DOWN / NONE).
+        Tuân thủ FR-001..FR-008 và Nguyên tắc VIII, X, XI.
+        """
+        if current_bw < 0 or predicted_bw < 0:
+            raise ValueError(
+                f"[PolicyEngine ERROR] Băng thông không thể âm! (current_bw={current_bw}, predicted_bw={predicted_bw})"
+            )
+
+        cfg = self.get_scaling_config()
+        demand = max(float(current_bw), float(predicted_bw))
+
+        if str(mode).strip().upper() != "AUTO_AI":
+            self.pause_scaling_non_auto()
+            with self._state_lock:
+                curr_pid = self.scaling_state.scaled_path_id or default_path_id
+            return "NONE", {
+                "action": "NONE",
+                "target_path_id": curr_pid,
+                "reason": f"Chế độ hiện tại là '{mode}' (khác AUTO_AI): tạm dừng auto scaling và giữ nguyên băng thông.",
+            }
+
+        if not candidate_paths:
+            return "NONE", {
+                "action": "NONE",
+                "target_path_id": self.scaling_state.scaled_path_id or default_path_id,
+                "reason": "Không có tuyến ứng viên khả dụng trên đồ thị để đánh giá Dynamic Bandwidth Scaling.",
+            }
+
+        with self._state_lock:
+            is_scaled = self.scaling_state.is_scaled
+            scaled_pid = self.scaling_state.scaled_path_id
+            eff_cap = self.scaling_state.effective_capacity_mbps
+            base_cap = self.scaling_state.baseline_capacity_mbps
+            scaled_links_copy = list(self.scaling_state.scaled_links)
+
+        # Trường hợp 1: Đang ở trạng thái mở rộng -> kiểm tra nâng bậc tức thì hoặc hạ bậc sau 30s an toàn
+        if is_scaled and scaled_pid and eff_cap is not None and base_cap is not None:
+            active_trigger = float(eff_cap) * self.surge_threshold_ratio
+            has_safe_alt = any(
+                str(p.get("path_id", "")) != str(scaled_pid)
+                and (float(p.get("capacity_mbps", 0.0)) * self.surge_threshold_ratio) >= demand
+                for p in candidate_paths
+            )
+
+            if demand > active_trigger and not has_safe_alt:
+                with self._state_lock:
+                    self.scaling_state.scale_down_since_monotonic = None
+                required_cap = demand * (1.0 + cfg.safety_margin_ratio)
+                plan = self._select_scalable_path_and_tier(
+                    required_cap=required_cap,
+                    candidate_paths=candidate_paths,
+                    constituent_links_by_path=constituent_links_by_path,
+                    default_path_id=default_path_id,
+                    min_effective_tier=float(eff_cap),
+                )
+                if plan is None:
+                    logger.warning(
+                        f"[PolicyEngine Scaling] Tải {demand:.1f} Mbps vượt ngưỡng bậc {eff_cap:.1f} Mbps "
+                        f"nhưng không còn bậc cao hơn khả dụng."
+                    )
+                    return "NONE", {
+                        "action": "NONE",
+                        "target_path_id": scaled_pid,
+                        "reason": f"Đã chạm trần mở rộng khả dụng ({eff_cap:.1f} Mbps) cho tải {demand:.1f} Mbps.",
+                    }
+
+                if plan["capped_at_max_tier"]:
+                    logger.warning(
+                        f"[PolicyEngine Scaling] Nhu cầu kèm biên 20% ({required_cap:.1f} Mbps) vượt trần cấu hình; "
+                        f"nâng lên bậc tối đa {plan['target_tier_mbps']:.1f} Mbps."
+                    )
+                reason = (
+                    f"Nâng bậc tức thì tuyến {plan['target_path_id']} lên {plan['target_tier_mbps']:.1f} Mbps "
+                    f"(demand={demand:.1f} Mbps > ngưỡng {active_trigger:.1f} Mbps)."
+                )
+                return "SCALE_UP", {"action": "SCALE_UP", "reason": reason, **plan}
+
+            scale_down_threshold = float(base_cap) * cfg.scale_down_ratio
+            now_val = time.monotonic() if now_monotonic is None else float(now_monotonic)
+            with self._state_lock:
+                if demand < scale_down_threshold:
+                    if self.scaling_state.scale_down_since_monotonic is None:
+                        self.scaling_state.scale_down_since_monotonic = now_val
+                    elapsed = max(0.0, now_val - self.scaling_state.scale_down_since_monotonic)
+                    if elapsed >= cfg.scale_down_hold_sec:
+                        revert_links = [
+                            lk.to_executor_payload(lk.baseline_capacity_mbps) for lk in scaled_links_copy
+                        ]
+                        reason = (
+                            f"Lưu lượng thực tế và dự báo ({demand:.1f} Mbps) duy trì dưới ngưỡng "
+                            f"{int(cfg.scale_down_ratio * 100)}% dung lượng gốc ({scale_down_threshold:.1f} Mbps) "
+                            f"liên tục {elapsed:.1f}s >= {cfg.scale_down_hold_sec:.1f}s; "
+                            f"thu hồi tuyến {scaled_pid} về {base_cap:.1f} Mbps."
+                        )
+                        return "SCALE_DOWN", {
+                            "action": "SCALE_DOWN",
+                            "target_path_id": scaled_pid,
+                            "target_tier_mbps": float(base_cap),
+                            "target_links": revert_links,
+                            "elapsed_sec": round(elapsed, 2),
+                            "reason": reason,
+                        }
+                    return "NONE", {
+                        "action": "NONE",
+                        "target_path_id": scaled_pid,
+                        "reason": (
+                            f"Lưu lượng dưới ngưỡng thu hồi ({demand:.1f} < {scale_down_threshold:.1f} Mbps), "
+                            f"đang giữ chờ ổn định {elapsed:.1f}/{cfg.scale_down_hold_sec:.1f}s."
+                        ),
+                    }
+                self.scaling_state.scale_down_since_monotonic = None
+
+            return "NONE", {
+                "action": "NONE",
+                "target_path_id": scaled_pid,
+                "reason": f"Đang duy trì băng thông mở rộng {eff_cap:.1f} Mbps trên tuyến {scaled_pid}.",
+            }
+
+        # Trường hợp 2: Chưa mở rộng -> chỉ SCALE_UP khi vượt tổng năng lực an toàn khử trùng lặp
+        aggregate_safe_cap = self._compute_distinct_aggregate_safe_capacity(
+            candidate_paths=candidate_paths,
+            constituent_links_by_path=constituent_links_by_path,
+            congestion_ratio=self.surge_threshold_ratio,
+        )
+        if demand <= aggregate_safe_cap:
+            return "NONE", {
+                "action": "NONE",
+                "target_path_id": default_path_id,
+                "reason": (
+                    f"Lưu lượng ({demand:.1f} Mbps) chưa vượt tổng năng lực an toàn "
+                    f"({aggregate_safe_cap:.1f} Mbps); ưu tiên định tuyến miễn phí."
+                ),
+            }
+
+        required_cap = demand * (1.0 + cfg.safety_margin_ratio)
+        plan = self._select_scalable_path_and_tier(
+            required_cap=required_cap,
+            candidate_paths=candidate_paths,
+            constituent_links_by_path=constituent_links_by_path,
+            default_path_id=default_path_id,
+            min_effective_tier=None,
+        )
+        if plan is None:
+            logger.warning(
+                f"[PolicyEngine Scaling] Tải {demand:.1f} Mbps vượt tổng năng lực an toàn ({aggregate_safe_cap:.1f} Mbps) "
+                f"nhưng không có tuyến nào khai báo scaling_tiers_mbps & scaling_cost_per_mbps hợp lệ."
+            )
+            return "NONE", {
+                "action": "NONE",
+                "target_path_id": default_path_id,
+                "reason": "Không tìm thấy tuyến khả dụng cho Dynamic Bandwidth Scaling trong metadata.",
+            }
+
+        if plan["capped_at_max_tier"]:
+            logger.warning(
+                f"[PolicyEngine Scaling] Nhu cầu kèm biên 20% ({required_cap:.1f} Mbps) vượt trần tier; "
+                f"mở rộng tới bậc tối đa {plan['target_tier_mbps']:.1f} Mbps."
+            )
+
+        reason = (
+            f"Tải {demand:.1f} Mbps vượt tổng năng lực an toàn ({aggregate_safe_cap:.1f} Mbps); "
+            f"mở rộng tuyến chi phí thấp nhất {plan['target_path_id']} lên {plan['target_tier_mbps']:.1f} Mbps "
+            f"(Cost={plan['total_scaling_cost']:.1f})."
+        )
+        return "SCALE_UP", {"action": "SCALE_UP", "reason": reason, **plan}
 
     def set_threshold_ratio(self, ratio: float) -> None:
         """Cập nhật tỷ lệ ngưỡng kích hoạt trong runtime (Hot-Reloading)."""

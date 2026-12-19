@@ -115,6 +115,7 @@ export default function NocDashboardPage() {
               backendError={backendError}
               controlError={controlError}
               topologyWarnings={topology?.warnings ?? []}
+              scalingState={status?.scaling_state}
               onRetry={() => void refreshNow()}
               onDismissControlError={clearControlError}
             />

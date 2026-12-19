@@ -25,6 +25,7 @@ from backend_ai.services.telemetry_service import telemetry_service
 from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
 from typing import Optional, Dict, Any, List
 from backend_ai.adapters.sdn.flow_manager import FlowManager, invert_match_fields
+from backend_ai.adapters.sdn.scaling_executor import BandwidthScalingExecutor, HttpMininetScalingExecutor
 from network.config import TELEMETRY_POLL_INTERVAL_SEC
 
 router = APIRouter(prefix="/api/network", tags=["Network Telemetry & Control"])
@@ -59,6 +60,22 @@ class _LazyShimProxy:
 monitor_instance = _LazyShimProxy(get_monitor_instance)
 flow_manager_instance = _LazyShimProxy(get_flow_manager_instance)
 topology_service.monitor = telemetry_service.monitor
+
+_scaling_executor_instance: Optional[BandwidthScalingExecutor] = None
+
+
+def get_scaling_executor_instance() -> BandwidthScalingExecutor:
+    """Truy xuất singleton BandwidthScalingExecutor cho phép tiêm mock trong kiểm thử."""
+    global _scaling_executor_instance
+    if _scaling_executor_instance is None:
+        _scaling_executor_instance = HttpMininetScalingExecutor()
+    return _scaling_executor_instance
+
+
+def set_scaling_executor_instance(executor: Optional[BandwidthScalingExecutor]) -> None:
+    """Thiết lập hoặc reset BandwidthScalingExecutor (dùng trong test tích hợp)."""
+    global _scaling_executor_instance
+    _scaling_executor_instance = executor
 
 
 def _to_ipv4_if_mac(ep_val: str) -> Optional[str]:
@@ -349,6 +366,66 @@ async def _apply_auto_policy_action(action: str, decision_meta: Dict[str, Any], 
                 logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE (AUTO_AI) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
 
 
+async def _apply_auto_scaling_action(
+    action: str,
+    scale_meta: Dict[str, Any],
+    default_path_id: str,
+) -> bool:
+    """Thực thi lệnh SCALE_UP / SCALE_DOWN từ AUTO_AI, xác nhận tầng dữ liệu trước khi đồng bộ runtime capacity."""
+    if action not in ("SCALE_UP", "SCALE_DOWN"):
+        return False
+
+    target_links = scale_meta.get("target_links", [])
+    target_path_id = str(scale_meta.get("target_path_id", "")).strip()
+    target_tier = float(scale_meta.get("target_tier_mbps", 0.0))
+    baseline_cap = float(scale_meta.get("baseline_capacity_mbps", 0.0))
+    reason = str(scale_meta.get("reason", ""))
+
+    ok, err = await asyncio.to_thread(
+        get_scaling_executor_instance().apply_link_rates,
+        target_links,
+        reason,
+    )
+    if not ok:
+        policy_engine.record_scaling_error(err or "Unknown scaling executor error")
+        logger.error(f"[Backend Scaling ERROR] Thực thi {action} tuyến '{target_path_id}' thất bại: {err}")
+        return False
+
+    if action == "SCALE_DOWN":
+        await asyncio.to_thread(topology_service.clear_scaled_link_capacities, target_links)
+        policy_engine.confirm_scale_down(reason=reason)
+        logger.info(f"[Backend Scaling] SCALE_DOWN thành công tuyến '{target_path_id}' về {target_tier:.1f} Mbps.")
+        return True
+
+    await asyncio.to_thread(topology_service.apply_scaled_link_capacities, target_links)
+    policy_engine.confirm_scale_up(
+        scaled_path_id=target_path_id,
+        baseline_capacity_mbps=baseline_cap,
+        effective_capacity_mbps=target_tier,
+        scaled_links=target_links,
+        reason=reason,
+    )
+
+    # FR-007: Nếu tuyến vừa mở rộng khác active_path_id hiện tại, đồng bộ chuyển/khôi phục luồng sang tuyến đó
+    curr_active = str(system_state.get("active_path_id") or "")
+    if target_path_id and curr_active not in ("", "IDLE") and curr_active != target_path_id:
+        if default_path_id and target_path_id == str(default_path_id):
+            steered_match = system_state.get("steered_match")
+            st_ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
+            if st_ok:
+                telemetry_service.update_routing_state(default_path_id, "DEFAULT", None)
+        else:
+            elephant_match = extract_elephant_flow_match(
+                system_state.get("top_flows", []),
+                target_path_id=target_path_id,
+            )
+            if elephant_match is not None:
+                st_ok = await asyncio.to_thread(apply_path_steering, target_path_id, match_fields=elephant_match)
+                if st_ok:
+                    telemetry_service.update_routing_state(target_path_id, "STEERED", elephant_match)
+    return True
+
+
 async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
     """
     Hook tự trị điều phối AI & Routing Policy:
@@ -365,24 +442,48 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
             logger.warning(f"[Backend AI Prediction Skipped] Không thể suy luận GRU ({pred_err}); đánh giá policy theo current_bandwidth={curr_bw:.2f} Mbps.")
             predicted = curr_bw
 
-        # 2. Đánh giá chính sách điều phối nếu ở chế độ AUTO_AI
+        # 2. Đánh giá chính sách điều phối & Dynamic Bandwidth Scaling nếu ở chế độ AUTO_AI
         if system_state.get("mode") == "AUTO_AI":
             transit_disc = await asyncio.to_thread(topology_service.discover_transit_paths)
             available_paths = transit_disc.get("sorted_paths", [])
             default_path_id = str(transit_disc.get("default_path_id", ""))
 
-            eval_path_id = system_state.get("active_path_id")
-            if eval_path_id in (None, "IDLE"):
-                eval_path_id = default_path_id
+            constituents_by_path = {
+                str(p.get("path_id", "")): topology_service.get_path_constituent_links(p)
+                for p in available_paths
+            }
 
-            action, meta = policy_engine.evaluate(
-                current_bw=curr_bw,
-                predicted_bw=predicted,
-                active_path_id=eval_path_id,
-                candidate_paths=available_paths,
-                default_path_id=default_path_id
-            )
-            await _apply_auto_policy_action(action, meta, default_path_id)
+            scaled_handled = False
+            try:
+                scale_action, scale_meta = policy_engine.evaluate_scaling(
+                    current_bw=curr_bw,
+                    predicted_bw=predicted,
+                    candidate_paths=available_paths,
+                    constituent_links_by_path=constituents_by_path,
+                    default_path_id=default_path_id,
+                    mode=str(system_state.get("mode", "AUTO_AI")),
+                )
+                if scale_action in ("SCALE_UP", "SCALE_DOWN"):
+                    scaled_handled = await _apply_auto_scaling_action(scale_action, scale_meta, default_path_id)
+            except (KeyError, ValueError) as scale_err:
+                logger.warning(f"[Backend Scaling Skipped] {scale_err}")
+
+            if not scaled_handled:
+                # Làm mới candidate_paths nếu capacity vừa thay đổi
+                eval_path_id = system_state.get("active_path_id")
+                if eval_path_id in (None, "IDLE"):
+                    eval_path_id = default_path_id
+
+                action, meta = policy_engine.evaluate(
+                    current_bw=curr_bw,
+                    predicted_bw=predicted,
+                    active_path_id=eval_path_id,
+                    candidate_paths=available_paths,
+                    default_path_id=default_path_id
+                )
+                await _apply_auto_policy_action(action, meta, default_path_id)
+        else:
+            policy_engine.pause_scaling_non_auto()
     except Exception as e:
         logger.error(f"[Backend AI Policy Cycle Error] {e}", exc_info=e)
 

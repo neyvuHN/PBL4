@@ -12,6 +12,7 @@ Module tiện ích mạng trung lập dùng chung giữa Ryu Control Plane và B
 import os
 import json
 import logging
+import threading
 from typing import Any, Tuple, Dict, List, Optional
 
 logger = logging.getLogger("network.dpid_utils")
@@ -20,8 +21,10 @@ _DPID_BY_HEX: Dict[str, Tuple[str, int, str]] = {}
 _DPID_BY_INT: Dict[int, Tuple[str, int, str]] = {}
 _DPID_BY_NAME: Dict[str, Tuple[str, int, str]] = {}
 _PORT_CAPACITY_MAP: Dict[str, float] = {}
+_BASELINE_PORT_CAPACITY_MAP: Dict[str, float] = {}
 _LINK_DELAY_MAP: Dict[str, float] = {}
 _LINK_PORTS_MAP: Dict[str, List[str]] = {}
+_PORT_CAP_LOCK = threading.Lock()
 _METADATA_LOADED: bool = False
 _LOADING_METADATA: bool = False
 
@@ -330,12 +333,60 @@ def load_dpid_metadata(metadata_path: Optional[str] = None) -> None:
                         for prefix in sw_prefixes:
                             _PORT_CAPACITY_MAP[f"{prefix}_{p_num}"] = dev_bw
 
+                    _BASELINE_PORT_CAPACITY_MAP.clear()
+                    _BASELINE_PORT_CAPACITY_MAP.update(_PORT_CAPACITY_MAP)
                     _METADATA_LOADED = True
                     break
                 except Exception as e:
                     logger.error(f"[Metadata Error] Không thể tải topology_metadata.json từ {p}: {e}", exc_info=True)
     finally:
         _LOADING_METADATA = False
+
+
+def _node_port_prefixes(node_id: Any) -> set:
+    """Sinh tập khóa định danh đa hình cho node_id mà không cắt chuỗi tùy tiện."""
+    raw = str(node_id).strip()
+    prefixes = {raw, raw.lower()}
+    try:
+        hex_id, int_id, short_name = _parse_dpid(raw)
+        prefixes.update({hex_id.lower(), str(int_id), short_name.lower(), f"s{int_id}"})
+    except ValueError as e:
+        logger.debug(f"[DPID Utils] Endpoint '{raw}' không phải switch DPID ({e}); giữ khóa định danh nguyên bản.")
+    return prefixes
+
+
+def update_link_port_capacity(
+    src: Any,
+    src_port: int,
+    dst: Any,
+    dst_port: int,
+    rate_mbps: float,
+) -> None:
+    """Cập nhật đồng bộ dung lượng runtime (Mbps) cho cả 2 đầu cổng của một liên kết trong _PORT_CAPACITY_MAP."""
+    rate_f = float(rate_mbps)
+    if rate_f <= 0.0:
+        raise ValueError(f"[DPID Utils ERROR] rate_mbps phải > 0.0, nhận: {rate_mbps}")
+
+    if not _METADATA_LOADED and not _LOADING_METADATA:
+        load_dpid_metadata()
+
+    src_p = int(src_port)
+    dst_p = int(dst_port)
+    with _PORT_CAP_LOCK:
+        for prefix in _node_port_prefixes(src):
+            _PORT_CAPACITY_MAP[f"{prefix}_{src_p}"] = rate_f
+        for prefix in _node_port_prefixes(dst):
+            _PORT_CAPACITY_MAP[f"{prefix}_{dst_p}"] = rate_f
+
+
+def reset_link_port_capacities() -> None:
+    """Khôi phục toàn bộ _PORT_CAPACITY_MAP về dung lượng gốc trong topology_metadata.json."""
+    if not _METADATA_LOADED and not _LOADING_METADATA:
+        load_dpid_metadata()
+
+    with _PORT_CAP_LOCK:
+        _PORT_CAPACITY_MAP.clear()
+        _PORT_CAPACITY_MAP.update(_BASELINE_PORT_CAPACITY_MAP)
 
 
 load_dpid_metadata()

@@ -209,4 +209,25 @@ describe('useNocTelemetry state helpers (T009)', () => {
       })
     ).toThrow(/Invalid source IPv4/);
   });
+
+  it('supports read-only scaling_state payload without breaking status shape', () => {
+    const scaledStatus = createStatus({
+      active_path_capacity_mbps: 120,
+      surge_threshold_mbps: 102,
+      scaling_state: {
+        is_scaled: true,
+        scaled_path_id: '16',
+        baseline_capacity_mbps: 50,
+        effective_capacity_mbps: 120,
+        scale_down_hold_sec: 30,
+        scale_down_elapsed_sec: 12.5,
+        last_scaling_action: 'SCALE_UP',
+        last_scaling_reason: 'Scaled path 16 to 120 Mbps',
+        last_scaling_error: null,
+      },
+    });
+    expect(scaledStatus.scaling_state?.is_scaled).toBe(true);
+    expect(scaledStatus.scaling_state?.effective_capacity_mbps).toBe(120);
+    expect(scaledStatus.scaling_state?.scale_down_elapsed_sec).toBe(12.5);
+  });
 });

@@ -58,6 +58,18 @@ export interface ActiveProbeReport {
   links: Record<string, LinkProbeMetric>;
 }
 
+export interface ScalingStateInfo {
+  is_scaled: boolean;
+  scaled_path_id: string | null;
+  baseline_capacity_mbps: number | null;
+  effective_capacity_mbps: number | null;
+  scale_down_hold_sec: number;
+  scale_down_elapsed_sec: number;
+  last_scaling_action: 'NONE' | 'SCALE_UP' | 'SCALE_DOWN' | 'ERROR' | string;
+  last_scaling_reason: string;
+  last_scaling_error: string | null;
+}
+
 export interface NetworkStatusPayload {
   status: string;
   is_controller_connected: boolean;
@@ -78,6 +90,7 @@ export interface NetworkStatusPayload {
   top_flows: TopFlowInfo[];
   port_events: PortStatusEvent[];
   active_probe_links: Record<string, LinkProbeMetric>;
+  scaling_state?: ScalingStateInfo;
 }
 
 export interface TopologyZone {

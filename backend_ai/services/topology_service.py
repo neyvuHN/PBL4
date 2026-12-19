@@ -8,9 +8,11 @@ import os
 import json
 import time
 import logging
+import threading
 from typing import Dict, Any, List, Optional, Tuple
 from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
 from backend_ai.utils.topology_validator import parse_switch_dpid
+from network.dpid_utils import reset_link_port_capacities, update_link_port_capacity
 
 logger = logging.getLogger("backend_ai.services.topology")
 
@@ -41,9 +43,137 @@ class TopologyService:
         self.last_metadata_load: float = 0.0
         self.congestion_threshold: float = 0.0
         self.restore_threshold: float = 0.0
+        self._scaling_lock = threading.Lock()
+        self._scaled_link_capacities: Dict[str, float] = {}
 
         # Nạp dữ liệu metadata lần đầu
         self.load_metadata()
+
+    def _canonical_pair_key(self, raw_u: Any, raw_v: Any) -> str:
+        """Chuẩn hóa khóa định danh cặp đầu mút liên kết nhất quán với links_by_pair."""
+        u_str = str(raw_u).strip()
+        v_str = str(raw_v).strip()
+        dpid_u = parse_switch_dpid(u_str, self.devices_by_id)
+        dpid_v = parse_switch_dpid(v_str, self.devices_by_id)
+        u = str(dpid_u) if dpid_u is not None else u_str
+        v = str(dpid_v) if dpid_v is not None else v_str
+        if u.isdigit() and v.isdigit():
+            return f"{min(int(u), int(v))}-{max(int(u), int(v))}"
+        return f"{min(u, v)}-{max(u, v)}"
+
+    def _get_effective_link_capacity_mbps(self, lk: Dict[str, Any], pair_key: Optional[str] = None) -> float:
+        """Lấy dung lượng hiệu lực (Mbps) ưu tiên runtime override nếu liên kết đang scale."""
+        key = pair_key or self._canonical_pair_key(lk.get("src", ""), lk.get("dst", ""))
+        with self._scaling_lock:
+            override = self._scaled_link_capacities.get(key)
+        if override is not None and override > 0.0:
+            return float(override)
+        return self.parse_capacity_mbps(lk.get("capacity") or lk.get("bandwidth", "0M"))
+
+    def apply_scaled_link_capacities(self, target_links: List[Dict[str, Any]]) -> None:
+        """Áp dụng runtime capacity overrides và đồng bộ sang _PORT_CAPACITY_MAP."""
+        with self._scaling_lock:
+            for item in target_links:
+                pair_key = str(item.get("pair_key") or self._canonical_pair_key(item["src"], item["dst"]))
+                rate_mbps = float(item["rate_mbps"])
+                if rate_mbps <= 0.0:
+                    raise ValueError(f"[TopologyService ERROR] rate_mbps phải > 0.0, nhận: {rate_mbps}")
+                self._scaled_link_capacities[pair_key] = rate_mbps
+                update_link_port_capacity(
+                    src=item["src"],
+                    src_port=int(item["src_port"]),
+                    dst=item["dst"],
+                    dst_port=int(item["dst_port"]),
+                    rate_mbps=rate_mbps,
+                )
+
+    def clear_scaled_link_capacities(self, target_links: Optional[List[Dict[str, Any]]] = None) -> None:
+        """Xóa runtime capacity overrides và khôi phục _PORT_CAPACITY_MAP về metadata gốc."""
+        with self._scaling_lock:
+            if target_links is None:
+                self._scaled_link_capacities.clear()
+                reset_link_port_capacities()
+            else:
+                for item in target_links:
+                    pair_key = str(item.get("pair_key") or self._canonical_pair_key(item["src"], item["dst"]))
+                    self._scaled_link_capacities.pop(pair_key, None)
+                    base_bw = float(item["baseline_capacity_mbps"])
+                    update_link_port_capacity(
+                        src=item["src"],
+                        src_port=int(item["src_port"]),
+                        dst=item["dst"],
+                        dst_port=int(item["dst_port"]),
+                        rate_mbps=base_bw,
+                    )
+
+    def get_path_constituent_links(
+        self,
+        path_info: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """Trả về danh sách liên kết thành phần kèm thông số gốc, runtime và scaling metadata."""
+        devices = self.metadata.get("devices", {})
+        raw_links = self.metadata.get("links", [])
+        path_nodes = path_info.get("path_nodes") or []
+        path_id = str(path_info.get("path_id", "")).strip()
+
+        target_pair_keys: List[str] = []
+        seen_keys = set()
+        if len(path_nodes) >= 2:
+            for i in range(len(path_nodes) - 1):
+                pk = self._canonical_pair_key(path_nodes[i], path_nodes[i + 1])
+                if pk not in seen_keys:
+                    seen_keys.add(pk)
+                    target_pair_keys.append(pk)
+        elif path_id:
+            for lk in raw_links:
+                u_str = str(lk.get("src", "")).strip()
+                v_str = str(lk.get("dst", "")).strip()
+                u_dev = devices.get(u_str, {})
+                v_dev = devices.get(v_str, {})
+                if ("ip" in u_dev and "mac" in u_dev) or ("ip" in v_dev and "mac" in v_dev):
+                    continue
+                u_dpid = parse_switch_dpid(u_str, self.devices_by_id)
+                v_dpid = parse_switch_dpid(v_str, self.devices_by_id)
+                u_canon = str(u_dpid) if u_dpid is not None else u_str
+                v_canon = str(v_dpid) if v_dpid is not None else v_str
+                if path_id in (u_canon, v_canon, u_str, v_str):
+                    pk = self._canonical_pair_key(u_canon, v_canon)
+                    if pk not in seen_keys:
+                        seen_keys.add(pk)
+                        target_pair_keys.append(pk)
+
+        links_by_canonical_key: Dict[str, Dict[str, Any]] = {}
+        for lk in raw_links:
+            src_s = str(lk.get("src", "")).strip()
+            dst_s = str(lk.get("dst", "")).strip()
+            if src_s and dst_s:
+                links_by_canonical_key[self._canonical_pair_key(src_s, dst_s)] = lk
+
+        constituents: List[Dict[str, Any]] = []
+        for pk in target_pair_keys:
+            lk = links_by_canonical_key.get(pk) or self.links_by_pair.get(pk)
+            if not lk:
+                continue
+            base_bw = self.parse_capacity_mbps(lk.get("capacity") or lk.get("bandwidth", "0M"))
+            eff_bw = self._get_effective_link_capacity_mbps(lk, pair_key=pk)
+            raw_tiers = lk.get("scaling_tiers_mbps")
+            tiers = [float(t) for t in raw_tiers] if isinstance(raw_tiers, list) else None
+            raw_cost = lk.get("scaling_cost_per_mbps")
+            cost_per_mbps = float(raw_cost) if raw_cost is not None else None
+            constituents.append(
+                {
+                    "pair_key": pk,
+                    "src": str(lk["src"]).strip(),
+                    "src_port": int(lk["src_port"]),
+                    "dst": str(lk["dst"]).strip(),
+                    "dst_port": int(lk["dst_port"]),
+                    "baseline_capacity_mbps": base_bw,
+                    "effective_capacity_mbps": eff_bw,
+                    "scaling_tiers_mbps": tiers,
+                    "scaling_cost_per_mbps": cost_per_mbps,
+                }
+            )
+        return constituents
 
     def set_congestion_threshold(self, threshold: float) -> None:
         """Cập nhật tỷ lệ ngưỡng cảnh báo nghẽn mạng trong runtime (Hot-Reloading)."""
@@ -595,7 +725,12 @@ class TopologyService:
             else:
                 if not raw_cap or not raw_del:
                     raise KeyError(f"[TopologyService Error] Liên kết {src_name} <-> {dst_name} thiếu capacity hoặc delay trong SSOT!")
-                capacity = str(raw_cap)
+                with self._scaling_lock:
+                    scaled_cap = self._scaled_link_capacities.get(pair_key)
+                if scaled_cap is not None and scaled_cap > 0.0:
+                    capacity = f"{int(scaled_cap) if float(scaled_cap).is_integer() else round(float(scaled_cap), 2)}M"
+                else:
+                    capacity = str(raw_cap)
                 delay = str(raw_del)
 
             # Đọc lưu lượng đo đạc thực tế từ Switch Port Stats (nếu có)
@@ -1080,7 +1215,7 @@ class TopologyService:
                     f"(src_port={lk.get('src_port')}, dst_port={lk.get('dst_port')}): {e}"
                 )
 
-            cap_mbps = self.parse_capacity_mbps(lk.get("capacity") or lk.get("bandwidth", "0M"))
+            cap_mbps = self._get_effective_link_capacity_mbps(lk)
             delay_ms = self.parse_delay_ms(lk.get("delay", "0ms"))
             ospf_cost = (1000.0 / cap_mbps if cap_mbps > 0 else 9999.0) + delay_ms
 
@@ -1367,7 +1502,7 @@ class TopologyService:
                 if "dpid" not in peer_dev:
                     continue
 
-                cap_mbps = self.parse_capacity_mbps(lk.get("capacity") or lk.get("bandwidth", "0M"))
+                cap_mbps = self._get_effective_link_capacity_mbps(lk)
                 delay_ms = self.parse_delay_ms(lk.get("delay", "0ms"))
 
                 if cap_mbps > 0:

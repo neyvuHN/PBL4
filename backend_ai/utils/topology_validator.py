@@ -388,6 +388,41 @@ def validate_topology_metadata(
                     except (ValueError, TypeError) as e:
                         errors.append(f"Giá trị policy_thresholds không phải số hợp lệ: {e}")
 
+            # 3.0 Thẩm định ScalingPolicyConfig nếu có khai báo trong policy_thresholds (FR-001)
+            scaling_keys = ("safety_margin_ratio", "scale_down_ratio", "scale_down_hold_sec")
+            has_any_scaling_key = any(k in policy_thresholds for k in scaling_keys)
+            has_any_link_scaling = any(
+                isinstance(lk, dict) and ("scaling_tiers_mbps" in lk or "scaling_cost_per_mbps" in lk)
+                for lk in (links if isinstance(links, list) else [])
+            )
+            if has_any_scaling_key or has_any_link_scaling:
+                for sk in scaling_keys:
+                    if sk not in policy_thresholds or policy_thresholds[sk] is None:
+                        errors.append(f"Khối 'policy_thresholds' thiếu trường bắt buộc '{sk}' cho Dynamic Bandwidth Scaling.")
+                    elif isinstance(policy_thresholds[sk], bool):
+                        errors.append(f"Trường '{sk}' trong 'policy_thresholds' không thể là kiểu boolean.")
+
+                if all(
+                    sk in policy_thresholds and policy_thresholds[sk] is not None and not isinstance(policy_thresholds[sk], bool)
+                    for sk in scaling_keys
+                ):
+                    try:
+                        margin_f = float(policy_thresholds["safety_margin_ratio"])
+                        sd_ratio_f = float(policy_thresholds["scale_down_ratio"])
+                        hold_f = float(policy_thresholds["scale_down_hold_sec"])
+                        if not (0.0 <= margin_f <= 1.0):
+                            errors.append(f"safety_margin_ratio phải nằm trong [0.0, 1.0], nhận: {margin_f}")
+                        if cong is not None and not isinstance(cong, bool):
+                            cong_val = float(cong)
+                            if not (0.05 <= sd_ratio_f < cong_val):
+                                errors.append(
+                                    f"scale_down_ratio ({sd_ratio_f}) phải nằm trong [0.05, congestion_ratio={cong_val})."
+                                )
+                        if hold_f <= 0.0:
+                            errors.append(f"scale_down_hold_sec phải > 0.0, nhận: {hold_f}")
+                    except (ValueError, TypeError) as e:
+                        errors.append(f"Tham số scaling trong 'policy_thresholds' không phải số hợp lệ: {e}")
+
     # 3.1 Thẩm định Khối Zones bắt buộc (Principle X & VIII.2)
     if "zones" in data:
         if not isinstance(zones, dict) or not zones:
@@ -750,13 +785,84 @@ def validate_topology_metadata(
 
         # Invariant 10: Thông số vật lý liên kết bắt buộc trên từng sợi cáp (SSOT - Principle X.2)
         raw_bw = lk.get("capacity")
+        parsed_link_bw: Optional[float] = None
         if raw_bw is None:
             errors.append(f"Liên kết thứ {idx} ({u_id} <-> {v_id}) thiếu thông số băng thông 'capacity'.")
         else:
             try:
-                parse_bandwidth_mbps(raw_bw)
+                parsed_link_bw = parse_bandwidth_mbps(raw_bw)
             except Exception as e:
                 errors.append(f"Liên kết thứ {idx} ({u_id} <-> {v_id}) có băng thông không hợp lệ: {raw_bw} ({e})")
+
+        # Thẩm định ScalableLinkSpec nếu liên kết khai báo scaling_tiers_mbps / scaling_cost_per_mbps
+        has_tiers = "scaling_tiers_mbps" in lk
+        has_cost = "scaling_cost_per_mbps" in lk
+        if has_tiers or has_cost:
+            if not has_tiers or not has_cost:
+                errors.append(
+                    f"Liên kết thứ {idx} ({u_id} <-> {v_id}) phải khai báo đầy đủ cả 'scaling_tiers_mbps' "
+                    f"và 'scaling_cost_per_mbps' cùng lúc."
+                )
+            if has_tiers:
+                tiers_raw = lk.get("scaling_tiers_mbps")
+                if not isinstance(tiers_raw, list) or len(tiers_raw) == 0:
+                    errors.append(
+                        f"Liên kết thứ {idx} ({u_id} <-> {v_id}) có 'scaling_tiers_mbps' phải là danh sách khác rỗng."
+                    )
+                else:
+                    parsed_tiers: List[float] = []
+                    tier_valid = True
+                    for t_item in tiers_raw:
+                        if isinstance(t_item, bool):
+                            errors.append(
+                                f"Liên kết thứ {idx} ({u_id} <-> {v_id}) có bậc trong 'scaling_tiers_mbps' là boolean."
+                            )
+                            tier_valid = False
+                            break
+                        try:
+                            t_val = float(t_item)
+                        except (ValueError, TypeError) as e:
+                            errors.append(
+                                f"Liên kết thứ {idx} ({u_id} <-> {v_id}) có bậc '{t_item}' trong 'scaling_tiers_mbps' không hợp lệ: {e}"
+                            )
+                            tier_valid = False
+                            break
+                        if t_val <= 0.0:
+                            errors.append(
+                                f"Liên kết thứ {idx} ({u_id} <-> {v_id}) có bậc {t_val} <= 0 trong 'scaling_tiers_mbps'."
+                            )
+                            tier_valid = False
+                            break
+                        if parsed_link_bw is not None and t_val < parsed_link_bw:
+                            errors.append(
+                                f"Liên kết thứ {idx} ({u_id} <-> {v_id}) có bậc {t_val} Mbps < capacity gốc ({parsed_link_bw} Mbps)."
+                            )
+                            tier_valid = False
+                            break
+                        if parsed_tiers and t_val <= parsed_tiers[-1]:
+                            errors.append(
+                                f"Liên kết thứ {idx} ({u_id} <-> {v_id}) có 'scaling_tiers_mbps' không tăng dần chặt: {tiers_raw}."
+                            )
+                            tier_valid = False
+                            break
+                        parsed_tiers.append(t_val)
+                    _ = tier_valid
+            if has_cost:
+                cost_raw = lk.get("scaling_cost_per_mbps")
+                if isinstance(cost_raw, bool) or cost_raw is None:
+                    errors.append(
+                        f"Liên kết thứ {idx} ({u_id} <-> {v_id}) có 'scaling_cost_per_mbps' không hợp lệ: {cost_raw}."
+                    )
+                else:
+                    try:
+                        if float(cost_raw) <= 0.0:
+                            errors.append(
+                                f"Liên kết thứ {idx} ({u_id} <-> {v_id}) có 'scaling_cost_per_mbps' phải > 0.0, nhận: {cost_raw}."
+                            )
+                    except (ValueError, TypeError) as e:
+                        errors.append(
+                            f"Liên kết thứ {idx} ({u_id} <-> {v_id}) có 'scaling_cost_per_mbps' không phải số: {e}"
+                        )
 
         if "bandwidth" in lk:
             errors.append(

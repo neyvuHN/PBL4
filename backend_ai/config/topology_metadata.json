@@ -4,6 +4,9 @@
   "policy_thresholds": {
     "congestion_ratio": 0.85,
     "restore_ratio": 0.6,
+    "safety_margin_ratio": 0.2,
+    "scale_down_ratio": 0.6,
+    "scale_down_hold_sec": 30.0,
     "sla_max_delay_ms": 100.0,
     "reference_bandwidth_mbps": 1000.0,
     "cooldown_sec": 15.0
@@ -615,7 +618,9 @@
       "role": "WAN_TRANSIT_16",
       "capacity": "50M",
       "delay": "10ms",
-      "max_queue_size": 100
+      "max_queue_size": 100,
+      "scaling_tiers_mbps": [100.0, 120.0, 150.0],
+      "scaling_cost_per_mbps": 1.0
     },
     {
       "src": "12",
@@ -625,7 +630,9 @@
       "role": "WAN_TRANSIT_15",
       "capacity": "20M",
       "delay": "20ms",
-      "max_queue_size": 100
+      "max_queue_size": 100,
+      "scaling_tiers_mbps": [50.0, 100.0, 150.0],
+      "scaling_cost_per_mbps": 2.5
     },
     {
       "src": "12",
@@ -635,7 +642,9 @@
       "role": "WAN_TRANSIT_17",
       "capacity": "10M",
       "delay": "30ms",
-      "max_queue_size": 100
+      "max_queue_size": 100,
+      "scaling_tiers_mbps": [20.0, 50.0, 100.0],
+      "scaling_cost_per_mbps": 5.0
     },
     {
       "src": "14",
@@ -645,7 +654,9 @@
       "role": "WAN_TRANSIT_16",
       "capacity": "50M",
       "delay": "10ms",
-      "max_queue_size": 100
+      "max_queue_size": 100,
+      "scaling_tiers_mbps": [100.0, 120.0, 150.0],
+      "scaling_cost_per_mbps": 1.0
     },
     {
       "src": "14",
@@ -655,7 +666,9 @@
       "role": "WAN_TRANSIT_15",
       "capacity": "20M",
       "delay": "20ms",
-      "max_queue_size": 100
+      "max_queue_size": 100,
+      "scaling_tiers_mbps": [50.0, 100.0, 150.0],
+      "scaling_cost_per_mbps": 2.5
     },
     {
       "src": "14",
@@ -665,7 +678,9 @@
       "role": "WAN_TRANSIT_17",
       "capacity": "10M",
       "delay": "30ms",
-      "max_queue_size": 100
+      "max_queue_size": 100,
+      "scaling_tiers_mbps": [20.0, 50.0, 100.0],
+      "scaling_cost_per_mbps": 5.0
     },
     {
       "src": "15",
@@ -675,7 +690,9 @@
       "role": "WAN_TRANSIT_15",
       "capacity": "20M",
       "delay": "20ms",
-      "max_queue_size": 100
+      "max_queue_size": 100,
+      "scaling_tiers_mbps": [50.0, 100.0, 150.0],
+      "scaling_cost_per_mbps": 2.5
     },
     {
       "src": "15",
@@ -685,7 +702,9 @@
       "role": "WAN_TRANSIT_15",
       "capacity": "20M",
       "delay": "20ms",
-      "max_queue_size": 100
+      "max_queue_size": 100,
+      "scaling_tiers_mbps": [50.0, 100.0, 150.0],
+      "scaling_cost_per_mbps": 2.5
     },
     {
       "src": "16",
@@ -695,7 +714,9 @@
       "role": "WAN_TRANSIT_16",
       "capacity": "50M",
       "delay": "10ms",
-      "max_queue_size": 100
+      "max_queue_size": 100,
+      "scaling_tiers_mbps": [100.0, 120.0, 150.0],
+      "scaling_cost_per_mbps": 1.0
     },
     {
       "src": "16",
@@ -705,7 +726,9 @@
       "role": "WAN_TRANSIT_16",
       "capacity": "50M",
       "delay": "10ms",
-      "max_queue_size": 100
+      "max_queue_size": 100,
+      "scaling_tiers_mbps": [100.0, 120.0, 150.0],
+      "scaling_cost_per_mbps": 1.0
     },
     {
       "src": "17",
@@ -715,7 +738,9 @@
       "role": "WAN_TRANSIT_17",
       "capacity": "10M",
       "delay": "30ms",
-      "max_queue_size": 100
+      "max_queue_size": 100,
+      "scaling_tiers_mbps": [20.0, 50.0, 100.0],
+      "scaling_cost_per_mbps": 5.0
     },
     {
       "src": "17",
@@ -725,7 +750,9 @@
       "role": "WAN_TRANSIT_17",
       "capacity": "10M",
       "delay": "30ms",
-      "max_queue_size": 100
+      "max_queue_size": 100,
+      "scaling_tiers_mbps": [20.0, 50.0, 100.0],
+      "scaling_cost_per_mbps": 5.0
     },
     {
       "src": "1",
