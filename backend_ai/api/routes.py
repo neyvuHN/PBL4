@@ -315,7 +315,7 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
         curr_bw = float(system_state.get("current_bandwidth", 0.0))
         history = telemetry_service.get_history()
         try:
-            predicted = predictor_instance.predict(history)
+            predicted = await asyncio.to_thread(predictor_instance.predict, history)
             telemetry_service.set_predicted_bandwidth(predicted)
         except (FileNotFoundError, ValueError, KeyError) as pred_err:
             logger.warning(f"[Backend AI Prediction Skipped] Không thể suy luận GRU ({pred_err}); đánh giá policy theo current_bandwidth={curr_bw:.2f} Mbps.")
@@ -323,7 +323,7 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
 
         # 2. Đánh giá chính sách điều phối nếu ở chế độ AUTO_AI
         if system_state.get("mode") == "AUTO_AI":
-            transit_disc = topology_service.discover_transit_paths()
+            transit_disc = await asyncio.to_thread(topology_service.discover_transit_paths)
             available_paths = transit_disc.get("sorted_paths", [])
             default_path_id = str(transit_disc.get("default_path_id", ""))
 
@@ -367,7 +367,7 @@ async def get_network_status():
     Lấy thông tin trạng thái toàn bộ mạng hiện tại từ Clean Atomic Snapshot (Producer-Consumer).
     Triệt tiêu việc tính toán lặp lại đồ thị Dijkstra (Bước 6).
     """
-    snapshot = telemetry_service.get_latest_snapshot(force_refresh=True)
+    snapshot = await asyncio.to_thread(telemetry_service.get_latest_snapshot, False)
     snapshot["has_ai_checkpoint"] = _has_gru_checkpoint()
     return NetworkStatusResponse(**snapshot)
 

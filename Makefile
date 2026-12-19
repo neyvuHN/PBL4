@@ -1,4 +1,4 @@
-.PHONY: help ryu ryu-stp topo backend client frontend \
+.PHONY: help ryu ryu-stp topo backend backend-manual client frontend \
         clean-mn clean-ryu clean-iperf clean-all \
         case-0 case-1 case-2 case-3 \
         scenario-1 scenario-2 scenario-3 scenario-4 scenario-5
@@ -27,7 +27,8 @@ help:
 	@echo "   make ryu          : Chạy Ryu Controller (Standard BFS Routing)"
 	@echo "   make ryu-stp      : Chạy Ryu Controller (kèm STP chống loop)"
 	@echo "   make topo         : Khởi chạy Mininet Topology cơ bản (sudo)"
-	@echo "   make backend      : Khởi chạy FastAPI Backend Server"
+	@echo "   make backend      : Khởi chạy FastAPI Backend Server (AUTO_AI)"
+	@echo "   make backend-manual: Khởi chạy FastAPI Backend Server (MANUAL - cho case-0/case-1)"
 	@echo "   make frontend     : Khởi chạy Next.js Web NOC Dashboard"
 	@echo "   make clean-all    : Dọn dẹp toàn bộ Mininet, Ryu, iPerf & giải phóng cổng"
 	@echo "=================================================================="
@@ -62,25 +63,27 @@ case-3:
 # 2. 5 KỊCH BẢN KIỂM THỬ MININET (CHẠY TẠI TERMINAL 2)
 # ==============================================================================
 
+SEED_ARG = $(if $(strip $(SEED)),--seed $(strip $(SEED)),)
+
 # KB1: Tải nền bình thường (Normal Traffic Baseline)
 scenario-1:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_1_normal_traffic.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_1_normal_traffic.yaml $(SEED_ARG)
 
 # KB2: Giờ cao điểm đa luồng & tải chiều về Downstream (Peak Hours)
 scenario-2:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_2_peak_hours.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_2_peak_hours.yaml $(SEED_ARG)
 
 # KB3: Quá tải & nghẽn mạng WAN, xung Microburst (Network Congestion)
 scenario-3:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_3_network_congestion.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_3_network_congestion.yaml $(SEED_ARG)
 
 # KB4: Sự cố đứt cáp quang tuyến chính s12-s16 & phục hồi (Link Failure & Failover)
 scenario-4:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_4_link_failure.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_4_link_failure.yaml $(SEED_ARG)
 
 # KB5: Benchmark toàn diện 190s đối chứng cả 4 trường hợp (Golden Benchmark)
 scenario-5:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_5_ai_rerouting_benchmark.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_5_ai_rerouting_benchmark.yaml $(SEED_ARG)
 
 # ==============================================================================
 # 3. CÁC TIỆN ÍCH HỆ THỐNG VÀ DỌN DẸP
@@ -97,6 +100,9 @@ topo:
 
 backend:
 	uv run $(PYTHON) -m backend_ai.main
+
+backend-manual:
+	BACKEND_MODE=MANUAL uv run $(PYTHON) -m backend_ai.main
 
 frontend:
 	cd frontend && npm run dev
