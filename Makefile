@@ -63,25 +63,27 @@ case-3:
 # 2. 5 KỊCH BẢN KIỂM THỬ MININET (CHẠY TẠI TERMINAL 2)
 # ==============================================================================
 
+SEED_ARG = $(if $(strip $(SEED)),--seed $(strip $(SEED)),)
+
 # KB1: Tải nền bình thường (Normal Traffic Baseline)
 scenario-1:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_1_normal_traffic.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_1_normal_traffic.yaml $(SEED_ARG)
 
 # KB2: Giờ cao điểm đa luồng & tải chiều về Downstream (Peak Hours)
 scenario-2:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_2_peak_hours.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_2_peak_hours.yaml $(SEED_ARG)
 
 # KB3: Quá tải & nghẽn mạng WAN, xung Microburst (Network Congestion)
 scenario-3:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_3_network_congestion.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_3_network_congestion.yaml $(SEED_ARG)
 
 # KB4: Sự cố đứt cáp quang tuyến chính s12-s16 & phục hồi (Link Failure & Failover)
 scenario-4:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_4_link_failure.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_4_link_failure.yaml $(SEED_ARG)
 
 # KB5: Benchmark toàn diện 190s đối chứng cả 4 trường hợp (Golden Benchmark)
 scenario-5:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_5_ai_rerouting_benchmark.yaml
+	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_5_ai_rerouting_benchmark.yaml $(SEED_ARG)
 
 # ==============================================================================
 # 3. CÁC TIỆN ÍCH HỆ THỐNG VÀ DỌN DẸP
