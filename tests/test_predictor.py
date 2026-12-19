@@ -145,6 +145,116 @@ class TestPredictionService(unittest.TestCase):
         scaled = restored.transform_features(sample)
         self.assertEqual(scaled.shape, (2, 2))
 
+    def test_08_segmented_inst_split_and_finetune_from_pretrained(self):
+        """Kiểm thử finetune từ checkpoint pretrained với chia tập theo inst_id (lookback=20, horizon_steps=10)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # 1. Tạo checkpoint pretrained với lookback=10, horizon_steps=1
+            t_pre = np.linspace(0, 10 * np.pi, 140)
+            pre_csv = os.path.join(tmpdir, "pretrain.csv")
+            pd.DataFrame({"bandwidth_mbps": 20.0 + 10.0 * np.sin(t_pre)}).to_csv(pre_csv, index=False)
+            pre_ckpt = os.path.join(tmpdir, "pretrained.pt")
+            train_model(
+                data_path=pre_csv,
+                save_path=pre_ckpt,
+                feature_mode="bw_delta",
+                scale_mode="window_max",
+                residual=True,
+                lookback=10,
+                horizon_steps=1,
+                horizon_seconds=5,
+                hidden_size=16,
+                num_layers=2,
+                epochs=2,
+                batch_size=16,
+                seed=42,
+            )
+
+            # 2. Tạo segmented CSV mô phỏng các kịch bản Mininet riêng biệt
+            rows = []
+            for inst_id, scale in (("s1", 20.0), ("s2_a", 30.0), ("s2_b", 35.0)):
+                for i in range(60):
+                    bw = scale * (0.5 + 0.4 * np.sin(i * 0.2))
+                    rows.append({
+                        "inst_id": inst_id,
+                        "segment_id": 0,
+                        "id_time": i,
+                        "bandwidth_mbps": float(bw),
+                    })
+            seg_csv = os.path.join(tmpdir, "segments.csv")
+            pd.DataFrame(rows).to_csv(seg_csv, index=False)
+
+            # Overlap hoặc inst_id không tồn tại phải fail-fast
+            ft_ckpt = os.path.join(tmpdir, "finetuned.pt")
+            with self.assertRaises(ValueError):
+                train_model(
+                    data_path=seg_csv,
+                    save_path=ft_ckpt,
+                    pretrained_path=pre_ckpt,
+                    train_inst_ids=["s1", "s2_a"],
+                    val_inst_ids=["s2_a"],
+                    hidden_size=16,
+                    num_layers=2,
+                    epochs=2,
+                    seed=42,
+                )
+            with self.assertRaises(ValueError):
+                train_model(
+                    data_path=seg_csv,
+                    save_path=ft_ckpt,
+                    pretrained_path=pre_ckpt,
+                    train_inst_ids=["s1"],
+                    val_inst_ids=["missing_inst"],
+                    hidden_size=16,
+                    num_layers=2,
+                    epochs=2,
+                    seed=42,
+                )
+
+            # Kiến trúc không khớp phải fail-fast
+            with self.assertRaises(ValueError):
+                train_model(
+                    data_path=seg_csv,
+                    save_path=ft_ckpt,
+                    pretrained_path=pre_ckpt,
+                    train_inst_ids=["s1", "s2_a"],
+                    val_inst_ids=["s2_b"],
+                    hidden_size=32,
+                    num_layers=2,
+                    epochs=2,
+                    seed=42,
+                )
+
+            # 3. Finetune hợp lệ 20 -> 10 bước
+            ckpt = train_model(
+                data_path=seg_csv,
+                save_path=ft_ckpt,
+                pretrained_path=pre_ckpt,
+                feature_mode="bw_delta",
+                scale_mode="window_max",
+                residual=True,
+                lookback=20,
+                horizon_steps=10,
+                horizon_seconds=5,
+                hidden_size=16,
+                num_layers=2,
+                epochs=2,
+                batch_size=16,
+                lr=3e-4,
+                train_inst_ids=["s1", "s2_a"],
+                val_inst_ids=["s2_b"],
+                seed=42,
+            )
+            self.assertEqual(ckpt["data_config"]["lookback"], 20)
+            self.assertEqual(ckpt["data_config"]["horizon_steps"], 10)
+            self.assertEqual(ckpt["data_config"]["pretrained_path"], pre_ckpt)
+            self.assertIsNone(ckpt["metrics"]["test_rmse"])
+
+            predictor = TrafficPredictor(checkpoint_path=ft_ckpt)
+            self.assertEqual(predictor.lookback, 20)
+            self.assertEqual(predictor.horizon_seconds, 5)
+            pred = predictor.predict([15.0 + i * 0.3 for i in range(20)])
+            self.assertGreaterEqual(pred, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
