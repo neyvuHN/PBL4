@@ -13,7 +13,7 @@ import copy
 import logging
 import os
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
@@ -203,6 +203,21 @@ def _extract_windows_from_split_df(
     return np.concatenate(x_parts, axis=0), np.concatenate(y_parts, axis=0)
 
 
+def _parse_csv_inst_ids(df: pd.DataFrame, ids: Sequence[str], split_name: str) -> List[str]:
+    """Chuẩn hóa và kiểm tra danh sách inst_id cho split; fail-fast nếu rỗng hoặc thiếu trong dataset."""
+    cleaned = [str(item).strip() for item in ids if str(item).strip()]
+    if not cleaned:
+        raise ValueError(f"[AI Train ERROR] Danh sách {split_name}_inst_ids không được rỗng.")
+    available = set(df["inst_id"].unique().tolist())
+    missing = [item for item in cleaned if item not in available]
+    if missing:
+        raise ValueError(
+            f"[AI Train ERROR] Các {split_name}_inst_ids không tồn tại trong dataset: {missing}. "
+            f"Hiện có: {sorted(available)}"
+        )
+    return cleaned
+
+
 def load_segmented_splits(
     data_path: str,
     target_col: str = "bandwidth_mbps",
@@ -212,15 +227,32 @@ def load_segmented_splits(
     train_ratio: float = 0.7,
     val_ratio: float = 0.15,
     stride: int = 1,
-) -> Tuple[Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray]]:
+    train_inst_ids: Optional[Sequence[str]] = None,
+    val_inst_ids: Optional[Sequence[str]] = None,
+    test_inst_ids: Optional[Sequence[str]] = None,
+) -> Tuple[
+    Tuple[np.ndarray, np.ndarray],
+    Tuple[np.ndarray, np.ndarray],
+    Optional[Tuple[np.ndarray, np.ndarray]],
+]:
     """
-    Nạp dataset đa tổ chức/đa đoạn (như `all_clean_segments.csv`), chia Train/Val/Test theo trục `id_time`
-    và cắt cửa sổ trượt riêng biệt trên từng `(inst_id, segment_id)` (không vắt ngang gap/tổ chức).
+    Nạp dataset đa tổ chức/đa đoạn (như `all_clean_segments.csv` hoặc `mininet_finetune_segments.csv`).
+    Hỗ trợ 2 chế độ chia tập:
+    - Mặc định (không truyền train_inst_ids/val_inst_ids): chia Train/Val/Test theo trục `id_time`.
+    - Theo danh sách `inst_id` (`train_inst_ids`, `val_inst_ids`, tùy chọn `test_inst_ids`):
+      giữ trọn 100% diễn biến từng file/kịch bản và tách hoàn toàn giữa các seed.
     """
     if not data_path or not os.path.exists(data_path):
         raise FileNotFoundError(f"[AI Train ERROR] Không tìm thấy file dataset tại: '{data_path}'.")
-    if not (0.0 < train_ratio < 1.0) or not (0.0 < val_ratio < 1.0) or (train_ratio + val_ratio >= 1.0):
-        raise ValueError(f"[AI Train ERROR] Tỷ lệ chia train_ratio={train_ratio}, val_ratio={val_ratio} không hợp lệ.")
+
+    using_inst_split = (
+        train_inst_ids is not None
+        or val_inst_ids is not None
+        or test_inst_ids is not None
+    )
+    if not using_inst_split:
+        if not (0.0 < train_ratio < 1.0) or not (0.0 < val_ratio < 1.0) or (train_ratio + val_ratio >= 1.0):
+            raise ValueError(f"[AI Train ERROR] Tỷ lệ chia train_ratio={train_ratio}, val_ratio={val_ratio} không hợp lệ.")
 
     required_cols = ["inst_id", "segment_id", "id_time", target_col]
     header_cols = list(pd.read_csv(data_path, nrows=0).columns)
@@ -244,6 +276,34 @@ def load_segmented_splits(
         raise ValueError(f"[AI Train ERROR] File dataset '{data_path}' rỗng.")
     if not np.all(np.isfinite(df[target_col].to_numpy())):
         raise ValueError(f"[AI Train ERROR] Cột '{target_col}' trong '{data_path}' chứa NaN hoặc Inf.")
+
+    if using_inst_split:
+        if train_inst_ids is None or val_inst_ids is None:
+            raise ValueError(
+                "[AI Train ERROR] Khi chia theo inst_id, bắt buộc phải cung cấp cả train_inst_ids và val_inst_ids."
+            )
+        train_ids = _parse_csv_inst_ids(df, train_inst_ids, "train")
+        val_ids = _parse_csv_inst_ids(df, val_inst_ids, "val")
+        test_ids = _parse_csv_inst_ids(df, test_inst_ids, "test") if test_inst_ids else []
+
+        overlap_tv = set(train_ids) & set(val_ids)
+        overlap_tt = set(train_ids) & set(test_ids)
+        overlap_vt = set(val_ids) & set(test_ids)
+        if overlap_tv or overlap_tt or overlap_vt:
+            raise ValueError(
+                f"[AI Train ERROR] Danh sách inst_id bị trùng lặp giữa các tập: "
+                f"train&val={sorted(overlap_tv)}, train&test={sorted(overlap_tt)}, val&test={sorted(overlap_vt)}"
+            )
+
+        train_df = df[df["inst_id"].isin(train_ids)]
+        val_df = df[df["inst_id"].isin(val_ids)]
+        train_xy = _extract_windows_from_split_df(train_df, target_col, lookback, horizon_steps, feature_mode, stride)
+        val_xy = _extract_windows_from_split_df(val_df, target_col, lookback, horizon_steps, feature_mode, stride)
+        test_xy: Optional[Tuple[np.ndarray, np.ndarray]] = None
+        if test_ids:
+            test_df = df[df["inst_id"].isin(test_ids)]
+            test_xy = _extract_windows_from_split_df(test_df, target_col, lookback, horizon_steps, feature_mode, stride)
+        return train_xy, val_xy, test_xy
 
     unique_times = np.sort(df["id_time"].unique())
     if unique_times.size < 3:
@@ -363,10 +423,57 @@ def _evaluate_model(
     return float(np.sqrt(sq_err_sum / max(1, total_count)))
 
 
+def _load_pretrained_gru_weights(
+    pretrained_path: str,
+    model: GRUForecaster,
+    feature_mode: str,
+    scale_mode: str,
+    residual: bool,
+) -> Dict[str, Any]:
+    """Nạp trọng số từ checkpoint GRU pretrained để finetune (Fail-Fast nếu lệch kiến trúc)."""
+    if not os.path.exists(pretrained_path):
+        raise FileNotFoundError(
+            f"[AI Train ERROR] Không tìm thấy checkpoint pretrained tại: '{pretrained_path}'."
+        )
+
+    ckpt = torch.load(pretrained_path, map_location="cpu", weights_only=True)
+    if not isinstance(ckpt, dict) or ckpt.get("model_type") != "GRU":
+        raise ValueError(
+            f"[AI Train ERROR] Checkpoint pretrained '{pretrained_path}' không phải kiến trúc GRU hợp lệ."
+        )
+
+    mc = ckpt.get("model_config") or {}
+    dc = ckpt.get("data_config") or {}
+
+    if int(mc.get("input_size", -1)) != model.input_size:
+        raise ValueError(
+            f"[AI Train ERROR] Pretrained input_size={mc.get('input_size')} không khớp với "
+            f"feature_mode='{feature_mode}' (yêu cầu {model.input_size})."
+        )
+    if int(mc.get("hidden_size", -1)) != model.hidden_size or int(mc.get("num_layers", -1)) != model.num_layers:
+        raise ValueError(
+            f"[AI Train ERROR] Kiến trúc pretrained (hidden={mc.get('hidden_size')}, layers={mc.get('num_layers')}) "
+            f"không khớp cấu hình finetune (hidden={model.hidden_size}, layers={model.num_layers})."
+        )
+    if bool(mc.get("residual", False)) != bool(residual):
+        raise ValueError(
+            f"[AI Train ERROR] Pretrained residual={mc.get('residual')} không khớp với residual={residual}."
+        )
+    pretrained_scale_mode = str(dc.get("scale_mode", "zscore"))
+    if pretrained_scale_mode != scale_mode:
+        raise ValueError(
+            f"[AI Train ERROR] Pretrained scale_mode='{pretrained_scale_mode}' không khớp với '{scale_mode}'."
+        )
+
+    model.load_state_dict(ckpt["model_state_dict"])
+    return ckpt
+
+
 def train_model(
     data_path: str,
     target_col: str = "bandwidth_mbps",
     save_path: str = "data/checkpoints/gru_model.pt",
+    pretrained_path: Optional[str] = None,
     feature_mode: str = "bw_delta",
     scale_mode: Optional[str] = None,
     min_window_scale: float = 0.05,
@@ -386,14 +493,18 @@ def train_model(
     lr: float = 1e-3,
     train_ratio: float = 0.7,
     val_ratio: float = 0.15,
+    train_inst_ids: Optional[Sequence[str]] = None,
+    val_inst_ids: Optional[Sequence[str]] = None,
+    test_inst_ids: Optional[Sequence[str]] = None,
     device: str = "auto",
     seed: int = 42,
     progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """
-    Quy trình huấn luyện chuẩn hóa mô hình GRUForecaster trên dữ liệu chuỗi thời gian thật.
-    Hỗ trợ cả dataset chuỗi đơn lẫn dataset đa đoạn (`all_clean_segments.csv`), chạy GPU CUDA hoặc CPU,
-    tích hợp Residual Prediction (`pred = last_bw + delta`) và LR Scheduler (`cosine` / `plateau`).
+    Quy trình huấn luyện / finetune chuẩn hóa mô hình GRUForecaster trên dữ liệu chuỗi thời gian thật.
+    Hỗ trợ cả dataset chuỗi đơn lẫn dataset đa đoạn (`all_clean_segments.csv`, `mininet_finetune_segments.csv`),
+    chia tập theo `id_time` hoặc theo danh sách `inst_id`, nạp trọng số pretrained để finetune,
+    chạy GPU CUDA hoặc CPU, tích hợp Residual Prediction và LR Scheduler (`cosine` / `plateau`).
     """
     mode = validate_feature_mode(feature_mode)
     if epochs < 1 or batch_size < 1 or lr <= 0:
@@ -409,12 +520,18 @@ def train_model(
         torch.cuda.manual_seed_all(seed)
 
     is_segmented = _is_segmented_csv(data_path)
+    if (train_inst_ids is not None or val_inst_ids is not None or test_inst_ids is not None) and not is_segmented:
+        raise ValueError(
+            "[AI Train ERROR] Chia tập theo inst_id chỉ áp dụng cho dataset đa đoạn có cột inst_id, segment_id, id_time."
+        )
+
     resolved_scale_mode = validate_scale_mode(
         scale_mode if scale_mode is not None else ("window_max" if is_segmented else "zscore")
     )
 
+    test_xy: Optional[Tuple[np.ndarray, np.ndarray]]
     if is_segmented:
-        (x_train_raw, y_train_raw), (x_val_raw, y_val_raw), (x_test_raw, y_test_raw) = load_segmented_splits(
+        (x_train_raw, y_train_raw), (x_val_raw, y_val_raw), test_xy = load_segmented_splits(
             data_path=data_path,
             target_col=target_col,
             lookback=lookback,
@@ -423,35 +540,45 @@ def train_model(
             train_ratio=train_ratio,
             val_ratio=val_ratio,
             stride=stride,
+            train_inst_ids=train_inst_ids,
+            val_inst_ids=val_inst_ids,
+            test_inst_ids=test_inst_ids,
         )
     else:
         series = load_bandwidth_series(data_path=data_path, target_col=target_col)
         train_raw, val_raw, test_raw = split_time_series(series, train_ratio=train_ratio, val_ratio=val_ratio)
         x_train_raw, y_train_raw = create_sliding_windows(train_raw, lookback, horizon_steps, mode, stride=stride)
         x_val_raw, y_val_raw = create_sliding_windows(val_raw, lookback, horizon_steps, mode, stride=stride)
-        x_test_raw, y_test_raw = create_sliding_windows(test_raw, lookback, horizon_steps, mode, stride=stride)
+        test_xy = create_sliding_windows(test_raw, lookback, horizon_steps, mode, stride=stride)
 
     scaler: Union[FeatureScaler, WindowMaxScaler]
     val_scales: Optional[np.ndarray] = None
     test_scales: Optional[np.ndarray] = None
+    x_test: Optional[np.ndarray] = None
+    x_test_raw: Optional[np.ndarray] = None
+    y_test_raw: Optional[np.ndarray] = None
 
     if resolved_scale_mode == "window_max":
         scaler = WindowMaxScaler(min_window_scale=min_window_scale)
         x_train_raw, y_train_raw, train_scales = scaler.filter_valid_windows(x_train_raw, y_train_raw)
         x_val_raw, y_val_raw, val_scales = scaler.filter_valid_windows(x_val_raw, y_val_raw)
-        x_test_raw, y_test_raw, test_scales = scaler.filter_valid_windows(x_test_raw, y_test_raw)
 
         x_train = scaler.transform_features_batch(x_train_raw, train_scales)
         y_train = scaler.transform_target_batch(y_train_raw, train_scales)
         x_val = scaler.transform_features_batch(x_val_raw, val_scales)
-        x_test = scaler.transform_features_batch(x_test_raw, test_scales)
+        if test_xy is not None:
+            x_test_raw, y_test_raw = test_xy
+            x_test_raw, y_test_raw, test_scales = scaler.filter_valid_windows(x_test_raw, y_test_raw)
+            x_test = scaler.transform_features_batch(x_test_raw, test_scales)
     else:
         # Fit Z-score scaler duy nhất trên tập train (zero data leakage)
         scaler = FeatureScaler.fit(x_train_raw, y_train_raw)
         x_train = scaler.transform_features(x_train_raw)
         y_train = scaler.transform_target(y_train_raw)
         x_val = scaler.transform_features(x_val_raw)
-        x_test = scaler.transform_features(x_test_raw)
+        if test_xy is not None:
+            x_test_raw, y_test_raw = test_xy
+            x_test = scaler.transform_features(x_test_raw)
 
     train_dataset = TensorDataset(torch.from_numpy(x_train), torch.from_numpy(y_train))
     train_loader = DataLoader(
@@ -468,7 +595,17 @@ def train_model(
         num_layers=num_layers,
         dropout=dropout,
         residual=residual,
-    ).to(target_device)
+    )
+    if pretrained_path:
+        _load_pretrained_gru_weights(
+            pretrained_path=pretrained_path,
+            model=model,
+            feature_mode=mode,
+            scale_mode=resolved_scale_mode,
+            residual=residual,
+        )
+    model = model.to(target_device)
+
     optimizer = optim.Adam(model.parameters(), lr=lr)
     lr_scheduler = _build_scheduler(optimizer, scheduler_mode=scheduler, epochs=epochs, min_lr=min_lr)
 
@@ -476,10 +613,12 @@ def train_model(
     best_state_dict = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
     history: List[Dict[str, Any]] = []
 
+    action_label = f"finetune từ '{pretrained_path}'" if pretrained_path else "train mới"
+    test_count = len(x_test) if x_test is not None else 0
     logger.info(
-        f"[AI Train] Bắt đầu train GRU ({mode}, {resolved_scale_mode}, residual={residual}, "
-        f"scheduler={scheduler}, loss={loss_fn}) trên {target_device} | "
-        f"train={len(x_train):,}, val={len(x_val):,}, test={len(x_test):,}"
+        f"[AI Train] Bắt đầu {action_label} GRU ({mode}, {resolved_scale_mode}, residual={residual}, "
+        f"lookback={lookback}, horizon_steps={horizon_steps}, scheduler={scheduler}, loss={loss_fn}) trên {target_device} | "
+        f"train={len(x_train):,}, val={len(x_val):,}, test={test_count:,}"
     )
 
     for epoch in range(1, epochs + 1):
@@ -536,12 +675,17 @@ def train_model(
 
     model.load_state_dict(best_state_dict)
     model.to(target_device)
-    test_rmse = _evaluate_model(
-        model, x_test, y_test_raw, scaler, device=target_device,
-        eval_batch_size=max(batch_size, 4096), scales=test_scales,
-    )
-    test_std = float(np.std(y_test_raw))
-    confidence_score = compute_confidence_score(test_rmse, test_std)
+    if x_test is not None and y_test_raw is not None:
+        test_rmse: Optional[float] = _evaluate_model(
+            model, x_test, y_test_raw, scaler, device=target_device,
+            eval_batch_size=max(batch_size, 4096), scales=test_scales,
+        )
+        conf_target_std = float(np.std(y_test_raw))
+        confidence_score = compute_confidence_score(test_rmse, conf_target_std)
+    else:
+        test_rmse = None
+        conf_target_std = float(np.std(y_val_raw))
+        confidence_score = compute_confidence_score(best_val_rmse, conf_target_std)
 
     save_dir = os.path.dirname(save_path)
     if save_dir:
@@ -568,31 +712,46 @@ def train_model(
             "horizon_seconds": horizon_seconds,
             "stride": stride,
             "target_col": target_col,
+            "pretrained_path": pretrained_path,
+            "train_inst_ids": list(train_inst_ids) if train_inst_ids is not None else None,
+            "val_inst_ids": list(val_inst_ids) if val_inst_ids is not None else None,
+            "test_inst_ids": list(test_inst_ids) if test_inst_ids is not None else None,
         },
         "scaler": scaler.to_dict(),
         "metrics": {
             "val_rmse": round(best_val_rmse, 4),
-            "test_rmse": round(test_rmse, 4),
+            "test_rmse": round(test_rmse, 4) if test_rmse is not None else None,
             "confidence_score": confidence_score,
             "train_samples": int(len(x_train_raw)),
             "val_samples": int(len(x_val_raw)),
-            "test_samples": int(len(x_test_raw)),
+            "test_samples": int(len(x_test_raw)) if x_test_raw is not None else 0,
         },
         "history": history,
     }
     torch.save(checkpoint, save_path)
+    rmse_summary = f"test_rmse={test_rmse:.4f} Mbps" if test_rmse is not None else f"best_val_rmse={best_val_rmse:.4f} Mbps"
     logger.info(
         f"[AI Train] Hoàn tất huấn luyện GRU ({mode}, {resolved_scale_mode}, residual={residual}). "
-        f"test_rmse={test_rmse:.4f} Mbps | confidence={confidence_score} | Checkpoint: {save_path}"
+        f"{rmse_summary} | confidence={confidence_score} | Checkpoint: {save_path}"
     )
     return checkpoint
 
 
+def _split_csv_arg(raw: Optional[str]) -> Optional[List[str]]:
+    if not raw:
+        return None
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
 def _build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Train GRU Traffic Forecasting Model")
+    parser = argparse.ArgumentParser(description="Train or Finetune GRU Traffic Forecasting Model")
     parser.add_argument("--data-path", required=True, help="Đường dẫn tới dataset (.csv hoặc .npy)")
     parser.add_argument("--target-col", default="bandwidth_mbps", help="Tên cột lưu lượng trong file CSV")
     parser.add_argument("--save-path", default="data/checkpoints/gru_model.pt", help="Đường dẫn lưu checkpoint")
+    parser.add_argument("--pretrained-path", default=None, help="Checkpoint GRU pretrained để finetune (tùy chọn)")
+    parser.add_argument("--train-inst-ids", default=None, help="Danh sách inst_id cho tập Train (phân tách dấu phẩy)")
+    parser.add_argument("--val-inst-ids", default=None, help="Danh sách inst_id cho tập Validation (phân tách dấu phẩy)")
+    parser.add_argument("--test-inst-ids", default=None, help="Danh sách inst_id cho tập Test (phân tách dấu phẩy)")
     parser.add_argument(
         "--feature-mode",
         choices=FEATURE_MODES,
@@ -632,6 +791,7 @@ if __name__ == "__main__":
         data_path=args.data_path,
         target_col=args.target_col,
         save_path=args.save_path,
+        pretrained_path=args.pretrained_path,
         feature_mode=args.feature_mode,
         scale_mode=args.scale_mode,
         min_window_scale=args.min_window_scale,
@@ -649,6 +809,9 @@ if __name__ == "__main__":
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,
+        train_inst_ids=_split_csv_arg(args.train_inst_ids),
+        val_inst_ids=_split_csv_arg(args.val_inst_ids),
+        test_inst_ids=_split_csv_arg(args.test_inst_ids),
         device=args.device,
         seed=args.seed,
     )
