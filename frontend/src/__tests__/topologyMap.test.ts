@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { TopologyMap } from '@/components/topology/TopologyMap';
+import { TopologyMap, buildCanvasEdges } from '@/components/topology/TopologyMap';
 import { TopologyData } from '@/types/network';
 
 beforeAll(() => {
@@ -88,5 +88,139 @@ describe('TopologyMap render check', () => {
     expect(screen.getByLabelText('Layout Version Name')).toBeInTheDocument();
     expect(screen.getByLabelText('Zone DMZ color')).toBeInTheDocument();
     expect(screen.getByLabelText('Zone WAN color')).toBeInTheDocument();
+  });
+
+  it('does not animate or highlight stale 0-Mbps cached OpenFlow routes when another flow makes network LIVE_ACTIVE', () => {
+    const topo: TopologyData = {
+      timestamp: 2000,
+      is_live_connected: true,
+      zones: [{ id: 'WAN', name: 'WAN', order: 1, color: 'amber', color_hex: '#f59e0b' }],
+      warnings: [],
+      nodes: [
+        {
+          id: '11',
+          dpid: '000000000000000b',
+          label: 'SW A',
+          type: 'switch',
+          zone: 'WAN',
+          tier: 1,
+          status: 'online',
+          is_unconfigured: false,
+          load_percent: 0,
+        },
+        {
+          id: '13',
+          dpid: '000000000000000d',
+          label: 'SW B',
+          type: 'switch',
+          zone: 'WAN',
+          tier: 1,
+          status: 'online',
+          is_unconfigured: false,
+          load_percent: 17,
+        },
+        {
+          id: '16',
+          dpid: '0000000000000010',
+          label: 'WAN2',
+          type: 'wan',
+          zone: 'WAN',
+          tier: 2,
+          status: 'online',
+          is_unconfigured: false,
+          load_percent: 17,
+        },
+      ],
+      links: [
+        {
+          id: '11-16',
+          source: '11',
+          target: '16',
+          capacity: '50M',
+          current_traffic_mbps: 0,
+          is_congested: false,
+          is_bidirectional: true,
+          discovery_status: 'DISCOVERED',
+          is_unconfigured: false,
+        },
+        {
+          id: '13-16',
+          source: '13',
+          target: '16',
+          capacity: '50M',
+          current_traffic_mbps: 8.5,
+          is_congested: false,
+          is_bidirectional: true,
+          discovery_status: 'DISCOVERED',
+          is_unconfigured: false,
+        },
+        {
+          id: '16-7',
+          source: '16',
+          target: '7',
+          capacity: '50M',
+          current_traffic_mbps: 8.5,
+          is_congested: false,
+          is_bidirectional: true,
+          discovery_status: 'DISCOVERED',
+          is_unconfigured: false,
+        },
+      ],
+      active_flow_paths: [
+        {
+          flow_id: 'flow_stale_a_to_core',
+          source: '11',
+          target: '7',
+          links: [
+            { from: '11', to: '16' },
+            { from: '16', to: '7' },
+          ],
+          routing_state: 'DEFAULT',
+          active_path_id: '16',
+          state: 'DEFAULT_PATH',
+          highlight_color: '#10b981',
+        },
+        {
+          flow_id: 'flow_active_b_to_core',
+          source: '13',
+          target: '7',
+          links: [
+            { from: '13', to: '16' },
+            { from: '16', to: '7' },
+          ],
+          routing_state: 'DEFAULT',
+          active_path_id: '16',
+          state: 'DEFAULT_PATH',
+          highlight_color: '#a855f7',
+        },
+      ],
+    };
+
+    const edges = buildCanvasEdges({
+      topology: topo,
+      positions: {
+        '11': { x: 0, y: 0 },
+        '13': { x: 0, y: 100 },
+        '16': { x: 200, y: 50 },
+        '7': { x: 400, y: 50 },
+      },
+      selectedLinkId: null,
+    });
+
+    const staleEdge = edges.find((e) => e.id === '11-16')!;
+    const activeEdge = edges.find((e) => e.id === '13-16')!;
+    const sharedEdge = edges.find((e) => e.id === '16-7')!;
+
+    // Stale 0-Mbps route stays completely idle
+    expect(staleEdge.data?.isFlowActive).toBe(false);
+    expect(staleEdge.data?.highlightColor).toBeNull();
+    expect(staleEdge.data?.flowDirection).toBe('none');
+
+    // Active 8.5M flow lights up purple, and shared WAN2->Core edge inherits active purple (not stale green)
+    expect(activeEdge.data?.isFlowActive).toBe(true);
+    expect(activeEdge.data?.highlightColor).toBe('#a855f7');
+    expect(activeEdge.data?.flowDirection).toBe('forward');
+    expect(sharedEdge.data?.isFlowActive).toBe(true);
+    expect(sharedEdge.data?.highlightColor).toBe('#a855f7');
   });
 });

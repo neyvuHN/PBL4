@@ -38,6 +38,16 @@ def invert_match_fields(match: Optional[Dict[str, Any]]) -> Optional[Dict[str, A
     if not match:
         return {}
     rev = dict(match)
+    if "eth_src" in match and "eth_dst" in match:
+        rev["eth_src"] = match["eth_dst"]
+        rev["eth_dst"] = match["eth_src"]
+    elif "eth_src" in match:
+        rev["eth_dst"] = match["eth_src"]
+        del rev["eth_src"]
+    elif "eth_dst" in match:
+        rev["eth_src"] = match["eth_dst"]
+        del rev["eth_dst"]
+
     if "ipv4_src" in match and "ipv4_dst" in match:
         rev["ipv4_src"] = match["ipv4_dst"]
         rev["ipv4_dst"] = match["ipv4_src"]

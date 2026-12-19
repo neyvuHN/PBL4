@@ -19,33 +19,97 @@ import {
   ThemeMode,
   TopFlowInfo,
   TopologyData,
+  TopologyNode,
 } from '@/types/network';
 import { TrafficChart } from '@/components/common/TrafficChart';
 
 export const AUTO_AI_LOCKOUT_PROMPT = 'Switch to MANUAL mode to perform manual steering.';
 
-function flowToMatchFields(flow: TopFlowInfo): Record<string, unknown> {
-  const match: Record<string, unknown> = {
-    eth_type: 0x0800,
-    ipv4_src: flow.src_ip,
-    ipv4_dst: flow.dst_ip,
-  };
-  const proto = flow.protocol.toUpperCase();
-  const parsedPort =
-    flow.dst_port !== null && flow.dst_port !== undefined ? Number(flow.dst_port) : NaN;
+const IPV4_REGEX =
+  /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 
-  if (proto === 'TCP') {
-    match.ip_proto = 6;
-    if (Number.isInteger(parsedPort) && parsedPort > 0) {
-      match.tcp_dst = parsedPort;
-    }
-  } else if (proto === 'UDP') {
-    match.ip_proto = 17;
-    if (Number.isInteger(parsedPort) && parsedPort > 0) {
-      match.udp_dst = parsedPort;
-    }
+interface ResolvedFlowEndpoint {
+  ipv4: string | null;
+  mac: string | null;
+  displayLabel: string;
+}
+
+function resolveFlowEndpoint(rawValue: string, nodes: TopologyNode[]): ResolvedFlowEndpoint {
+  const trimmed = rawValue.trim();
+  if (IPV4_REGEX.test(trimmed)) {
+    const matchedNode = nodes.find(
+      (n) => n.ip && n.ip.split('/')[0].trim() === trimmed
+    );
+    return {
+      ipv4: trimmed,
+      mac: matchedNode?.mac ?? null,
+      displayLabel: matchedNode ? `${trimmed} (${matchedNode.label})` : trimmed,
+    };
   }
-  return match;
+
+  if (trimmed.includes(':') && !trimmed.includes('.')) {
+    const matchedNode = nodes.find(
+      (n) => n.mac && n.mac.toLowerCase() === trimmed.toLowerCase()
+    );
+    const cleanIp = matchedNode?.ip ? matchedNode.ip.split('/')[0].trim() : null;
+    if (cleanIp && IPV4_REGEX.test(cleanIp)) {
+      return {
+        ipv4: cleanIp,
+        mac: trimmed,
+        displayLabel: `${cleanIp} (${matchedNode?.label ?? trimmed})`,
+      };
+    }
+    return {
+      ipv4: null,
+      mac: trimmed,
+      displayLabel: matchedNode ? `${trimmed} (${matchedNode.label})` : trimmed,
+    };
+  }
+
+  return { ipv4: null, mac: null, displayLabel: trimmed };
+}
+
+export function flowToMatchFields(
+  flow: TopFlowInfo,
+  nodes: TopologyNode[] = []
+): Record<string, unknown> {
+  const src = resolveFlowEndpoint(flow.src_ip, nodes);
+  const dst = resolveFlowEndpoint(flow.dst_ip, nodes);
+
+  if (src.ipv4 && dst.ipv4) {
+    const match: Record<string, unknown> = {
+      eth_type: 0x0800,
+      ipv4_src: src.ipv4,
+      ipv4_dst: dst.ipv4,
+    };
+    const proto = flow.protocol.toUpperCase();
+    const parsedPort =
+      flow.dst_port !== null && flow.dst_port !== undefined ? Number(flow.dst_port) : NaN;
+
+    if (proto === 'TCP') {
+      match.ip_proto = 6;
+      if (Number.isInteger(parsedPort) && parsedPort > 0) {
+        match.tcp_dst = parsedPort;
+      }
+    } else if (proto === 'UDP') {
+      match.ip_proto = 17;
+      if (Number.isInteger(parsedPort) && parsedPort > 0) {
+        match.udp_dst = parsedPort;
+      }
+    }
+    return match;
+  }
+
+  if (src.mac && dst.mac) {
+    return {
+      eth_src: src.mac,
+      eth_dst: dst.mac,
+    };
+  }
+
+  throw new Error(
+    `Cannot serialize match_fields for flow "${flow.src_ip} -> ${flow.dst_ip}": endpoint is neither IPv4 nor resolvable MAC.`
+  );
 }
 
 interface AiTrafficControlViewProps {
@@ -141,7 +205,14 @@ export function AiTrafficControlView({
     }
 
     const picked = topFlows.find((f) => f.flow_id === selectedFlowId);
-    await onReroute(selectedPathId, picked ? flowToMatchFields(picked) : undefined);
+    try {
+      const matchFields = picked ? flowToMatchFields(picked, topology?.nodes ?? []) : undefined;
+      await onReroute(selectedPathId, matchFields);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid flow match criteria';
+      console.warn('[AiTrafficControlView] Flow serialization error:', err);
+      setLocalError(msg);
+    }
   };
 
   const manualDisabled = isDisconnected || isAutoAi || isMutating;
@@ -326,13 +397,17 @@ export function AiTrafficControlView({
                   onChange={(ev) => setSelectedFlowId(ev.target.value)}
                   className="w-full rounded-xl px-3 py-2 text-xs bg-noc-input text-noc-text border border-noc-borderStrong"
                 >
-                  {topFlows.map((f) => (
-                    <option key={f.flow_id} value={f.flow_id}>
-                      {f.src_ip} → {f.dst_ip} ({f.protocol}
-                      {f.dst_port ? `:${f.dst_port}` : ''}) · {f.bandwidth_mbps.toFixed(2)} Mbps ·{' '}
-                      {f.switch_name}
-                    </option>
-                  ))}
+                  {topFlows.map((f) => {
+                    const srcDisplay = resolveFlowEndpoint(f.src_ip, topology?.nodes ?? []).displayLabel;
+                    const dstDisplay = resolveFlowEndpoint(f.dst_ip, topology?.nodes ?? []).displayLabel;
+                    return (
+                      <option key={f.flow_id} value={f.flow_id}>
+                        {srcDisplay} → {dstDisplay} ({f.protocol}
+                        {f.dst_port ? `:${f.dst_port}` : ''}) · {f.bandwidth_mbps.toFixed(2)} Mbps ·{' '}
+                        {f.switch_name}
+                      </option>
+                    );
+                  })}
                 </select>
               )}
             </div>

@@ -61,6 +61,52 @@ flow_manager_instance = _LazyShimProxy(get_flow_manager_instance)
 topology_service.monitor = telemetry_service.monitor
 
 
+def _to_ipv4_if_mac(ep_val: str) -> Optional[str]:
+    ep_s = str(ep_val).strip()
+    if ":" in ep_s and "." not in ep_s:
+        dev = topology_service.devices_by_mac.get(ep_s.lower())
+        if dev and dev.get("ip"):
+            return str(dev["ip"]).split("/")[0].strip()
+        return None
+    return ep_s
+
+
+def normalize_control_match_fields(raw_match: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Chuẩn hóa match_fields nhận từ UI/API (hỗ trợ cả L2 MAC từ flow_stats lẫn IPv4 5-tuple).
+    Nếu client gửi địa chỉ MAC trong ipv4_src/ipv4_dst, tự động phân giải sang IPv4 thực từ SSOT metadata
+    hoặc chuyển sang eth_src/eth_dst hợp lệ cho Ryu FlowMod (không để MAC rơi vào trường ipv4_src).
+    """
+    normalized = dict(raw_match)
+    raw_src = normalized.get("ipv4_src")
+    raw_dst = normalized.get("ipv4_dst")
+
+    if raw_src is not None and raw_dst is not None:
+        src_str = str(raw_src).strip()
+        dst_str = str(raw_dst).strip()
+        src_ipv4 = _to_ipv4_if_mac(src_str)
+        dst_ipv4 = _to_ipv4_if_mac(dst_str)
+        if src_ipv4 and dst_ipv4:
+            normalized["eth_type"] = normalized.get("eth_type", 0x0800)
+            normalized["ipv4_src"] = src_ipv4
+            normalized["ipv4_dst"] = dst_ipv4
+        elif ":" in src_str and ":" in dst_str and "." not in src_str and "." not in dst_str:
+            normalized.pop("ipv4_src", None)
+            normalized.pop("ipv4_dst", None)
+            normalized.pop("eth_type", None)
+            normalized.pop("ip_proto", None)
+            normalized.pop("tcp_dst", None)
+            normalized.pop("udp_dst", None)
+            normalized["eth_src"] = src_str
+            normalized["eth_dst"] = dst_str
+        else:
+            raise ValueError(
+                f"Địa chỉ endpoint không hợp lệ trong match_fields: ipv4_src='{src_str}', ipv4_dst='{dst_str}'."
+            )
+
+    return normalized
+
+
 def extract_elephant_flow_match(
     top_flows: list,
     target_path_id: Optional[str] = None
@@ -127,17 +173,11 @@ def extract_elephant_flow_match(
     if not src_ep or not dst_ep:
         return None
 
-    def _to_ipv4_if_mac(ep_val: str) -> Optional[str]:
-        ep_s = str(ep_val).strip()
-        if ":" in ep_s and "." not in ep_s:
-            dev = topology_service.devices_by_mac.get(ep_s.lower())
-            if dev and dev.get("ip"):
-                return str(dev["ip"]).split("/")[0].strip()
-            return None
-        return ep_s
+    def _to_ipv4(ep_val: str) -> Optional[str]:
+        return _to_ipv4_if_mac(ep_val)
 
-    src_ipv4 = _to_ipv4_if_mac(str(src_ep))
-    dst_ipv4 = _to_ipv4_if_mac(str(dst_ep))
+    src_ipv4 = _to_ipv4(str(src_ep))
+    dst_ipv4 = _to_ipv4(str(dst_ep))
 
     if src_ipv4 and dst_ipv4:
         match: Dict[str, Any] = {
@@ -184,8 +224,8 @@ def apply_path_steering(
       Nếu target_path_id khác default_path_id:
       => Hành động REROUTE: Cài đặt cặp đôi luật đối xứng (Forward & Reverse) dẫn luồng qua tuyến target_path_id.
     """
-    src_ep = source_id or (match_fields.get("ipv4_src") if match_fields else None)
-    dst_ep = target_id or (match_fields.get("ipv4_dst") if match_fields else None)
+    src_ep = source_id or (match_fields.get("ipv4_src") if match_fields else None) or (match_fields.get("eth_src") if match_fields else None)
+    dst_ep = target_id or (match_fields.get("ipv4_dst") if match_fields else None) or (match_fields.get("eth_dst") if match_fields else None)
 
     # Nếu endpoint không thuộc topology, hủy giá trị để discover_transit_paths chạy Fabric Discovery
     res_src = src_ep if (src_ep and topology_service._resolve_switch_for_endpoint(src_ep)) else None
@@ -246,7 +286,11 @@ def apply_path_steering(
         rev_match = invert_match_fields(fwd_match)
         # Chỉ cài đặt chiều về (reverse_rules) khi match có ipv4_src/ipv4_dst để tách bạch 2 chiều,
         # tránh đá ngược gói tin chiều đi tại các switch trung gian.
-        effective_reverse_rules = reverse_rules if ("ipv4_src" in fwd_match and "ipv4_dst" in fwd_match) else []
+        effective_reverse_rules = (
+            reverse_rules
+            if (("ipv4_src" in fwd_match and "ipv4_dst" in fwd_match) or ("eth_src" in fwd_match and "eth_dst" in fwd_match))
+            else []
+        )
         all_ok = get_flow_manager_instance().reroute_symmetric_path(
             forward_rules=forward_rules,
             reverse_rules=effective_reverse_rules,
@@ -478,10 +522,16 @@ async def control_network(req: ControlRequest):
         else:
             target_p = str(target_p)
 
-        match_to_use = dict(req.match_fields) if getattr(req, "match_fields", None) else extract_elephant_flow_match(
-            system_state.get("top_flows", []),
-            target_path_id=target_p
-        )
+        if getattr(req, "match_fields", None):
+            try:
+                match_to_use = normalize_control_match_fields(dict(req.match_fields))
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+        else:
+            match_to_use = extract_elephant_flow_match(
+                system_state.get("top_flows", []),
+                target_path_id=target_p
+            )
         if not match_to_use:
             raise HTTPException(
                 status_code=400,
@@ -524,10 +574,11 @@ async def control_network(req: ControlRequest):
         logger.warning(f"[Backend Warning] Không tìm thấy dung lượng danh định cho tuyến '{curr_p_id}'. Đặt 0.0 Mbps theo Principle VIII.2 & X.")
         curr_cap = 0.0
 
+    last_fm_err = (get_flow_manager_instance().last_status or {}).get("error") if not steering_ok else None
     msg = (
         f"Hành động điều khiển [{req.action or 'UPDATE_CONFIG'}] đã được tiếp nhận thành công."
         if steering_ok
-        else f"Hành động điều khiển [{req.action}] THẤT BẠI: Không thể cài đặt FlowMod xuống Ryu Controller."
+        else f"Hành động điều khiển [{req.action}] THẤT BẠI: Không thể cài đặt FlowMod xuống Ryu Controller.{f' ({last_fm_err})' if last_fm_err else ''}"
     )
 
     return {

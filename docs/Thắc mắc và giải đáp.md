@@ -608,3 +608,24 @@ Việc giữ lại hai nhãn `"type": "firewall"` và `"type": "lb"` cho các sw
 * **Nguyên tắc phân định:**
   * **Nghẽn nội bộ LAN:** Do Tầng 1 (SDN Controller Dijkstra / Least-Loaded) tự phát hiện và bẻ đường vòng nội bộ trong tích tắc mà không đụng chạm đến WAN.
   * **Nghẽn liên vùng qua WAN:** Do Tầng 2 (Backend AI Policy) chịu trách nhiệm dự báo sớm đỉnh tải để nắn luồng qua các đường truyền WAN dự phòng thích hợp (`15, 16, 17`).
+
+---
+
+## CÂU HỎI: VÌ SAO GIÂY ĐẦU TIÊN KHI VỪA CHẠY LUỒNG MẠNG (ENTER) CHỈ CÓ VÀI CHẶNG SÁNG SỚM HƠN ~1 GIÂY SO VỚI CÁC CHẶNG CÒN LẠI, VÀ CÓ CẦN KHẮC PHỤC KHÔNG?
+
+> **Tình huống thực tế:** Ngay khoảnh khắc vừa bấm Enter chạy `iperf3` trong Mininet, trên bản đồ Topology có thể thấy một vài chặng giữa sáng lên trước, sau đó khoảng ~1 giây toàn bộ đường đi từ nguồn đến đích mới sáng đầy đủ và chạy hạt. Có cần khắc phục hiện tượng này không?
+
+### TRẢ LỜI: **KHÔNG NÊN "SỬA" BẰNG CÁCH TÔ MÀU TRƯỚC — ĐÂY LÀ ĐỘ TRỄ ĐO ĐẠC VẬT LÝ TRUNG THỰC**
+
+1. **Nguyên nhân vật lý trong kiến trúc 3 tầng:**
+   * **Tầng 1 (`controller/ryu_app.py`):** Vòng `_telemetry_monitor_loop` chạy chu kỳ **`hub.sleep(1.0)`** gửi `OFPPortStatsRequest` tuần tự tới từng switch. Các switch trả về `OFPPortStatsReply` không đồng thời trong cùng 1 mili-giây: ở giây đầu tiên khi luồng `iperf3` vừa khởi phát, một số switch đã trả `OFPPortStatsReply` (ra Mbps > 0) sớm hơn 1 nhịp so với các switch còn lại đang giữ `0.0 Mbps` từ chu kỳ cũ.
+   * **Tầng 2 (`backend_ai/services/telemetry_service.py`):** Poll `TELEMETRY_POLL_INTERVAL_SEC = 0.5s`.
+   * **Tầng 3 (`frontend/src/hooks/useNocTelemetry.ts`):** Poll `/api/network/topology` theo chu kỳ `TOPOLOGY_POLL_INTERVAL_MS = 2000ms` (`2.0s`), và `TopologyMap.tsx` (`buildCanvasEdges`) chỉ kích hoạt màu/hạt trên từng cạnh khi `link.current_traffic_mbps > 0`.
+
+2. **Vì sao KHÔNG nên "sửa" bằng cách tự suy đoán/tô màu trước trên Frontend:**
+   * Nếu ép Frontend tự tô màu toàn bộ chặng trong `active_flow_paths` khi cạnh đó vẫn đang có `current_traffic_mbps = 0.0`, hệ thống sẽ vi phạm **Principle VIII (tuyệt đối không hiển thị dữ liệu khi chưa đo được thực tế)** và tái diễn lỗi **tuyến cũ `idle_timeout=300s` "sống lại" giả tạo** (tuyến đã dừng `0.0 Mbps` bị tô màu chạy hạt lại mỗi khi có luồng khác bật mạng sang `LIVE_ACTIVE`).
+   * Giữ nguyên nguyên tắc **"đo được tới đâu, sáng tới đó"** phản ánh trung thực trạng thái từng switch ngoài thực tế và chuẩn khoa học của hệ thống giám sát SDN.
+
+3. **Hướng tối ưu nếu muốn giảm trễ hiển thị trong tương lai (tùy chọn, không bắt buộc cho đồ án):**
+   * Có thể nâng cấp đẩy cập nhật `topology` trực tiếp qua WebSocket (thay cho chu kỳ poll HTTP `2.0s` hiện tại) để giảm độ trễ từ lúc switch có số liệu tới lúc trình duyệt vẽ lại; tuy nhiên độ lệch pha nhỏ (~`≤ 1s`) giữa các switch tại giây đầu tiên do cơ chế `OFPPortStatsReply` bất đồng bộ vẫn là đặc tính vật lý bình thường.
+

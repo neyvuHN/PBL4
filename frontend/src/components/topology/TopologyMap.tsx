@@ -198,17 +198,59 @@ interface DirectedFlowInfo {
   color: string;
 }
 
-function buildDirectedFlowLookup(topology: TopologyData | null): Map<string, DirectedFlowInfo> {
-  const directedMap = new Map<string, DirectedFlowInfo>();
-  if (!topology || !Array.isArray(topology.active_flow_paths)) {
-    return directedMap;
-  }
+  export function buildDirectedFlowLookup(topology: TopologyData | null): Map<string, DirectedFlowInfo> {
+    const directedMap = new Map<string, DirectedFlowInfo>();
+    if (!topology || !Array.isArray(topology.active_flow_paths)) {
+      return directedMap;
+    }
+
+    const measuredRateByPair = new Map<string, number>();
+    for (const lk of topology.links ?? []) {
+      const pk =
+        lk.source.localeCompare(lk.target) <= 0
+          ? `${lk.source}:::${lk.target}`
+          : `${lk.target}:::${lk.source}`;
+      measuredRateByPair.set(pk, Math.max(measuredRateByPair.get(pk) ?? 0, lk.current_traffic_mbps));
+    }
+
+  const orderedFlows: Array<{
+    flow: TopologyData['active_flow_paths'][number];
+    isFullyActive: boolean;
+  }> = [];
 
   for (const flow of topology.active_flow_paths) {
     if (flow.routing_state === 'IDLE' || flow.state === 'IDLE') {
       continue;
     }
+    const hops = Array.isArray(flow.links) ? flow.links : [];
+    if (hops.length === 0) continue;
 
+    let knownHops = 0;
+    let activeHops = 0;
+    for (const hop of hops) {
+      if (!hop.from || !hop.to) continue;
+      const pk =
+        hop.from.localeCompare(hop.to) <= 0
+          ? `${hop.from}:::${hop.to}`
+          : `${hop.to}:::${hop.from}`;
+      const rate = measuredRateByPair.get(pk);
+      if (rate !== undefined) {
+        knownHops += 1;
+        if (rate > 0) activeHops += 1;
+      }
+    }
+
+    if (knownHops > 0 && activeHops === 0) {
+      continue;
+    }
+    const isFullyActive = knownHops > 0 && activeHops === knownHops;
+    orderedFlows.push({ flow, isFullyActive });
+  }
+
+  // Paint partial routes first so fully active routes overwrite shared links with authoritative color
+  orderedFlows.sort((a, b) => Number(a.isFullyActive) - Number(b.isFullyActive));
+
+  for (const { flow, isFullyActive } of orderedFlows) {
     const isSteered = flow.state === 'STEERED_PATH' || flow.routing_state === 'STEERED';
     const color = flow.highlight_color || (isSteered ? '#a855f7' : '#3b82f6');
     const hops = Array.isArray(flow.links) ? flow.links : [];
@@ -231,659 +273,44 @@ function buildDirectedFlowLookup(topology: TopologyData | null): Map<string, Dir
       } else {
         existing.reverse = true;
       }
-      if (isSteered) {
+      if (isSteered || isFullyActive) {
         existing.color = color;
       }
       directedMap.set(pairKey, existing);
     }
   }
 
-  return directedMap;
-}
-
-function resolveFlowDirection(
-  link: TopologyLink,
-  info: DirectedFlowInfo | undefined
-): FlowAnimationDirection {
-  if (!info) return 'none';
-  const linkIsCanonical = link.source.localeCompare(link.target) <= 0;
-  const fwd = linkIsCanonical ? info.forward : info.reverse;
-  const rev = linkIsCanonical ? info.reverse : info.forward;
-  if (fwd && rev) return 'both';
-  if (fwd) return 'forward';
-  if (rev) return 'reverse';
-  return 'none';
-}
-
-function buildCanvasNodes(
-  topology: TopologyData | null,
-  layout: { positions: NodePositionMap; zoneBounds: ZoneLayoutBox[] },
-  selectedNodeId: string | null,
-  selectedZoneId: string | null,
-  onHoverNode: (node: TopologyNode | null) => void,
-  onResizeZone: (zoneId: string, rect: { x: number; y: number; width: number; height: number }) => void,
-  onChangeZoneColor: (zoneId: string, colorHex: string) => void
-): CanvasNode[] {
-  if (!topology || topology.nodes.length === 0) {
-    return [];
+    return directedMap;
   }
 
-  const zoneNodes: ZoneFlowNode[] = layout.zoneBounds.map((zb) => ({
-    id: `__zone_${zb.id}`,
-    type: 'zoneGroup',
-    position: { x: zb.x, y: zb.y },
-    width: zb.width,
-    height: zb.height,
-    style: { pointerEvents: 'none' },
-    dragHandle: '.zone-drag-handle',
-    draggable: true,
-    selectable: true,
-    selected: selectedZoneId === zb.id,
-    data: {
-      zone: zb,
-      onResizeZone,
-      onChangeZoneColor,
-    },
-    zIndex: -10,
-  }));
+  function resolveFlowDirection(
+    link: TopologyLink,
+    info: DirectedFlowInfo | undefined
+  ): FlowAnimationDirection {
+    if (!info) return 'none';
+    const linkIsCanonical = link.source.localeCompare(link.target) <= 0;
+    const fwd = linkIsCanonical ? info.forward : info.reverse;
+    const rev = linkIsCanonical ? info.reverse : info.forward;
+    if (fwd && rev) return 'both';
+    if (fwd) return 'forward';
+    if (rev) return 'reverse';
+    return 'none';
+  }
 
-  const deviceNodes: Node<DeviceNodeData, 'device'>[] = topology.nodes.map((node) => ({
-    id: node.id,
-    type: 'device',
-    position: layout.positions[node.id] ?? { x: 0, y: 0 },
-    selected: selectedNodeId === node.id,
-    data: {
-      node,
-      onHoverNode,
-    },
-    zIndex: 10,
-  }));
-
-  return [...zoneNodes, ...deviceNodes];
-}
-
-function TopologyMapInner({
-  topology,
-  connectionState,
-  backendError,
-  compact = false,
-  fullBleed = false,
-}: TopologyMapProps) {
-  const { zoomIn, zoomOut, fitView } = useReactFlow();
-
-  const [pointerMode, setPointerMode] = useState<PointerInteractionMode>('pan');
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
-  const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null);
-  const [hoveredNode, setHoveredNode] = useState<TopologyNode | null>(null);
-  const [hoveredLink, setHoveredLink] = useState<TopologyLink | null>(null);
-  const [fittedFingerprint, setFittedFingerprint] = useState<string>('');
-  const [versionNameInput, setVersionNameInput] = useState<string>('');
-  const [activeVersionId, setActiveVersionId] = useState<string>('');
-  const [layoutTransferBanner, setLayoutTransferBanner] = useState<{
-    tone: 'success' | 'error';
-    message: string;
-  } | null>(null);
-  const importFileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const fingerprint = useMemo(
-    () => (topology?.nodes ? computeTopologyFingerprint(topology.nodes) : ''),
-    [topology?.nodes]
-  );
-
-  const [savedPositions, setSavedPositions] = useState<NodePositionMap>(() =>
-    fingerprint ? loadLayoutPositions(fingerprint) : {}
-  );
-  const [zoneCustomizations, setZoneCustomizations] = useState<ZoneCustomizationMap>(() =>
-    fingerprint ? loadZoneCustomizations(fingerprint) : {}
-  );
-  const [savedVersions, setSavedVersions] = useState<SavedLayoutVersion[]>(() =>
-    fingerprint ? loadSavedLayoutVersions(fingerprint) : []
-  );
-
-  const savedPositionsRef = useRef<NodePositionMap>(savedPositions);
-  savedPositionsRef.current = savedPositions;
-
-  useEffect(() => {
-    if (!fingerprint) {
-      setSavedPositions({});
-      setZoneCustomizations({});
-      setSavedVersions([]);
-      setActiveVersionId('');
-      return;
-    }
-    setSavedPositions(loadLayoutPositions(fingerprint));
-    setZoneCustomizations(loadZoneCustomizations(fingerprint));
-    setSavedVersions(loadSavedLayoutVersions(fingerprint));
-  }, [fingerprint]);
-
-  const layoutPositionsRef = useRef<NodePositionMap>({});
-
-  const handleResizeZone = useCallback(
-    (zoneId: string, rect: { x: number; y: number; width: number; height: number }) => {
-      if (!fingerprint) return;
-
-      // Freeze unpersisted devices of this zone before updating zone bounds so top/left resize
-      // or box shrinking never shifts or pulls devices that now sit outside the Zone rectangle.
-      const freezeUpdates: NodePositionMap = {};
-      if (topology) {
-        for (const n of topology.nodes) {
-          if (n.zone === zoneId && !savedPositionsRef.current[n.id]) {
-            const pos = layoutPositionsRef.current[n.id];
-            if (pos) {
-              freezeUpdates[n.id] = { x: Math.round(pos.x), y: Math.round(pos.y) };
-            }
-          }
-        }
-      }
-      if (Object.keys(freezeUpdates).length > 0) {
-        setSavedPositions((prev) => {
-          const next = { ...prev, ...freezeUpdates };
-          saveLayoutPositions(fingerprint, next);
-          return next;
-        });
-      }
-
-      setZoneCustomizations((prev) => {
-        const next: ZoneCustomizationMap = {
-          ...prev,
-          [zoneId]: {
-            ...prev[zoneId],
-            x: rect.x,
-            y: rect.y,
-            width: rect.width,
-            height: rect.height,
-          },
-        };
-        saveZoneCustomizations(fingerprint, next);
-        return next;
-      });
-    },
-    [fingerprint, topology]
-  );
-
-  const handleChangeZoneColor = useCallback(
-    (zoneId: string, colorHex: string) => {
-      if (!fingerprint || !isValidHexColor(colorHex)) return;
-      setZoneCustomizations((prev) => {
-        const next: ZoneCustomizationMap = {
-          ...prev,
-          [zoneId]: {
-            ...prev[zoneId],
-            colorHex,
-          },
-        };
-        saveZoneCustomizations(fingerprint, next);
-        return next;
-      });
-    },
-    [fingerprint]
-  );
-
-  const layout = useMemo(() => {
-    if (!topology || topology.nodes.length === 0) {
-      return { positions: {}, zoneBounds: [] };
-    }
-    return computeZoneTierLayout(
-      topology.nodes,
-      topology.zones,
-      savedPositions,
-      topology.links,
-      zoneCustomizations
-    );
-  }, [topology, savedPositions, zoneCustomizations]);
-
-  layoutPositionsRef.current = layout.positions;
-
-  const [flowNodes, setFlowNodes, onNodesChange] = useNodesState<CanvasNode>(
-    buildCanvasNodes(
-      topology,
-      layout,
-      selectedNodeId,
-      selectedZoneId,
-      setHoveredNode,
-      handleResizeZone,
-      handleChangeZoneColor
-    )
-  );
-
-  const flowNodesRef = useRef<CanvasNode[]>(flowNodes);
-  flowNodesRef.current = flowNodes;
-
-  const activeZoneDragsRef = useRef<Map<string, ZoneDragSession> | null>(null);
-
-  useEffect(() => {
-    setFlowNodes((prevNodes) => {
-      if (activeZoneDragsRef.current && activeZoneDragsRef.current.size > 0) {
-        return prevNodes;
-      }
-      const prevById = new Map(prevNodes.map((n) => [n.id, n]));
-      const nextNodes = buildCanvasNodes(
-        topology,
-        layout,
-        selectedNodeId,
-        selectedZoneId,
-        setHoveredNode,
-        handleResizeZone,
-        handleChangeZoneColor
-      );
-      return nextNodes.map((next) => {
-        const prev = prevById.get(next.id);
-        if (!prev) return next;
-        // Preserve active drag/resize dimensions and React Flow multi-selection across 2s polling updates
-        if (prev.dragging || prev.resizing) {
-          return {
-            ...next,
-            position: prev.position,
-            width: prev.width,
-            height: prev.height,
-            measured: prev.measured,
-            dragging: prev.dragging,
-            resizing: prev.resizing,
-            selected: prev.selected,
-          } as CanvasNode;
-        }
-        return {
-          ...next,
-          selected: prev.selected,
-        } as CanvasNode;
-      });
-    });
-  }, [
-    topology,
-    layout,
-    selectedNodeId,
-    selectedZoneId,
-    handleResizeZone,
-    handleChangeZoneColor,
-    setFlowNodes,
-  ]);
-
-  useEffect(() => {
-    if (!fingerprint || flowNodes.length === 0 || fittedFingerprint === fingerprint) {
-      return;
-    }
-    const timer = setTimeout(() => {
-      void fitView({ padding: fullBleed ? 0.03 : 0.06, duration: 200 });
-      setFittedFingerprint(fingerprint);
-    }, 80);
-    return () => clearTimeout(timer);
-  }, [fingerprint, flowNodes.length, fittedFingerprint, fitView, fullBleed]);
-
-  const beginZoneDragSessions = useCallback((draggedList: CanvasNode[]) => {
-    const zoneNodes = draggedList.filter((n): n is ZoneFlowNode => n.type === 'zoneGroup');
-    if (zoneNodes.length === 0) {
-      activeZoneDragsRef.current = null;
-      return;
-    }
-
-    const skipSelectedIds = new Set(
-      draggedList.filter((n) => n.type === 'device').map((n) => n.id)
-    );
-    const allDevicesSnapshot: NodeRectItem[] = [];
-    for (const n of flowNodesRef.current) {
-      if (n.type === 'device') {
-        allDevicesSnapshot.push({
-          id: n.id,
-          x: n.position.x,
-          y: n.position.y,
-          width: n.measured?.width ?? n.width,
-          height: n.measured?.height ?? n.height,
-          zone: n.data.node.zone,
-        });
-      }
-    }
-
-    const sessions = new Map<string, ZoneDragSession>();
-    const claimedDeviceIds = new Set<string>(skipSelectedIds);
-
-    for (const zn of zoneNodes) {
-      const startZoneRect: ZoneRect = {
-        x: zn.position.x,
-        y: zn.position.y,
-        width: zn.measured?.width ?? zn.width ?? zn.data.zone.width,
-        height: zn.measured?.height ?? zn.height ?? zn.data.zone.height,
-      };
-
-      const containedStartById = new Map<string, { x: number; y: number }>();
-      for (const dev of allDevicesSnapshot) {
-        if (!claimedDeviceIds.has(dev.id) && isNodeCenterInsideZone(dev, startZoneRect)) {
-          containedStartById.set(dev.id, { x: dev.x, y: dev.y });
-          claimedDeviceIds.add(dev.id);
-        }
-      }
-
-      sessions.set(zn.id, {
-        zoneNodeId: zn.id,
-        zoneId: zn.data.zone.id,
-        startZoneRect,
-        containedStartById,
-        devicesSnapshot: allDevicesSnapshot,
-        skipNodeIds: skipSelectedIds,
-      });
-    }
-
-    activeZoneDragsRef.current = sessions;
-  }, []);
-
-  const applyLiveZoneDragDelta = useCallback(
-    (movedList: CanvasNode[]) => {
-      const sessions = activeZoneDragsRef.current;
-      if (!sessions || sessions.size === 0) return;
-
-      const deltaByDeviceId = new Map<string, { x: number; y: number }>();
-      for (const n of movedList) {
-        if (n.type !== 'zoneGroup') continue;
-        const session = sessions.get(n.id);
-        if (!session) continue;
-        const dx = n.position.x - session.startZoneRect.x;
-        const dy = n.position.y - session.startZoneRect.y;
-        session.containedStartById.forEach((startPos, devId) => {
-          deltaByDeviceId.set(devId, { x: startPos.x + dx, y: startPos.y + dy });
-        });
-      }
-
-      if (deltaByDeviceId.size === 0) return;
-
-      setFlowNodes((prev) =>
-        prev.map((node) => {
-          if (node.type !== 'device') return node;
-          const nextPos = deltaByDeviceId.get(node.id);
-          if (!nextPos) return node;
-          return {
-            ...node,
-            position: nextPos,
-          };
-        })
-      );
-    },
-    [setFlowNodes]
-  );
-
-  const persistMovedNodes = useCallback(
-    (movedNodes: CanvasNode[]) => {
-      if (!fingerprint || movedNodes.length === 0) {
-        activeZoneDragsRef.current = null;
-        return;
-      }
-
-      const sessions = activeZoneDragsRef.current;
-      const deviceUpdates: NodePositionMap = {};
-      const zoneUpdates: ZoneCustomizationMap = {};
-
-      for (const n of movedNodes) {
-        if (n.type === 'device') {
-          deviceUpdates[n.id] = {
-            x: Math.round(n.position.x),
-            y: Math.round(n.position.y),
-          };
-        } else if (n.type === 'zoneGroup') {
-          const zId = n.data.zone.id;
-          zoneUpdates[zId] = {
-            x: Math.round(n.position.x),
-            y: Math.round(n.position.y),
-          };
-
-          const session = sessions?.get(n.id);
-          if (sessions && session) {
-            const dx = n.position.x - session.startZoneRect.x;
-            const dy = n.position.y - session.startZoneRect.y;
-            const otherZoneClaimedIds = new Set<string>(session.skipNodeIds);
-            sessions.forEach((other, otherKey) => {
-              if (otherKey !== n.id) {
-                other.containedStartById.forEach((_p, devId) => otherZoneClaimedIds.add(devId));
-              }
-            });
-            const zoneDeviceUpdates = computeZoneDragPositionUpdates({
-              devices: session.devicesSnapshot,
-              startZoneRect: session.startZoneRect,
-              zoneId: zId,
-              dx,
-              dy,
-              existingSavedPositions: savedPositionsRef.current,
-              skipNodeIds: otherZoneClaimedIds,
-            });
-            Object.assign(deviceUpdates, zoneDeviceUpdates);
-          }
-        }
-      }
-
-      activeZoneDragsRef.current = null;
-
-      if (Object.keys(deviceUpdates).length > 0) {
-        setSavedPositions((prev) => {
-          const next = { ...prev, ...deviceUpdates };
-          saveLayoutPositions(fingerprint, next);
-          return next;
-        });
-      }
-
-      if (Object.keys(zoneUpdates).length > 0) {
-        setZoneCustomizations((prev) => {
-          const next: ZoneCustomizationMap = { ...prev };
-          for (const [zId, coords] of Object.entries(zoneUpdates)) {
-            next[zId] = { ...prev[zId], ...coords };
-          }
-          saveZoneCustomizations(fingerprint, next);
-          return next;
-        });
-      }
-    },
-    [fingerprint]
-  );
-
-  const handleNodeDragStart: OnNodeDrag<CanvasNode> = useCallback(
-    (_event, draggedNode, movedNodes) => {
-      const list = movedNodes && movedNodes.length > 0 ? movedNodes : [draggedNode];
-      beginZoneDragSessions(list);
-    },
-    [beginZoneDragSessions]
-  );
-
-  const handleNodeDrag: OnNodeDrag<CanvasNode> = useCallback(
-    (_event, draggedNode, movedNodes) => {
-      const list = movedNodes && movedNodes.length > 0 ? movedNodes : [draggedNode];
-      applyLiveZoneDragDelta(list);
-    },
-    [applyLiveZoneDragDelta]
-  );
-
-  const handleNodeDragStop: OnNodeDrag<CanvasNode> = useCallback(
-    (_event, draggedNode, movedNodes) => {
-      const list = movedNodes && movedNodes.length > 0 ? movedNodes : [draggedNode];
-      persistMovedNodes(list);
-    },
-    [persistMovedNodes]
-  );
-
-  const handleSelectionDragStart: SelectionDragHandler<CanvasNode> = useCallback(
-    (_event, selectedNodes) => {
-      beginZoneDragSessions(selectedNodes);
-    },
-    [beginZoneDragSessions]
-  );
-
-  const handleSelectionDrag: SelectionDragHandler<CanvasNode> = useCallback(
-    (_event, selectedNodes) => {
-      applyLiveZoneDragDelta(selectedNodes);
-    },
-    [applyLiveZoneDragDelta]
-  );
-
-  const handleSelectionDragStop: SelectionDragHandler<CanvasNode> = useCallback(
-    (_event, selectedNodes) => {
-      persistMovedNodes(selectedNodes);
-    },
-    [persistMovedNodes]
-  );
-
-  /**
-   * Resets active map coordinates & zone bounds back to automatic Method A layout.
-   * Deliberately preserves all saved user layout versions (`pbl4_topo_versions_v1_*`).
-   */
-  const handleResetLayout = useCallback(() => {
-    if (!fingerprint) {
-      return;
-    }
-    clearLayoutPositions(fingerprint);
-    clearZoneCustomizations(fingerprint);
-    setSavedPositions({});
-    setZoneCustomizations({});
-    setActiveVersionId('');
-    setTimeout(() => {
-      void fitView({ padding: fullBleed ? 0.03 : 0.06, duration: 250 });
-    }, 50);
-  }, [fingerprint, fitView, fullBleed]);
-
-  const handleSaveVersion = useCallback(() => {
-    if (!fingerprint || !topology) return;
-
-    const fullZonesSnapshot: ZoneCustomizationMap = {};
-    for (const zb of layout.zoneBounds) {
-      fullZonesSnapshot[zb.id] = {
-        x: zb.x,
-        y: zb.y,
-        width: zb.width,
-        height: zb.height,
-        ...(zb.colorHex ? { colorHex: zb.colorHex } : {}),
-      };
-    }
-
-    const updated = saveNamedLayoutVersion(
-      fingerprint,
-      versionNameInput,
-      layout.positions,
-      fullZonesSnapshot
-    );
-    setSavedVersions(updated);
-    setVersionNameInput('');
-    const matched = updated.find(
-      (v) => v.name.toLowerCase() === (versionNameInput.trim() || updated[0]?.name || '').toLowerCase()
-    );
-    if (matched) {
-      setActiveVersionId(matched.id);
-    }
-  }, [fingerprint, layout.positions, layout.zoneBounds, topology, versionNameInput]);
-
-  const handleLoadVersion = useCallback(
-    (versionId: string) => {
-      setActiveVersionId(versionId);
-      if (!fingerprint || !versionId) return;
-      const found = savedVersions.find((v) => v.id === versionId);
-      if (!found) return;
-
-      saveLayoutPositions(fingerprint, found.nodePositions);
-      saveZoneCustomizations(fingerprint, found.zoneCustomizations);
-      setSavedPositions(found.nodePositions);
-      setZoneCustomizations(found.zoneCustomizations);
-
-      setTimeout(() => {
-        void fitView({ padding: fullBleed ? 0.03 : 0.06, duration: 250 });
-      }, 60);
-    },
-    [fingerprint, fitView, fullBleed, savedVersions]
-  );
-
-  const handleDeleteVersion = useCallback(() => {
-    if (!fingerprint || !activeVersionId) return;
-    const updated = deleteSavedLayoutVersion(fingerprint, activeVersionId);
-    setSavedVersions(updated);
-    setActiveVersionId('');
-  }, [activeVersionId, fingerprint]);
-
-  const handleExportLayout = useCallback(() => {
-    if (!fingerprint || !topology) return;
-
-    const fullZonesSnapshot: ZoneCustomizationMap = {};
-    for (const zb of layout.zoneBounds) {
-      fullZonesSnapshot[zb.id] = {
-        x: zb.x,
-        y: zb.y,
-        width: zb.width,
-        height: zb.height,
-        ...(zb.colorHex ? { colorHex: zb.colorHex } : {}),
-      };
-    }
-
-    const bundle = buildTopologyLayoutExportBundle(
-      fingerprint,
-      layout.positions,
-      fullZonesSnapshot
-    );
-    const json = JSON.stringify(bundle, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `topology-layout-${fingerprint}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-
-    setLayoutTransferBanner({
-      tone: 'success',
-      message: `Exported layout bundle (${bundle.savedVersions.length} saved version(s)) for topology ${fingerprint}.`,
-    });
-  }, [fingerprint, layout.positions, layout.zoneBounds, topology]);
-
-  const handleImportLayoutFile = useCallback(
-    async (ev: React.ChangeEvent<HTMLInputElement>) => {
-      const file = ev.target.files?.[0];
-      ev.target.value = '';
-      if (!file || !topology || !fingerprint) {
-        return;
-      }
-
-      try {
-        const rawJson = await file.text();
-        const knownNodeIds = new Set(topology.nodes.map((n) => n.id));
-        const knownZoneIds = new Set(topology.zones.map((z) => z.id));
-
-        const result = importTopologyLayoutBundle({
-          rawJson,
-          activeFingerprint: fingerprint,
-          knownNodeIds,
-          knownZoneIds,
-        });
-
-        if (!result.ok) {
-          console.error('[TopologyMap] Layout import rejected:', result.error);
-          setLayoutTransferBanner({ tone: 'error', message: result.error });
-          return;
-        }
-
-        setSavedPositions(result.nodePositions);
-        setZoneCustomizations(result.zoneCustomizations);
-        setSavedVersions(result.savedVersions);
-        setActiveVersionId(result.savedVersions[0]?.id ?? '');
-        setLayoutTransferBanner({
-          tone: 'success',
-          message: `Imported layout into browser localStorage (${Object.keys(result.nodePositions).length} node(s), ${result.savedVersions.length} saved version(s)). Persisted across reloads.`,
-        });
-
-        setTimeout(() => {
-          void fitView({ padding: fullBleed ? 0.03 : 0.06, duration: 250 });
-        }, 60);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.error('[TopologyMap] Failed to read imported layout file:', err);
-        setLayoutTransferBanner({
-          tone: 'error',
-          message: `Failed to read layout file: ${msg}`,
-        });
-      }
-    },
-    [fingerprint, fitView, fullBleed, topology]
-  );
-
-  const flowEdges: CanvasEdge[] = useMemo(() => {
+  export function buildCanvasEdges(params: {
+    topology: TopologyData | null;
+    positions: NodePositionMap;
+    selectedLinkId: string | null;
+    onSelectLink?: (link: TopologyLink) => void;
+    onHoverLink?: (link: TopologyLink | null) => void;
+  }): CanvasEdge[] {
+    const { topology, positions, selectedLinkId, onSelectLink, onHoverLink } = params;
     if (!topology || topology.links.length === 0) {
       return [];
     }
+
     const parallelMap = groupParallelLinks(topology.links);
     const directedFlows = buildDirectedFlowLookup(topology);
-    const isNetworkActive = connectionState === 'LIVE_ACTIVE';
 
     return topology.links.map((link) => {
       const pairKey =
@@ -894,14 +321,13 @@ function TopologyMapInner({
       const flowInfo = directedFlows.get(pairKey);
       const hasMeasuredTraffic = link.current_traffic_mbps > 0;
 
-      const isFlowActive =
-        hasMeasuredTraffic || (isNetworkActive && Boolean(flowInfo));
-      const flowDirection = isFlowActive
-        ? resolveFlowDirection(link, flowInfo)
-        : 'none';
+      // Only animate/highlight links with actual measured traffic > 0 Mbps so cached idle
+      // OpenFlow routes (idle_timeout=300s) never resurrect after their iperf3 stream finishes.
+      const isFlowActive = hasMeasuredTraffic;
+      const flowDirection = isFlowActive ? resolveFlowDirection(link, flowInfo) : 'none';
 
-      const srcPos = layout.positions[link.source];
-      const tgtPos = layout.positions[link.target];
+      const srcPos = positions[link.source];
+      const tgtPos = positions[link.target];
       const isRightToLeft = Boolean(srcPos && tgtPos && srcPos.x > tgtPos.x + 20);
 
       return {
@@ -919,16 +345,650 @@ function TopologyMapInner({
           highlightColor: isFlowActive ? (flowInfo?.color ?? null) : null,
           isFlowActive,
           flowDirection,
-          onSelectLink: (lnk) => {
-            setSelectedNodeId(null);
-            setSelectedZoneId(null);
-            setSelectedLinkId(lnk.id);
-          },
-          onHoverLink: setHoveredLink,
+          onSelectLink,
+          onHoverLink,
         },
       };
     });
-  }, [topology, layout.positions, connectionState, selectedLinkId]);
+  }
+
+  function buildCanvasNodes(
+    topology: TopologyData | null,
+    layout: { positions: NodePositionMap; zoneBounds: ZoneLayoutBox[] },
+    selectedNodeId: string | null,
+    selectedZoneId: string | null,
+    onHoverNode: (node: TopologyNode | null) => void,
+    onResizeZone: (zoneId: string, rect: { x: number; y: number; width: number; height: number }) => void,
+    onChangeZoneColor: (zoneId: string, colorHex: string) => void
+  ): CanvasNode[] {
+    if (!topology || topology.nodes.length === 0) {
+      return [];
+    }
+
+    const zoneNodes: ZoneFlowNode[] = layout.zoneBounds.map((zb) => ({
+      id: `__zone_${zb.id}`,
+      type: 'zoneGroup',
+      position: { x: zb.x, y: zb.y },
+      width: zb.width,
+      height: zb.height,
+      style: { pointerEvents: 'none' },
+      dragHandle: '.zone-drag-handle',
+      draggable: true,
+      selectable: true,
+      selected: selectedZoneId === zb.id,
+      data: {
+        zone: zb,
+        onResizeZone,
+        onChangeZoneColor,
+      },
+      zIndex: -10,
+    }));
+
+    const deviceNodes: Node<DeviceNodeData, 'device'>[] = topology.nodes.map((node) => ({
+      id: node.id,
+      type: 'device',
+      position: layout.positions[node.id] ?? { x: 0, y: 0 },
+      selected: selectedNodeId === node.id,
+      data: {
+        node,
+        onHoverNode,
+      },
+      zIndex: 10,
+    }));
+
+    return [...zoneNodes, ...deviceNodes];
+  }
+
+  function TopologyMapInner({
+    topology,
+    connectionState,
+    backendError,
+    compact = false,
+    fullBleed = false,
+  }: TopologyMapProps) {
+    const { zoomIn, zoomOut, fitView } = useReactFlow();
+
+    const [pointerMode, setPointerMode] = useState<PointerInteractionMode>('pan');
+    const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+    const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
+    const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null);
+    const [hoveredNode, setHoveredNode] = useState<TopologyNode | null>(null);
+    const [hoveredLink, setHoveredLink] = useState<TopologyLink | null>(null);
+    const [fittedFingerprint, setFittedFingerprint] = useState<string>('');
+    const [versionNameInput, setVersionNameInput] = useState<string>('');
+    const [activeVersionId, setActiveVersionId] = useState<string>('');
+    const [layoutTransferBanner, setLayoutTransferBanner] = useState<{
+      tone: 'success' | 'error';
+      message: string;
+    } | null>(null);
+    const importFileInputRef = useRef<HTMLInputElement | null>(null);
+
+    const fingerprint = useMemo(
+      () => (topology?.nodes ? computeTopologyFingerprint(topology.nodes) : ''),
+      [topology?.nodes]
+    );
+
+    const [savedPositions, setSavedPositions] = useState<NodePositionMap>(() =>
+      fingerprint ? loadLayoutPositions(fingerprint) : {}
+    );
+    const [zoneCustomizations, setZoneCustomizations] = useState<ZoneCustomizationMap>(() =>
+      fingerprint ? loadZoneCustomizations(fingerprint) : {}
+    );
+    const [savedVersions, setSavedVersions] = useState<SavedLayoutVersion[]>(() =>
+      fingerprint ? loadSavedLayoutVersions(fingerprint) : []
+    );
+
+    const savedPositionsRef = useRef<NodePositionMap>(savedPositions);
+    savedPositionsRef.current = savedPositions;
+
+    useEffect(() => {
+      if (!fingerprint) {
+        setSavedPositions({});
+        setZoneCustomizations({});
+        setSavedVersions([]);
+        setActiveVersionId('');
+        return;
+      }
+      setSavedPositions(loadLayoutPositions(fingerprint));
+      setZoneCustomizations(loadZoneCustomizations(fingerprint));
+      setSavedVersions(loadSavedLayoutVersions(fingerprint));
+    }, [fingerprint]);
+
+    const layoutPositionsRef = useRef<NodePositionMap>({});
+
+    const handleResizeZone = useCallback(
+      (zoneId: string, rect: { x: number; y: number; width: number; height: number }) => {
+        if (!fingerprint) return;
+
+        // Freeze unpersisted devices of this zone before updating zone bounds so top/left resize
+        // or box shrinking never shifts or pulls devices that now sit outside the Zone rectangle.
+        const freezeUpdates: NodePositionMap = {};
+        if (topology) {
+          for (const n of topology.nodes) {
+            if (n.zone === zoneId && !savedPositionsRef.current[n.id]) {
+              const pos = layoutPositionsRef.current[n.id];
+              if (pos) {
+                freezeUpdates[n.id] = { x: Math.round(pos.x), y: Math.round(pos.y) };
+              }
+            }
+          }
+        }
+        if (Object.keys(freezeUpdates).length > 0) {
+          setSavedPositions((prev) => {
+            const next = { ...prev, ...freezeUpdates };
+            saveLayoutPositions(fingerprint, next);
+            return next;
+          });
+        }
+
+        setZoneCustomizations((prev) => {
+          const next: ZoneCustomizationMap = {
+            ...prev,
+            [zoneId]: {
+              ...prev[zoneId],
+              x: rect.x,
+              y: rect.y,
+              width: rect.width,
+              height: rect.height,
+            },
+          };
+          saveZoneCustomizations(fingerprint, next);
+          return next;
+        });
+      },
+      [fingerprint, topology]
+    );
+
+    const handleChangeZoneColor = useCallback(
+      (zoneId: string, colorHex: string) => {
+        if (!fingerprint || !isValidHexColor(colorHex)) return;
+        setZoneCustomizations((prev) => {
+          const next: ZoneCustomizationMap = {
+            ...prev,
+            [zoneId]: {
+              ...prev[zoneId],
+              colorHex,
+            },
+          };
+          saveZoneCustomizations(fingerprint, next);
+          return next;
+        });
+      },
+      [fingerprint]
+    );
+
+    const layout = useMemo(() => {
+      if (!topology || topology.nodes.length === 0) {
+        return { positions: {}, zoneBounds: [] };
+      }
+      return computeZoneTierLayout(
+        topology.nodes,
+        topology.zones,
+        savedPositions,
+        topology.links,
+        zoneCustomizations
+      );
+    }, [topology, savedPositions, zoneCustomizations]);
+
+    layoutPositionsRef.current = layout.positions;
+
+    const [flowNodes, setFlowNodes, onNodesChange] = useNodesState<CanvasNode>(
+      buildCanvasNodes(
+        topology,
+        layout,
+        selectedNodeId,
+        selectedZoneId,
+        setHoveredNode,
+        handleResizeZone,
+        handleChangeZoneColor
+      )
+    );
+
+    const flowNodesRef = useRef<CanvasNode[]>(flowNodes);
+    flowNodesRef.current = flowNodes;
+
+    const activeZoneDragsRef = useRef<Map<string, ZoneDragSession> | null>(null);
+
+    useEffect(() => {
+      setFlowNodes((prevNodes) => {
+        if (activeZoneDragsRef.current && activeZoneDragsRef.current.size > 0) {
+          return prevNodes;
+        }
+        const prevById = new Map(prevNodes.map((n) => [n.id, n]));
+        const nextNodes = buildCanvasNodes(
+          topology,
+          layout,
+          selectedNodeId,
+          selectedZoneId,
+          setHoveredNode,
+          handleResizeZone,
+          handleChangeZoneColor
+        );
+        return nextNodes.map((next) => {
+          const prev = prevById.get(next.id);
+          if (!prev) return next;
+          // Preserve active drag/resize dimensions and React Flow multi-selection across 2s polling updates
+          if (prev.dragging || prev.resizing) {
+            return {
+              ...next,
+              position: prev.position,
+              width: prev.width,
+              height: prev.height,
+              measured: prev.measured,
+              dragging: prev.dragging,
+              resizing: prev.resizing,
+              selected: prev.selected,
+            } as CanvasNode;
+          }
+          return {
+            ...next,
+            selected: prev.selected,
+          } as CanvasNode;
+        });
+      });
+    }, [
+      topology,
+      layout,
+      selectedNodeId,
+      selectedZoneId,
+      handleResizeZone,
+      handleChangeZoneColor,
+      setFlowNodes,
+    ]);
+
+    useEffect(() => {
+      if (!fingerprint || flowNodes.length === 0 || fittedFingerprint === fingerprint) {
+        return;
+      }
+      const timer = setTimeout(() => {
+        void fitView({ padding: fullBleed ? 0.03 : 0.06, duration: 200 });
+        setFittedFingerprint(fingerprint);
+      }, 80);
+      return () => clearTimeout(timer);
+    }, [fingerprint, flowNodes.length, fittedFingerprint, fitView, fullBleed]);
+
+    const beginZoneDragSessions = useCallback((draggedList: CanvasNode[]) => {
+      const zoneNodes = draggedList.filter((n): n is ZoneFlowNode => n.type === 'zoneGroup');
+      if (zoneNodes.length === 0) {
+        activeZoneDragsRef.current = null;
+        return;
+      }
+
+      const skipSelectedIds = new Set(
+        draggedList.filter((n) => n.type === 'device').map((n) => n.id)
+      );
+      const allDevicesSnapshot: NodeRectItem[] = [];
+      for (const n of flowNodesRef.current) {
+        if (n.type === 'device') {
+          allDevicesSnapshot.push({
+            id: n.id,
+            x: n.position.x,
+            y: n.position.y,
+            width: n.measured?.width ?? n.width,
+            height: n.measured?.height ?? n.height,
+            zone: n.data.node.zone,
+          });
+        }
+      }
+
+      const sessions = new Map<string, ZoneDragSession>();
+      const claimedDeviceIds = new Set<string>(skipSelectedIds);
+
+      for (const zn of zoneNodes) {
+        const startZoneRect: ZoneRect = {
+          x: zn.position.x,
+          y: zn.position.y,
+          width: zn.measured?.width ?? zn.width ?? zn.data.zone.width,
+          height: zn.measured?.height ?? zn.height ?? zn.data.zone.height,
+        };
+
+        const containedStartById = new Map<string, { x: number; y: number }>();
+        for (const dev of allDevicesSnapshot) {
+          if (!claimedDeviceIds.has(dev.id) && isNodeCenterInsideZone(dev, startZoneRect)) {
+            containedStartById.set(dev.id, { x: dev.x, y: dev.y });
+            claimedDeviceIds.add(dev.id);
+          }
+        }
+
+        sessions.set(zn.id, {
+          zoneNodeId: zn.id,
+          zoneId: zn.data.zone.id,
+          startZoneRect,
+          containedStartById,
+          devicesSnapshot: allDevicesSnapshot,
+          skipNodeIds: skipSelectedIds,
+        });
+      }
+
+      activeZoneDragsRef.current = sessions;
+    }, []);
+
+    const applyLiveZoneDragDelta = useCallback(
+      (movedList: CanvasNode[]) => {
+        const sessions = activeZoneDragsRef.current;
+        if (!sessions || sessions.size === 0) return;
+
+        const deltaByDeviceId = new Map<string, { x: number; y: number }>();
+        for (const n of movedList) {
+          if (n.type !== 'zoneGroup') continue;
+          const session = sessions.get(n.id);
+          if (!session) continue;
+          const dx = n.position.x - session.startZoneRect.x;
+          const dy = n.position.y - session.startZoneRect.y;
+          session.containedStartById.forEach((startPos, devId) => {
+            deltaByDeviceId.set(devId, { x: startPos.x + dx, y: startPos.y + dy });
+          });
+        }
+
+        if (deltaByDeviceId.size === 0) return;
+
+        setFlowNodes((prev) =>
+          prev.map((node) => {
+            if (node.type !== 'device') return node;
+            const nextPos = deltaByDeviceId.get(node.id);
+            if (!nextPos) return node;
+            return {
+              ...node,
+              position: nextPos,
+            };
+          })
+        );
+      },
+      [setFlowNodes]
+    );
+
+    const persistMovedNodes = useCallback(
+      (movedNodes: CanvasNode[]) => {
+        if (!fingerprint || movedNodes.length === 0) {
+          activeZoneDragsRef.current = null;
+          return;
+        }
+
+        const sessions = activeZoneDragsRef.current;
+        const deviceUpdates: NodePositionMap = {};
+        const zoneUpdates: ZoneCustomizationMap = {};
+
+        for (const n of movedNodes) {
+          if (n.type === 'device') {
+            deviceUpdates[n.id] = {
+              x: Math.round(n.position.x),
+              y: Math.round(n.position.y),
+            };
+          } else if (n.type === 'zoneGroup') {
+            const zId = n.data.zone.id;
+            zoneUpdates[zId] = {
+              x: Math.round(n.position.x),
+              y: Math.round(n.position.y),
+            };
+
+            const session = sessions?.get(n.id);
+            if (sessions && session) {
+              const dx = n.position.x - session.startZoneRect.x;
+              const dy = n.position.y - session.startZoneRect.y;
+              const otherZoneClaimedIds = new Set<string>(session.skipNodeIds);
+              sessions.forEach((other, otherKey) => {
+                if (otherKey !== n.id) {
+                  other.containedStartById.forEach((_p, devId) => otherZoneClaimedIds.add(devId));
+                }
+              });
+              const zoneDeviceUpdates = computeZoneDragPositionUpdates({
+                devices: session.devicesSnapshot,
+                startZoneRect: session.startZoneRect,
+                zoneId: zId,
+                dx,
+                dy,
+                existingSavedPositions: savedPositionsRef.current,
+                skipNodeIds: otherZoneClaimedIds,
+              });
+              Object.assign(deviceUpdates, zoneDeviceUpdates);
+            }
+          }
+        }
+
+        activeZoneDragsRef.current = null;
+
+        if (Object.keys(deviceUpdates).length > 0) {
+          setSavedPositions((prev) => {
+            const next = { ...prev, ...deviceUpdates };
+            saveLayoutPositions(fingerprint, next);
+            return next;
+          });
+        }
+
+        if (Object.keys(zoneUpdates).length > 0) {
+          setZoneCustomizations((prev) => {
+            const next: ZoneCustomizationMap = { ...prev };
+            for (const [zId, coords] of Object.entries(zoneUpdates)) {
+              next[zId] = { ...prev[zId], ...coords };
+            }
+            saveZoneCustomizations(fingerprint, next);
+            return next;
+          });
+        }
+      },
+      [fingerprint]
+    );
+
+    const handleNodeDragStart: OnNodeDrag<CanvasNode> = useCallback(
+      (_event, draggedNode, movedNodes) => {
+        const list = movedNodes && movedNodes.length > 0 ? movedNodes : [draggedNode];
+        beginZoneDragSessions(list);
+      },
+      [beginZoneDragSessions]
+    );
+
+    const handleNodeDrag: OnNodeDrag<CanvasNode> = useCallback(
+      (_event, draggedNode, movedNodes) => {
+        const list = movedNodes && movedNodes.length > 0 ? movedNodes : [draggedNode];
+        applyLiveZoneDragDelta(list);
+      },
+      [applyLiveZoneDragDelta]
+    );
+
+    const handleNodeDragStop: OnNodeDrag<CanvasNode> = useCallback(
+      (_event, draggedNode, movedNodes) => {
+        const list = movedNodes && movedNodes.length > 0 ? movedNodes : [draggedNode];
+        persistMovedNodes(list);
+      },
+      [persistMovedNodes]
+    );
+
+    const handleSelectionDragStart: SelectionDragHandler<CanvasNode> = useCallback(
+      (_event, selectedNodes) => {
+        beginZoneDragSessions(selectedNodes);
+      },
+      [beginZoneDragSessions]
+    );
+
+    const handleSelectionDrag: SelectionDragHandler<CanvasNode> = useCallback(
+      (_event, selectedNodes) => {
+        applyLiveZoneDragDelta(selectedNodes);
+      },
+      [applyLiveZoneDragDelta]
+    );
+
+    const handleSelectionDragStop: SelectionDragHandler<CanvasNode> = useCallback(
+      (_event, selectedNodes) => {
+        persistMovedNodes(selectedNodes);
+      },
+      [persistMovedNodes]
+    );
+
+    /**
+     * Resets active map coordinates & zone bounds back to automatic Method A layout.
+     * Deliberately preserves all saved user layout versions (`pbl4_topo_versions_v1_*`).
+     */
+    const handleResetLayout = useCallback(() => {
+      if (!fingerprint) {
+        return;
+      }
+      clearLayoutPositions(fingerprint);
+      clearZoneCustomizations(fingerprint);
+      setSavedPositions({});
+      setZoneCustomizations({});
+      setActiveVersionId('');
+      setTimeout(() => {
+        void fitView({ padding: fullBleed ? 0.03 : 0.06, duration: 250 });
+      }, 50);
+    }, [fingerprint, fitView, fullBleed]);
+
+    const handleSaveVersion = useCallback(() => {
+      if (!fingerprint || !topology) return;
+
+      const fullZonesSnapshot: ZoneCustomizationMap = {};
+      for (const zb of layout.zoneBounds) {
+        fullZonesSnapshot[zb.id] = {
+          x: zb.x,
+          y: zb.y,
+          width: zb.width,
+          height: zb.height,
+          ...(zb.colorHex ? { colorHex: zb.colorHex } : {}),
+        };
+      }
+
+      const updated = saveNamedLayoutVersion(
+        fingerprint,
+        versionNameInput,
+        layout.positions,
+        fullZonesSnapshot
+      );
+      setSavedVersions(updated);
+      setVersionNameInput('');
+      const matched = updated.find(
+        (v) => v.name.toLowerCase() === (versionNameInput.trim() || updated[0]?.name || '').toLowerCase()
+      );
+      if (matched) {
+        setActiveVersionId(matched.id);
+      }
+    }, [fingerprint, layout.positions, layout.zoneBounds, topology, versionNameInput]);
+
+    const handleLoadVersion = useCallback(
+      (versionId: string) => {
+        setActiveVersionId(versionId);
+        if (!fingerprint || !versionId) return;
+        const found = savedVersions.find((v) => v.id === versionId);
+        if (!found) return;
+
+        saveLayoutPositions(fingerprint, found.nodePositions);
+        saveZoneCustomizations(fingerprint, found.zoneCustomizations);
+        setSavedPositions(found.nodePositions);
+        setZoneCustomizations(found.zoneCustomizations);
+
+        setTimeout(() => {
+          void fitView({ padding: fullBleed ? 0.03 : 0.06, duration: 250 });
+        }, 60);
+      },
+      [fingerprint, fitView, fullBleed, savedVersions]
+    );
+
+    const handleDeleteVersion = useCallback(() => {
+      if (!fingerprint || !activeVersionId) return;
+      const updated = deleteSavedLayoutVersion(fingerprint, activeVersionId);
+      setSavedVersions(updated);
+      setActiveVersionId('');
+    }, [activeVersionId, fingerprint]);
+
+    const handleExportLayout = useCallback(() => {
+      if (!fingerprint || !topology) return;
+
+      const fullZonesSnapshot: ZoneCustomizationMap = {};
+      for (const zb of layout.zoneBounds) {
+        fullZonesSnapshot[zb.id] = {
+          x: zb.x,
+          y: zb.y,
+          width: zb.width,
+          height: zb.height,
+          ...(zb.colorHex ? { colorHex: zb.colorHex } : {}),
+        };
+      }
+
+      const bundle = buildTopologyLayoutExportBundle(
+        fingerprint,
+        layout.positions,
+        fullZonesSnapshot
+      );
+      const json = JSON.stringify(bundle, null, 2);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `topology-layout-${fingerprint}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+
+      setLayoutTransferBanner({
+        tone: 'success',
+        message: `Exported layout bundle (${bundle.savedVersions.length} saved version(s)) for topology ${fingerprint}.`,
+      });
+    }, [fingerprint, layout.positions, layout.zoneBounds, topology]);
+
+    const handleImportLayoutFile = useCallback(
+      async (ev: React.ChangeEvent<HTMLInputElement>) => {
+        const file = ev.target.files?.[0];
+        ev.target.value = '';
+        if (!file || !topology || !fingerprint) {
+          return;
+        }
+
+        try {
+          const rawJson = await file.text();
+          const knownNodeIds = new Set(topology.nodes.map((n) => n.id));
+          const knownZoneIds = new Set(topology.zones.map((z) => z.id));
+
+          const result = importTopologyLayoutBundle({
+            rawJson,
+            activeFingerprint: fingerprint,
+            knownNodeIds,
+            knownZoneIds,
+          });
+
+          if (!result.ok) {
+            console.error('[TopologyMap] Layout import rejected:', result.error);
+            setLayoutTransferBanner({ tone: 'error', message: result.error });
+            return;
+          }
+
+          setSavedPositions(result.nodePositions);
+          setZoneCustomizations(result.zoneCustomizations);
+          setSavedVersions(result.savedVersions);
+          setActiveVersionId(result.savedVersions[0]?.id ?? '');
+          setLayoutTransferBanner({
+            tone: 'success',
+            message: `Imported layout into browser localStorage (${Object.keys(result.nodePositions).length} node(s), ${result.savedVersions.length} saved version(s)). Persisted across reloads.`,
+          });
+
+          setTimeout(() => {
+            void fitView({ padding: fullBleed ? 0.03 : 0.06, duration: 250 });
+          }, 60);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error('[TopologyMap] Failed to read imported layout file:', err);
+          setLayoutTransferBanner({
+            tone: 'error',
+            message: `Failed to read layout file: ${msg}`,
+          });
+        }
+      },
+      [fingerprint, fitView, fullBleed, topology]
+    );
+
+            const flowEdges: CanvasEdge[] = useMemo(
+              () =>
+                buildCanvasEdges({
+                  topology,
+                  positions: layout.positions,
+                  selectedLinkId,
+                  onSelectLink: (lnk) => {
+                    setSelectedNodeId(null);
+                    setSelectedZoneId(null);
+                    setSelectedLinkId(lnk.id);
+                  },
+    onHoverLink: setHoveredLink,
+      }),
+  [topology, layout.positions, selectedLinkId]
+  );
 
   const selectedNode = useMemo(
     () => topology?.nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -1190,11 +1250,10 @@ function TopologyMapInner({
         {layoutTransferBanner && (
           <div
             role={layoutTransferBanner.tone === 'error' ? 'alert' : 'status'}
-            className={`px-3.5 py-2 border-b text-xs flex items-center justify-between gap-3 ${
-              layoutTransferBanner.tone === 'error'
+            className={`px-3.5 py-2 border-b text-xs flex items-center justify-between gap-3 ${layoutTransferBanner.tone === 'error'
                 ? 'bg-red-500/10 border-red-500/40 text-red-400'
                 : 'bg-emerald-500/10 border-emerald-500/40 text-emerald-400'
-            }`}
+              }`}
           >
             <span className="font-medium">{layoutTransferBanner.message}</span>
             <button

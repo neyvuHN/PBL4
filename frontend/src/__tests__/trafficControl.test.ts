@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AUTO_AI_LOCKOUT_PROMPT,
   AiTrafficControlView,
+  flowToMatchFields,
 } from '@/components/control/AiTrafficControlView';
 import { NetworkStatusPayload, TopologyData } from '@/types/network';
 
@@ -194,5 +195,59 @@ describe('AiTrafficControlView (T021)', () => {
     expect(screen.getByText('DEFAULT: 1')).toBeInTheDocument();
     expect(screen.getByText('h_a1 → s11 → s12 → s15 → s7 → s9 → h_web1')).toBeInTheDocument();
     expect(screen.getByText('h_hr → s6 → s7 → s10 → h_db')).toBeInTheDocument();
+  });
+
+  it('resolves MAC addresses in top_flows to node IPv4s (or eth_src/eth_dst fallback) instead of sending MAC strings in ipv4_src', () => {
+    const macFlow = {
+      flow_id: 'f-mac-1',
+      dpid: '7',
+      switch_name: 's7',
+      src_ip: '00:00:00:00:05:10',
+      dst_ip: '00:00:00:00:04:11',
+      protocol: 'IP',
+      dst_port: 0,
+      bandwidth_mbps: 35.03,
+      packet_rate_pps: 3000,
+      byte_count: 500000,
+      packet_count: 400,
+      duration_sec: 5,
+      priority: 100,
+      actions: ['OUTPUT:1'],
+    };
+
+    const nodes = [
+      {
+        id: 'h_a1',
+        label: 'Employee A1',
+        type: 'host',
+        zone: 'REMOTE_A',
+        status: 'online',
+        ip: '10.0.5.10/24',
+        mac: '00:00:00:00:05:10',
+        is_unconfigured: false,
+      },
+      {
+        id: 'h_web1',
+        label: 'Web Server 1',
+        type: 'server',
+        zone: 'DATA_CENTER',
+        status: 'online',
+        ip: '10.0.4.11/24',
+        mac: '00:00:00:00:04:11',
+        is_unconfigured: false,
+      },
+    ];
+
+    expect(flowToMatchFields(macFlow, nodes)).toEqual({
+      eth_type: 0x0800,
+      ipv4_src: '10.0.5.10',
+      ipv4_dst: '10.0.4.11',
+    });
+
+    // When no node IPv4 is available for MAC endpoints, emits eth_src/eth_dst instead of invalid ipv4_src
+    expect(flowToMatchFields(macFlow, [])).toEqual({
+      eth_src: '00:00:00:00:05:10',
+      eth_dst: '00:00:00:00:04:11',
+    });
   });
 });
