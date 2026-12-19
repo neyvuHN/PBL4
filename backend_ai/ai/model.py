@@ -16,6 +16,7 @@ class GRUForecaster(nn.Module):
         hidden_size: int = 64,
         num_layers: int = 2,
         dropout: float = 0.1,
+        residual: bool = False,
     ):
         super(GRUForecaster, self).__init__()
         if input_size < 1:
@@ -31,6 +32,7 @@ class GRUForecaster(nn.Module):
         self.hidden_size = hidden_size
         self.num_layers = num_layers
         self.dropout = dropout if num_layers > 1 else 0.0
+        self.residual = bool(residual)
 
         self.gru = nn.GRU(
             input_size=input_size,
@@ -43,4 +45,8 @@ class GRUForecaster(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out, _ = self.gru(x)
-        return self.fc(out[:, -1, :])
+        pred = self.fc(out[:, -1, :])
+        if self.residual:
+            # Skip-connection: cộng phần dư dự báo vào bandwidth đã chuẩn hóa ở bước cuối cùng
+            return x[:, -1, 0:1] + pred
+        return pred
