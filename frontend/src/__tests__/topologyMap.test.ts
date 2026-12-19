@@ -75,5 +75,15 @@ describe('TopologyMap render check', () => {
     expect(screen.getByTestId('device-node-1')).toBeInTheDocument();
     expect(screen.getByTestId('device-node-16')).toBeInTheDocument();
     expect(container.querySelectorAll('.react-flow__node').length).toBe(4);
+
+    // Editor toolbar: Pan/Select cursor toggle, Reset Layout, Save version, Zone color pickers
+    expect(screen.getByRole('group', { name: 'Pointer Mode' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pan' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Select' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reset Layout' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Layout Version Name')).toBeInTheDocument();
+    expect(screen.getByLabelText('Zone DMZ color')).toBeInTheDocument();
+    expect(screen.getByLabelText('Zone WAN color')).toBeInTheDocument();
   });
 });

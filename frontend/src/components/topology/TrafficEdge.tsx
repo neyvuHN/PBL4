@@ -24,16 +24,18 @@ function resolveEdgeGeometry(
   sy: number,
   tx: number,
   ty: number,
+  sourcePosition: Position,
+  targetPosition: Position,
   offsetPx: number
 ): { path: string; labelX: number; labelY: number } {
   if (offsetPx === 0) {
     const [bezierPath, labelX, labelY] = getBezierPath({
       sourceX: sx,
       sourceY: sy,
-      sourcePosition: Position.Right,
+      sourcePosition,
       targetX: tx,
       targetY: ty,
-      targetPosition: Position.Left,
+      targetPosition,
       curvature: 0.25,
     });
     return { path: bezierPath, labelX, labelY };
@@ -65,6 +67,8 @@ function TrafficEdgeComponent({
   sourceY,
   targetX,
   targetY,
+  sourcePosition,
+  targetPosition,
   data,
   selected,
 }: EdgeProps<TrafficFlowEdge>) {
@@ -87,6 +91,8 @@ function TrafficEdgeComponent({
     sourceY,
     targetX,
     targetY,
+    sourcePosition,
+    targetPosition,
     curveOffsetPx
   );
 

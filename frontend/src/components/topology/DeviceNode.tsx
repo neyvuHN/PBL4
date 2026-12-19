@@ -59,14 +59,30 @@ function DeviceNodeComponent({ data, selected }: NodeProps<DeviceFlowNode>) {
           selected ? 'ring-2 ring-noc-accent ring-offset-2 ring-offset-noc-canvas scale-[1.03]' : 'group-hover:scale-[1.02]',
         ].join(' ')}
       >
-        {/* Side handles vertically centered on the 72x72 icon box so edges never cross labels */}
+        {/* Bidirectional left/right side handles so right-to-left & left-to-right edges attach cleanly */}
         <Handle
+          id="in-left"
           type="target"
           position={Position.Left}
           style={{ top: 36 }}
           className="!w-2 !h-2 !opacity-0 !pointer-events-none"
         />
         <Handle
+          id="in-right"
+          type="target"
+          position={Position.Right}
+          style={{ top: 36 }}
+          className="!w-2 !h-2 !opacity-0 !pointer-events-none"
+        />
+        <Handle
+          id="out-left"
+          type="source"
+          position={Position.Left}
+          style={{ top: 36 }}
+          className="!w-2 !h-2 !opacity-0 !pointer-events-none"
+        />
+        <Handle
+          id="out-right"
           type="source"
           position={Position.Right}
           style={{ top: 36 }}
