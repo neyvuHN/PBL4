@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Header } from '@/components/Header';
 import { MetricsCards } from '@/components/MetricsCards';
 import { TopologyCanvas } from '@/components/TopologyCanvas';
@@ -11,45 +11,38 @@ import { DeviceInventoryView } from '@/components/DeviceInventoryView';
 import { AiPredictionView } from '@/components/AiPredictionView';
 import { TrafficEngineeringView } from '@/components/TrafficEngineeringView';
 import { SettingsModal } from '@/components/SettingsModal';
-import { NetworkMetric, LogEntry, RoutingPath, PolicyMode, ActivePolicy, NetworkDataSource, PathInfo } from '@/lib/simulator';
-import { TopologyData } from '@/lib/defaultTopology';
-import { NETWORK_DEFAULTS } from '@/lib/constants';
-import { AlertTriangle, WifiOff, ServerOff } from 'lucide-react';
+import {
+  NetworkMetric,
+  LogEntry,
+  PolicyMode,
+  NetworkDataSource,
+  NetworkStatusPayload,
+  TopologyData,
+} from '@/types/network';
+import { WifiOff, ServerOff } from 'lucide-react';
 
-interface NetworkState {
-  history: NetworkMetric[];
-  logs: LogEntry[];
-  isSpikeActive: boolean;
-  activePath: RoutingPath;
-  activePathId?: string;
-  routingState?: string;
-  availablePaths?: PathInfo[];
-  capacity?: number;
-  activePathCapacity?: number;
-  mode: PolicyMode;
-  activePolicy: ActivePolicy;
-  primaryCapacity: number;
-  backupCapacity: number;
-  surgeThresholdRatio?: number;
-  congestionThresholdMbps?: number;
-  backendConnected?: boolean;
-  controllerConnected?: boolean;
-  activeSwitches?: number;
-  hasAiCheckpoint?: boolean;
-  dataSource?: NetworkDataSource;
-  statusMessage?: string;
-  topology?: TopologyData;
+interface NetworkApiResponse {
+  status: NetworkStatusPayload;
+  topology: TopologyData | null;
+  topologyError: string | null;
 }
 
 export default function Home() {
-  const [state, setState] = useState<NetworkState | null>(null);
+  const [status, setStatus] = useState<NetworkStatusPayload | null>(null);
+  const [topology, setTopology] = useState<TopologyData | null>(null);
+  const [history, setHistory] = useState<NetworkMetric[]>([]);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [backendError, setBackendError] = useState<string | null>(null);
+  const [topologyError, setTopologyError] = useState<string | null>(null);
+  const [controlError, setControlError] = useState<string | null>(null);
+
   const [activeTab, setActiveTab] = useState('Dashboard');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
   useEffect(() => {
-    const savedTheme = localStorage.getItem('pbl4_theme') as 'dark' | 'light';
-    if (savedTheme) {
+    const savedTheme = localStorage.getItem('pbl4_theme') as 'dark' | 'light' | null;
+    if (savedTheme === 'light' || savedTheme === 'dark') {
       setTheme(savedTheme);
     }
   }, []);
@@ -68,249 +61,273 @@ export default function Home() {
     }
   }, [theme]);
 
+  const appendLog = useCallback((type: LogEntry['type'], message: string, details?: string) => {
+    setLogs(prev => {
+      const entry: LogEntry = {
+        id: `${Date.now()}_${prev.length}`,
+        timestamp: new Date().toLocaleTimeString(),
+        type,
+        message,
+        details,
+      };
+      return [entry, ...prev].slice(0, 50);
+    });
+  }, []);
+
   const handleToggleTheme = () => {
     const nextTheme = theme === 'dark' ? 'light' : 'dark';
     setTheme(nextTheme);
     localStorage.setItem('pbl4_theme', nextTheme);
   };
 
-  const fetchState = async () => {
+  const fetchState = useCallback(async () => {
     try {
-      const res = await fetch('/api/network');
-      const data: NetworkState = await res.json();
-      setState(data);
+      const res = await fetch('/api/network', { cache: 'no-store' });
+      const payload = await res.json();
+
+      if (!res.ok) {
+        const errMsg = payload?.error || `Backend HTTP ${res.status}`;
+        setStatus(null);
+        setTopology(null);
+        setBackendError(errMsg);
+        return;
+      }
+
+      const data = payload as NetworkApiResponse;
+      setBackendError(null);
+      setStatus(data.status);
+      setTopology(data.topology);
+      setTopologyError(data.topologyError);
+
+      const s = data.status;
+      const cap = s.active_path_capacity_mbps;
+      const load =
+        cap !== null && cap > 0
+          ? Number(Math.min(100, (s.current_bandwidth / cap) * 100).toFixed(1))
+          : null;
+
+      const metric: NetworkMetric = {
+        timestamp: new Date().toLocaleTimeString(),
+        actualBandwidth: Number(s.current_bandwidth.toFixed(1)),
+        predictedBandwidth: Number(s.predicted_bandwidth.toFixed(1)),
+        latency: s.latency_ms,
+        packetLoss: s.packet_loss,
+        pathLoad: load,
+      };
+
+      setHistory(prev => {
+        const last = prev[prev.length - 1];
+        if (last && last.timestamp === metric.timestamp) {
+          return [...prev.slice(0, -1), metric];
+        }
+        return [...prev, metric].slice(-30);
+      });
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to reach /api/network';
       console.error('Failed to fetch network state:', err);
+      setStatus(null);
+      setTopology(null);
+      setBackendError(message);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchState();
-    const interval = setInterval(fetchState, 500);
+    const interval = setInterval(fetchState, 1000);
     return () => clearInterval(interval);
-  }, []);
+  }, [fetchState]);
 
-  const handleToggleSpike = async (val: boolean) => {
-    await fetch('/api/network', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'toggle_spike', value: val }),
-    });
-    fetchState();
+  const sendControlCommand = async (body: Record<string, unknown>, label: string) => {
+    setControlError(null);
+    try {
+      const res = await fetch('/api/network', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const detail = data?.detail || data?.error || `HTTP ${res.status}`;
+        setControlError(detail);
+        appendLog('ERROR', `${label} thất bại (${res.status})`, detail);
+      } else {
+        appendLog('ORCHESTRATE', `${label} thành công`, data?.message);
+        await fetchState();
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Network error';
+      setControlError(detail);
+      appendLog('ERROR', `${label} lỗi kết nối`, detail);
+    }
   };
 
   const handleSetMode = async (mode: PolicyMode) => {
-    await fetch('/api/network', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'set_mode', mode }),
-    });
-    fetchState();
+    await sendControlCommand({ mode }, `Chuyển chế độ ${mode}`);
   };
 
-  const handleExecutePolicy = async (policy: ActivePolicy, pathId?: string) => {
-    await fetch('/api/network', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'execute_policy', policy, target_path_id: pathId }),
-    });
-    fetchState();
+  const handleExecuteReroute = async (targetPathId: string, matchFields?: Record<string, unknown>) => {
+    await sendControlCommand(
+      { action: 'REROUTE', target_path_id: targetPathId, match_fields: matchFields },
+      `REROUTE sang tuyến ${targetPathId}`
+    );
+  };
+
+  const handleExecuteRestore = async () => {
+    await sendControlCommand({ action: 'RESTORE' }, 'RESTORE tuyến mặc định');
   };
 
   const handleSetThreshold = async (ratio: number) => {
-    await fetch('/api/network', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'set_threshold', ratio }),
-    });
-    fetchState();
-  };
-
-  if (!state) {
-    return (
-      <div className={`flex flex-col items-center justify-center min-h-[60vh] ${theme === 'light' ? 'light' : ''}`}>
-        <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-gray-400 text-sm">Đang kết nối tới Backend AI & Ryu Controller...</p>
-      </div>
+    await sendControlCommand(
+      { action: 'SET_THRESHOLD', surge_threshold_ratio: ratio },
+      `Cập nhật ngưỡng ${(ratio * 100).toFixed(0)}%`
     );
-  }
-
-  const emptyMetric: NetworkMetric = {
-    timestamp: new Date().toLocaleTimeString(),
-    actualBandwidth: 0.0,
-    predictedBandwidth: 0.0,
-    latency: 0,
-    packetLoss: 0.0,
-    pathLoad: 0,
-    primaryPathLoad: 0,
-    backupPathLoad: 0,
-    isReal: false,
   };
 
-  const latestMetric = state.history.length > 0 ? state.history[state.history.length - 1] : emptyMetric;
+  const dataSource: NetworkDataSource =
+    status === null
+      ? 'BACKEND_OFFLINE'
+      : status.is_controller_connected
+      ? 'LIVE_SDN'
+      : 'BACKEND_NO_CONTROLLER';
+
+  const latestMetric = history.length > 0 ? history[history.length - 1] : null;
 
   return (
-    <main className={`min-h-screen p-4 md:p-6 transition-colors duration-300 font-sans ${
-      theme === 'light' ? 'bg-slate-100 text-slate-900 light' : 'bg-[#080d1a] text-slate-100 dark'
-    }`}>
-      {/* CẢNH BÁO MINH BẠCH NGUỒN DỮ LIỆU THẬT / FALLBACK */}
-      {state.dataSource === 'OFFLINE_FALLBACK' && (
+    <main
+      className={`min-h-screen p-4 md:p-6 transition-colors duration-300 font-sans ${
+        theme === 'light' ? 'bg-slate-100 text-slate-900 light' : 'bg-[#080d1a] text-slate-100 dark'
+      }`}
+    >
+      {dataSource === 'BACKEND_OFFLINE' && (
         <div className="mb-4 p-3.5 rounded-xl border border-rose-400 bg-rose-50 text-rose-950 dark:border-rose-500/40 dark:bg-rose-950/30 dark:text-rose-200 flex items-center justify-between text-xs shadow-md">
           <div className="flex items-center gap-2.5">
-            <ServerOff className="w-4 h-4 text-rose-600 dark:text-rose-400 flex-shrink-0 animate-pulse" />
+            <ServerOff className="w-4 h-4 text-rose-600 dark:text-rose-400 flex-shrink-0" />
             <div>
-              <span className="font-bold uppercase tracking-wide">⚠️ Cảnh báo Backend Offline (Chế độ Ngoại tuyến): </span>
-              <span>Chưa kết nối được Backend Python (:8000). Toàn bộ số liệu lưu lượng đo đạc hiện là 0.0 Mbps và đồ thị mạng hiển thị Topology tĩnh dự phòng (topo_v1). Vui lòng bật backend: <code className="px-1.5 py-0.5 rounded bg-rose-200 dark:bg-rose-900/60 font-mono">uvicorn backend_ai.main:app --port 8000</code>.</span>
+              <span className="font-bold uppercase tracking-wide">Backend Offline: </span>
+              <span>{backendError || 'Không thể kết nối tới FastAPI Backend.'}</span>
             </div>
           </div>
         </div>
       )}
 
-      {state.dataSource === 'BACKEND_NO_CONTROLLER' && (
+      {dataSource === 'BACKEND_NO_CONTROLLER' && (
         <div className="mb-4 p-3.5 rounded-xl border border-amber-400 bg-amber-50 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200 flex items-center justify-between text-xs shadow-md">
           <div className="flex items-center gap-2.5">
-            <WifiOff className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 animate-pulse" />
+            <WifiOff className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
             <div>
-              <span className="font-bold uppercase tracking-wide">⚠️ Cảnh báo Ryu Offline: </span>
-              <span>Backend AI đang hoạt động nhưng Ryu SDN Controller (:8080) chưa kết nối. Băng thông OpenFlow đo đạc hiện là 0 Mbps. Vui lòng bật <code className="px-1.5 py-0.5 rounded bg-amber-200 dark:bg-amber-900/60 font-mono">ryu-manager controller/ryu_app.py</code> và Mininet.</span>
+              <span className="font-bold uppercase tracking-wide">SDN Controller Offline: </span>
+              <span>Backend AI đang hoạt động nhưng chưa kết nối được Ryu SDN Controller.</span>
             </div>
           </div>
         </div>
       )}
 
-      {/* 1. ENTERPRISE HEADER & NAV BAR (4 CORE PAGES) */}
       <Header
-        mode={state.mode}
-        activePolicy={state.activePolicy}
-        isSpikeActive={state.isSpikeActive}
+        mode={status?.mode ?? null}
+        routingState={status?.routing_state ?? null}
+        isSpikeActive={Boolean(status?.surge_active)}
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onOpenSettings={() => setIsSettingsOpen(true)}
         theme={theme}
         onToggleTheme={handleToggleTheme}
-        dataSource={state.dataSource}
-        activeSwitches={state.activeSwitches}
-        hasAiCheckpoint={state.hasAiCheckpoint}
+        dataSource={dataSource}
+        activeSwitches={status?.active_switches ?? null}
       />
 
-      {/* SETTINGS POPUP MODAL */}
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
-        currentThresholdRatio={state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO}
-        primaryCapacity={state.primaryCapacity}
+        currentThresholdRatio={status?.surge_threshold_ratio ?? null}
+        activeCapacity={status?.active_path_capacity_mbps ?? null}
         onSaveThreshold={handleSetThreshold}
       />
 
-      {/* 2. CORE WORKFLOW SUITE SWITCHER (4 PAGES) */}
-
-      {/* PAGE 1: DASHBOARD – TỔNG QUAN */}
       {activeTab === 'Dashboard' && (
         <div className="space-y-6">
           <MetricsCards
             currentMetric={latestMetric}
-            capacity={state.capacity ?? state.activePathCapacity ?? (state.activePath === 'PRIMARY' ? state.primaryCapacity : state.backupCapacity)}
-            threshold={state.congestionThresholdMbps ?? ((state.capacity ?? state.primaryCapacity) * (state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO))}
+            capacity={status?.active_path_capacity_mbps ?? null}
+            threshold={status?.surge_threshold_mbps ?? null}
+            hasAiCheckpoint={Boolean(status?.has_ai_checkpoint)}
           />
 
           <div className="w-full h-[460px]">
             <TopologyCanvas
-              activePath={state.activePath}
-              activePathId={state.activePathId}
-              routingState={state.routingState}
-              activePolicy={state.activePolicy}
-              primaryLoad={latestMetric.primaryPathLoad}
-              backupLoad={latestMetric.backupPathLoad}
-              bandwidth={latestMetric.actualBandwidth}
-              predictedBandwidth={latestMetric.predictedBandwidth}
-              isSpikeActive={state.isSpikeActive}
-              mode={state.mode}
-              topology={state.topology}
+              activePathId={status?.active_path_id ?? null}
+              routingState={status?.routing_state ?? null}
+              isSpikeActive={Boolean(status?.surge_active)}
+              topology={topology}
+              topologyError={topologyError || backendError}
+              thresholdRatio={status?.surge_threshold_ratio ?? null}
             />
           </div>
 
           <div className="w-full h-[360px]">
             <TrafficChart
-              history={state.history}
-              threshold={state.congestionThresholdMbps ?? ((state.capacity ?? state.primaryCapacity) * (state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO))}
+              history={history}
+              threshold={status?.surge_threshold_mbps ?? null}
             />
           </div>
 
-          <EventConsole logs={state.logs} />
+          <EventConsole logs={logs} />
         </div>
       )}
 
-      {/* PAGE 2: NETWORK MONITORING – GIÁM SÁT MẠNG */}
       {activeTab === 'Topology' && (
         <div className="space-y-6">
           <div className="h-[520px]">
             <TopologyCanvas
-              activePath={state.activePath}
-              activePathId={state.activePathId}
-              routingState={state.routingState}
-              activePolicy={state.activePolicy}
-              primaryLoad={latestMetric.primaryPathLoad}
-              backupLoad={latestMetric.backupPathLoad}
-              bandwidth={latestMetric.actualBandwidth}
-              predictedBandwidth={latestMetric.predictedBandwidth}
-              isSpikeActive={state.isSpikeActive}
-              mode={state.mode}
-              topology={state.topology}
+              activePathId={status?.active_path_id ?? null}
+              routingState={status?.routing_state ?? null}
+              isSpikeActive={Boolean(status?.surge_active)}
+              topology={topology}
+              topologyError={topologyError || backendError}
+              thresholdRatio={status?.surge_threshold_ratio ?? null}
             />
           </div>
 
           <DeviceHeatmap
-            activePath={state.activePath}
-            activePathId={state.activePathId}
-            routingState={state.routingState}
-            isSpikeActive={state.isSpikeActive}
-            bandwidth={latestMetric.actualBandwidth}
+            topology={topology}
+            thresholdRatio={status?.surge_threshold_ratio ?? null}
           />
-
           <DeviceInventoryView
-            activePath={state.activePath}
-            activePathId={state.activePathId}
-            routingState={state.routingState}
-            isSpikeActive={state.isSpikeActive}
-            bandwidth={latestMetric.actualBandwidth}
+            topology={topology}
+            thresholdRatio={status?.surge_threshold_ratio ?? null}
           />
         </div>
       )}
 
-      {/* PAGE 3: AI PREDICTION – DỰ ĐOÁN NGHẼN */}
       {activeTab === 'AI_Prediction' && (
         <AiPredictionView
           currentMetric={latestMetric}
-          history={state.history}
-          threshold={state.congestionThresholdMbps ?? (state.primaryCapacity * (state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO))}
-          thresholdRatio={state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO}
-          hasAiCheckpoint={state.hasAiCheckpoint}
+          history={history}
+          threshold={status?.surge_threshold_mbps ?? null}
+          thresholdRatio={status?.surge_threshold_ratio ?? null}
+          hasAiCheckpoint={Boolean(status?.has_ai_checkpoint)}
+          activePathId={status?.active_path_id ?? null}
+          availablePaths={status?.available_paths ?? []}
         />
       )}
 
-      {/* PAGE 4: TRAFFIC ENGINEERING – ĐIỀU PHỐI (TÍCH HỢP AI ĐỀ XUẤT + THỦ CÔNG) */}
       {activeTab === 'Engineering' && (
         <TrafficEngineeringView
-          isSpikeActive={state.isSpikeActive}
-          mode={state.mode}
-          activePolicy={state.activePolicy}
-          activePath={state.activePath}
-          activePathId={state.activePathId}
-          routingState={state.routingState}
-          availablePaths={state.availablePaths}
-          bandwidth={latestMetric.actualBandwidth}
-          capacity={state.capacity ?? state.activePathCapacity ?? state.primaryCapacity}
-          primaryCapacity={state.primaryCapacity}
-          backupCapacity={state.backupCapacity}
-          onToggleSpike={handleToggleSpike}
+          mode={status?.mode ?? null}
+          routingState={status?.routing_state ?? null}
+          activePathId={status?.active_path_id ?? null}
+          availablePaths={status?.available_paths ?? []}
+          topFlows={status?.top_flows ?? []}
+          bandwidth={latestMetric?.actualBandwidth ?? null}
+          capacity={status?.active_path_capacity_mbps ?? null}
           onSetMode={handleSetMode}
-          onExecutePolicy={handleExecutePolicy}
+          onExecuteReroute={handleExecuteReroute}
+          onExecuteRestore={handleExecuteRestore}
+          controlError={controlError}
         />
       )}
 
-      {/* FOOTER */}
       <footer className="text-center py-4 mt-8 border-t border-gray-900 text-xs text-gray-500">
-        PBL4 Streamlined Network Monitor • Ryu OpenFlow 1.3 SDN Controller • AI Traffic Orchestrator
+        PBL4 Network Monitor • Ryu OpenFlow 1.3 SDN Controller • AI Traffic Orchestrator
       </footer>
     </main>
   );

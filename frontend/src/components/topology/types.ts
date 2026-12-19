@@ -1,22 +1,12 @@
-import { RoutingPath, ActivePolicy, PolicyMode } from '@/lib/simulator';
-import {
-  TopologyData,
-  TopologyNode,
-  TopologyLink,
-  TopologyZone,
-  ActiveFlowPath,
-} from '@/lib/defaultTopology';
+import { TopologyData, TopologyNode } from '@/types/network';
 
 export interface TopologyCanvasProps {
-  activePath: RoutingPath;
-  activePolicy: ActivePolicy;
-  primaryLoad: number;
-  backupLoad: number;
-  bandwidth: number;
-  predictedBandwidth?: number;
+  activePathId?: string | null;
+  routingState?: string | null;
   isSpikeActive?: boolean;
-  mode?: PolicyMode;
-  topology?: TopologyData | null;
+  topology: TopologyData | null;
+  topologyError?: string | null;
+  thresholdRatio?: number | null;
 }
 
 export interface PositionedNode extends TopologyNode {

@@ -39,9 +39,9 @@ This project integrates **GitHub Spec-Kit** for Spec-Driven Development (SDD) al
     - **Immediate Purge of Superseded Logic**: Whenever modifying, refactoring, or repairing a file, all obsolete entities, dead variables, orphaned lookup sets, and unreachable branching conditions replaced by new architectures MUST be completely purged immediately.
     - **No Orphaned State / Zombie Code**: Module-level variables, sets, and dictionaries that are populated but never read must be deleted; loops must never execute solely to populate dead collections.
     - **Verification Before Deletion**: Verify across the repository that no external consumer or test relies on the symbol before deletion.
-  - **Principle XIII (NON-NEGOTIABLE)**: **Temporary Frontend UI Exemption & Decoupling**.
-    - **Exemption Scope**: Code and visual presentation logic in `frontend/` (Next.js/React UI, Canvas, styling, UI layouts) are TEMPORARILY EXEMPT and OUT OF SCOPE.
-    - **Hallucination Prevention**: AI agents MUST NOT inspect, edit, or be influenced by frontend presentation files when working on SDN controller, Mininet topology, AI orchestration, or backend services. Frontend display heuristics MUST NEVER dictate backend networking invariants.
+  - **Principle XIII (NON-NEGOTIABLE)**: **Frontend Presentation Decoupling & SSOT Isolation**.
+    - **Active Scope & Compliance**: The temporary exemption on `frontend/` is LIFTED. `frontend/` is IN SCOPE and MUST strictly follow Principles VIII, IX, X, XI, and XII (zero hardcoding, zero silent fallbacks, zero mock data, topology-agnostic UI).
+    - **Layer Decoupling & SSOT Isolation**: Frontend is purely a presentation consumer of FastAPI contracts (`backend_ai/schemas.py`). When working on SDN controller, Mininet topology, AI orchestration, or backend services, frontend display heuristics MUST NEVER dictate or relax backend networking invariants.
 
 ## Spec-Kit SDD Workflow
 When developing new features, bugfixes, or test suites, follow the Spec-Kit pipeline:

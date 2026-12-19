@@ -1,65 +1,65 @@
 /**
  * Frontend Service: Network API & WebSocket Client
- * Phân hệ Frontend: Kết nối RESTful API và WebSocket tới Backend FastAPI (http://localhost:8000).
+ * Pure client for FastAPI Backend (Principle VIII: no silent fallback, explicit errors).
  */
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-const WS_BASE_URL = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8000';
-
-export interface NetworkStatus {
-  status: string;
-  current_bandwidth: number;
-  predicted_bandwidth: number;
-  latency_ms: number;
-  packet_loss: number;
-  active_path: string;
-  mode: string;
-  surge_active: boolean;
-}
+import { NetworkStatusPayload, TopologyData } from '@/types/network';
+import { getPublicApiUrl, getPublicWsUrl } from '@/lib/config';
 
 export interface ControlPayload {
-  action?: string;
+  action?: 'REROUTE' | 'RESTORE' | 'TOGGLE_SURGE' | 'SET_THRESHOLD';
+  target_path_id?: string;
   value?: boolean;
-  mode?: string;
-  policy?: string;
+  mode?: 'AUTO_AI' | 'MANUAL';
+  surge_threshold_ratio?: number;
+  match_fields?: Record<string, unknown>;
 }
 
 export const networkService = {
-  /**
-   * Lấy trạng thái tổng quan mạng từ Backend AI
-   */
-  async getStatus(): Promise<NetworkStatus> {
-    const res = await fetch(`${API_BASE_URL}/api/network/status`);
+  async getStatus(): Promise<NetworkStatusPayload> {
+    const apiBaseUrl = getPublicApiUrl();
+    const res = await fetch(`${apiBaseUrl}/api/network/status`, { cache: 'no-store' });
     if (!res.ok) {
-      throw new Error(`Failed to fetch network status: ${res.statusText}`);
+      const detail = await res.text();
+      throw new Error(`Failed to fetch network status (${res.status}): ${detail || res.statusText}`);
     }
     return res.json();
   },
 
-  /**
-   * Gửi lệnh điều khiển thủ công tới Backend AI
-   */
+  async getTopology(): Promise<TopologyData> {
+    const apiBaseUrl = getPublicApiUrl();
+    const res = await fetch(`${apiBaseUrl}/api/network/topology`, { cache: 'no-store' });
+    if (!res.ok) {
+      const detail = await res.text();
+      throw new Error(`Failed to fetch topology (${res.status}): ${detail || res.statusText}`);
+    }
+    return res.json();
+  },
+
   async sendControl(payload: ControlPayload) {
-    const res = await fetch(`${API_BASE_URL}/api/network/control`, {
+    const apiBaseUrl = getPublicApiUrl();
+    const res = await fetch(`${apiBaseUrl}/api/network/control`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      throw new Error(`Failed to send control command: ${res.statusText}`);
+      const detail = await res.text();
+      throw new Error(`Control request failed (${res.status}): ${detail || res.statusText}`);
     }
     return res.json();
   },
 
-  /**
-   * Kết nối WebSocket nhận luồng Telemetry thời gian thực
-   */
-  connectWebSocket(onMessage: (data: NetworkStatus) => void, onError?: (err: Event) => void): WebSocket {
-    const ws = new WebSocket(`${WS_BASE_URL}/ws/telemetry`);
-    
+  connectWebSocket(
+    onMessage: (data: NetworkStatusPayload) => void,
+    onError?: (err: Event) => void
+  ): WebSocket {
+    const wsBaseUrl = getPublicWsUrl();
+    const ws = new WebSocket(`${wsBaseUrl}/ws/telemetry`);
+
     ws.onmessage = (event) => {
       try {
-        const parsed: NetworkStatus = JSON.parse(event.data);
+        const parsed: NetworkStatusPayload = JSON.parse(event.data);
         onMessage(parsed);
       } catch (err) {
         console.error('Error parsing WebSocket telemetry data:', err);
@@ -71,5 +71,5 @@ export const networkService = {
     }
 
     return ws;
-  }
+  },
 };
