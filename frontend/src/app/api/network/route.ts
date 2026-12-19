@@ -1,106 +1,115 @@
 import { NextResponse } from 'next/server';
-import { simulator } from '@/lib/simulator';
-import { TopologyData } from '@/lib/defaultTopology';
+import { getBackendUrl } from '@/lib/config';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * Pure stateless proxy to FastAPI Backend (/api/network/status & /api/network/topology).
+ * Zero fallback, zero mock state, explicit HTTP error propagation (Principle VIII).
+ */
 export async function GET() {
-  let topologyData: TopologyData | null = null;
+  let backendUrl: string;
+  try {
+    backendUrl = getBackendUrl();
+  } catch (cfgErr) {
+    const message = cfgErr instanceof Error ? cfgErr.message : 'Invalid BACKEND_URL configuration';
+    console.error(`[API Network Proxy CONFIG ERROR] ${message}`);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
 
   try {
     const [statusRes, topoRes] = await Promise.all([
-      fetch('http://localhost:8000/api/network/status', {
+      fetch(`${backendUrl}/api/network/status`, {
         cache: 'no-store',
-        signal: AbortSignal.timeout(1500),
+        signal: AbortSignal.timeout(2000),
       }),
-      fetch('http://localhost:8000/api/network/topology', {
+      fetch(`${backendUrl}/api/network/topology`, {
         cache: 'no-store',
-        signal: AbortSignal.timeout(1500),
+        signal: AbortSignal.timeout(2000),
       }),
     ]);
 
-    if (statusRes.ok) {
-      const data = await statusRes.json();
-      simulator.pushRealMetric(data);
-    } else {
-      simulator.notifyBackendOffline(`Backend HTTP ${statusRes.status}: ${statusRes.statusText}`);
+    if (!statusRes.ok) {
+      const errText = await statusRes.text();
+      return NextResponse.json(
+        { error: `Backend status error (${statusRes.status}): ${errText || statusRes.statusText}` },
+        { status: statusRes.status }
+      );
     }
+
+    const status = await statusRes.json();
+    let topology = null;
+    let topologyError: string | null = null;
 
     if (topoRes.ok) {
-      topologyData = await topoRes.json();
+      topology = await topoRes.json();
+    } else {
+      const topoErrText = await topoRes.text();
+      topologyError = `Backend topology error (${topoRes.status}): ${topoErrText || topoRes.statusText}`;
+      console.error(`[API Network Proxy] ${topologyError}`);
     }
+
+    return NextResponse.json({
+      status,
+      topology,
+      topologyError,
+    });
   } catch (err) {
-    // Nếu Python Backend offline, thông báo rõ ràng cho Simulator để chuyển sang trạng thái cảnh báo công khai
-    simulator.notifyBackendOffline(err instanceof Error ? err.message : 'Backend unreachable (:8000)');
+    const message = err instanceof Error ? err.message : 'Backend unreachable';
+    console.error(`[API Network Proxy ERROR] Failed to reach ${backendUrl}: ${message}`);
+    return NextResponse.json(
+      { error: `Backend unreachable (${backendUrl}): ${message}` },
+      { status: 503 }
+    );
   }
-
-  const state = simulator.getState();
-  if (!topologyData) {
-    console.warn('[API Network Route Warning] Không nhận được dynamic topology từ FastAPI backend (:8000/api/network/topology).');
-  }
-
-  return NextResponse.json({
-    ...state,
-    topology: topologyData,
-  });
 }
 
 export async function POST(request: Request) {
+  let backendUrl: string;
   try {
-    const body = await request.json();
-    const { action, value, policy, mode, ratio } = body;
+    backendUrl = getBackendUrl();
+  } catch (cfgErr) {
+    const message = cfgErr instanceof Error ? cfgErr.message : 'Invalid BACKEND_URL configuration';
+    console.error(`[API Network Control Proxy CONFIG ERROR] ${message}`);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
 
-    // Gửi lệnh tương ứng sang Python FastAPI backend
-    if (action === 'set_threshold') {
-      const numRatio = Number(ratio);
-      simulator.setThresholdRatio(numRatio);
-      fetch('http://localhost:8000/api/network/control', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'SET_THRESHOLD', surge_threshold_ratio: numRatio })
-      }).catch((err: unknown) => {
-        console.error('[API Network Control Error] Lỗi gửi SET_THRESHOLD tới backend:', err);
-      });
-    } else if (action === 'toggle_spike') {
-      simulator.setSpike(Boolean(value));
-      fetch('http://localhost:8000/api/network/control', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'TOGGLE_SURGE', value: Boolean(value) })
-      }).catch((err: unknown) => {
-        console.error('[API Network Control Error] Lỗi gửi TOGGLE_SURGE tới backend:', err);
-      });
-    } else if (action === 'set_mode') {
-      if (mode === 'AUTO_AI' || mode === 'MANUAL') {
-        simulator.setMode(mode);
-        fetch('http://localhost:8000/api/network/control', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode })
-        }).catch((err: unknown) => {
-          console.error('[API Network Control Error] Lỗi gửi set_mode tới backend:', err);
-        });
-      }
-    } else if (action === 'execute_policy') {
-      const targetPathId = body.target_path_id;
-      if (policy === 'REROUTE' || policy === 'NORMAL' || policy === 'RESTORE') {
-        simulator.executePolicy(policy, 'Thao tác thủ công từ người dùng trên Web Control Center.', targetPathId);
-        fetch('http://localhost:8000/api/network/control', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: policy === 'REROUTE' ? 'REROUTE' : 'RESTORE',
-            target_path_id: targetPathId
-          })
-        }).catch((err: unknown) => {
-          console.error('[API Network Control Error] Lỗi gửi execute_policy tới backend:', err);
-        });
-      }
+  let body: Record<string, unknown>;
+  try {
+    body = await request.json();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Invalid JSON payload';
+    console.warn(`[API Network Control Proxy] Invalid request JSON: ${message}`);
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+
+  try {
+    const res = await fetch(`${backendUrl}/api/network/control`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+
+    const text = await res.text();
+    let payload: unknown;
+    try {
+      payload = text ? JSON.parse(text) : {};
+    } catch (parseErr) {
+      console.warn(
+        `[API Network Control Proxy] Backend returned non-JSON body (status ${res.status}):`,
+        parseErr
+      );
+      payload = { detail: text };
     }
 
-    return NextResponse.json({ success: true, state: simulator.getState() });
-  } catch (error) {
-    return NextResponse.json({ success: false, error: (error as Error).message }, { status: 400 });
+    return NextResponse.json(payload, { status: res.status });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Backend control unreachable';
+    console.error(`[API Network Control Proxy ERROR] ${message}`);
+    return NextResponse.json(
+      { error: `Backend control unreachable (${backendUrl}): ${message}` },
+      { status: 503 }
+    );
   }
 }
-

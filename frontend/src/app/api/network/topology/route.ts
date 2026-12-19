@@ -1,19 +1,26 @@
 import { NextResponse } from 'next/server';
+import { getBackendUrl } from '@/lib/config';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * API Route: GET /api/network/topology
- * Chuyển tiếp (proxy) dữ liệu đồ thị động từ Backend FastAPI (cổng 8000).
- * Tuân thủ Principle VIII: Tuyệt đối không âm thầm fallback về dữ liệu giả định/mock data.
- * Khi Backend FastAPI offline, trả về lỗi HTTP 503 để Client nhận biết rõ ràng.
+ * Pure stateless proxy to GET /api/network/topology on FastAPI Backend.
+ * Zero silent fallback (Principle VIII).
  */
 export async function GET() {
+  let backendUrl: string;
   try {
-    const res = await fetch('http://localhost:8000/api/network/topology', {
+    backendUrl = getBackendUrl();
+  } catch (cfgErr) {
+    const message = cfgErr instanceof Error ? cfgErr.message : 'Invalid BACKEND_URL configuration';
+    console.error(`[API Topology Proxy CONFIG ERROR] ${message}`);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+
+  try {
+    const res = await fetch(`${backendUrl}/api/network/topology`, {
       cache: 'no-store',
-      headers: { 'Accept': 'application/json' },
-      // Timeout 2s để tránh blocking giao diện nếu Python backend bị treo
+      headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(2000),
     });
 
@@ -22,16 +29,17 @@ export async function GET() {
       return NextResponse.json(data);
     }
 
+    const errText = await res.text();
     return NextResponse.json(
-      { error: `Backend topology service returned status ${res.status}` },
+      { error: `Backend topology service returned status ${res.status}: ${errText || res.statusText}` },
       { status: res.status }
     );
   } catch (err) {
-    console.error('[API Topology Proxy Error] Không thể kết nối tới Backend FastAPI (:8000/api/network/topology):', err);
+    const message = err instanceof Error ? err.message : 'Backend topology service unavailable';
+    console.error(`[API Topology Proxy ERROR] Failed to reach ${backendUrl}/api/network/topology:`, err);
     return NextResponse.json(
-      { error: 'Backend topology service unavailable (:8000/api/network/topology)' },
+      { error: `Backend topology service unavailable (${backendUrl}): ${message}` },
       { status: 503 }
     );
   }
 }
-

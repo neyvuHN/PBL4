@@ -781,9 +781,8 @@ class TopologyService:
             lk_entry["is_congested"] = is_bw_congested or lk_entry.get("is_congested", False)
 
         # 6. Tính toán tải thực tế (load_percent) động cho tất cả các Switch và Host
-        # Tải của node phản ánh lưu lượng đỉnh (Peak Throughput) chia cho dung lượng tối đa của các liên kết kết nối vào node
-        node_peak_traffic: Dict[str, float] = {}
-        node_capacity_map: Dict[str, float] = {}
+        # Tải của node phản ánh mức độ sử dụng cao nhất trong các cổng/liên kết kề: max(traffic_i / capacity_i) * 100%
+        node_peak_util: Dict[str, float] = {}
 
         for lk_entry in links:
             s_name = lk_entry.get("source")
@@ -798,24 +797,24 @@ class TopologyService:
                     logger.warning(f"[Topology Service Warning] Giá trị bw_val không hợp lệ ({raw_bw_val}) cho node '{s_name}'->'{t_name}': {e}. Gán tạm 0.0.")
                     bw_val = 0.0
             cap_val = self.parse_capacity_mbps(lk_entry.get("capacity"))
+            if cap_val > 0:
+                link_util = min(100.0, round((bw_val / cap_val) * 100.0, 1))
+            else:
+                if bw_val > 0:
+                    logger.warning(
+                        f"[Topology Service Warning] Link '{s_name}'->'{t_name}' có lưu lượng {bw_val} Mbps "
+                        f"nhưng capacity={cap_val} <= 0; bỏ qua tính load_percent."
+                    )
+                link_util = 0.0
 
             if s_name:
-                node_peak_traffic[s_name] = max(node_peak_traffic.get(s_name, 0.0), bw_val)
-                node_capacity_map[s_name] = max(node_capacity_map.get(s_name, 0.0), cap_val)
+                node_peak_util[s_name] = max(node_peak_util.get(s_name, 0.0), link_util)
             if t_name:
-                node_peak_traffic[t_name] = max(node_peak_traffic.get(t_name, 0.0), bw_val)
-                node_capacity_map[t_name] = max(node_capacity_map.get(t_name, 0.0), cap_val)
+                node_peak_util[t_name] = max(node_peak_util.get(t_name, 0.0), link_util)
 
         for node in nodes:
             nid = node["id"]
-            peak_traffic = node_peak_traffic.get(nid, 0.0)
-            cap_mbps = node_capacity_map.get(nid, 0.0)
-
-            if cap_mbps > 0:
-                load = round((peak_traffic / cap_mbps) * 100.0, 1)
-                node["load_percent"] = min(100.0, load)
-            else:
-                node["load_percent"] = 0.0
+            node["load_percent"] = node_peak_util.get(nid, 0.0)
 
         return {
             "timestamp": time.time(),

@@ -526,6 +526,66 @@ class TestTopologyService(unittest.TestCase):
             self.assertEqual(len(parts), 2)
             self.assertTrue(int(parts[0]) <= int(parts[1]))
 
+    def test_node_load_percent_uses_max_incident_link_utilization(self):
+        """
+        Kiểm tra node['load_percent'] phải bằng max(traffic_i / capacity_i) * 100% trên các link kề,
+        không bị pha loãng khi node nối cả link 1000M (0 Mbps) lẫn link 50M (45 Mbps -> 90.0%).
+        """
+        import tempfile
+        hetero_metadata = {
+            "policy_thresholds": {"congestion_ratio": 0.85, "restore_ratio": 0.6},
+            "zones": {
+                "Z1": {"display_name": "Zone 1", "order": 1, "color_hex": "#3b82f6"}
+            },
+            "devices": {
+                "1": {"dpid": "0000000000000001", "label": "SW1", "type": "switch", "zone": "Z1", "tier": 1},
+                "2": {"dpid": "0000000000000002", "label": "SW2", "type": "switch", "zone": "Z1", "tier": 2},
+                "3": {"dpid": "0000000000000003", "label": "SW3", "type": "switch", "zone": "Z1", "tier": 3}
+            },
+            "links": [
+                {"src": "1", "dst": "2", "src_port": 1, "dst_port": 1, "capacity": "1000M", "delay": "1ms"},
+                {"src": "2", "dst": "3", "src_port": 2, "dst_port": 1, "capacity": "50M", "delay": "10ms"}
+            ]
+        }
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tf:
+            json.dump(hetero_metadata, tf)
+            temp_path = tf.name
+
+        try:
+            svc = TopologyService(metadata_path=temp_path)
+            svc.monitor = MagicMock()
+            svc.monitor.is_connected = True
+            svc.monitor.get_raw_topology.return_value = {
+                "is_live_connected": True,
+                "switches": [
+                    {"name": "s1", "dpid": "0000000000000001", "dpid_int": 1},
+                    {"name": "s2", "dpid": "0000000000000002", "dpid_int": 2},
+                    {"name": "s3", "dpid": "0000000000000003", "dpid_int": 3},
+                ],
+                "links": [
+                    {"source": "s1", "target": "s2", "src_dpid": "0000000000000001", "dst_dpid": "0000000000000002", "src_dpid_int": 1, "dst_dpid_int": 2, "src_port": 1, "dst_port": 1},
+                    {"source": "s2", "target": "s3", "src_dpid": "0000000000000002", "dst_dpid": "0000000000000003", "src_dpid_int": 2, "dst_dpid_int": 3, "src_port": 2, "dst_port": 1},
+                ],
+                "hosts": []
+            }
+            svc.monitor.get_active_routes.return_value = []
+            svc.monitor.get_active_probe_metrics.return_value = {"links": {}}
+            svc.monitor.get_port_bandwidth.side_effect = (
+                lambda dpid, port: 45.0 if (str(dpid).endswith("2") and int(port) == 2) else 0.0
+            )
+            svc.monitor.get_port_utilization.side_effect = (
+                lambda dpid, port: 90.0 if (str(dpid).endswith("2") and int(port) == 2) else 0.0
+            )
+
+            topo = svc.get_unified_topology()
+            nodes_by_id = {n["id"]: n for n in topo["nodes"]}
+            self.assertEqual(nodes_by_id["s1"]["load_percent"], 0.0)
+            self.assertEqual(nodes_by_id["s2"]["load_percent"], 90.0)
+            self.assertEqual(nodes_by_id["s3"]["load_percent"], 90.0)
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -68,12 +68,12 @@ export const NodeTooltip: React.FC<NodeTooltipProps> = ({ hoveredNode, container
         <div>
           <span className="text-slate-500 dark:text-gray-400">Load Utilization:</span>{' '}
           <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
-            {node.load_percent || 0}%
+            {node.load_percent != null ? `${node.load_percent}%` : 'N/A'}
           </span>
         </div>
         {node.is_unconfigured && (
           <div className="pt-1 mt-1 border-t border-amber-200 dark:border-amber-800 text-[10px] text-amber-600 dark:text-amber-400 font-bold">
-            ⚠️ {node.warning_message || 'Chưa khai báo trong topology_metadata.json (Zero-Config)'}
+            ⚠️ {node.warning_message || 'Chưa khai báo trong topology_metadata.json'}
           </div>
         )}
       </div>

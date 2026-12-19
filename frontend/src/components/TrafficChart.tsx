@@ -13,7 +13,7 @@ import {
   Filler,
 } from 'chart.js';
 import { Line } from 'react-chartjs-2';
-import { NetworkMetric } from '@/lib/simulator';
+import { NetworkMetric } from '@/types/network';
 
 ChartJS.register(
   CategoryScale,
@@ -26,58 +26,56 @@ ChartJS.register(
   Filler
 );
 
-import { NETWORK_DEFAULTS } from '@/lib/constants';
-
 interface TrafficChartProps {
   history: NetworkMetric[];
-  threshold?: number;
+  threshold: number | null;
 }
 
-export const TrafficChart: React.FC<TrafficChartProps> = ({
-  history,
-  threshold = NETWORK_DEFAULTS.SURGE_THRESHOLD_MBPS
-}) => {
-  const isLightMode = typeof document !== 'undefined' && (document.querySelector('main')?.classList.contains('light') || document.body.classList.contains('light'));
+export const TrafficChart: React.FC<TrafficChartProps> = ({ history, threshold }) => {
+  const isLightMode =
+    typeof document !== 'undefined' &&
+    (document.querySelector('main')?.classList.contains('light') ||
+      document.body.classList.contains('light'));
 
   const labels = history.map(h => h.timestamp);
   const actualData = history.map(h => h.actualBandwidth);
   const predictedData = history.map(h => h.predictedBandwidth);
-  const thresholdData = history.map(() => threshold);
 
-  const data = {
-    labels,
-    datasets: [
-      {
-        label: 'Băng thông thực tế (Mbps)',
-        data: actualData,
-        borderColor: isLightMode ? '#2563eb' : '#3b82f6',
-        backgroundColor: isLightMode ? 'rgba(37, 99, 235, 0.15)' : 'rgba(59, 130, 246, 0.12)',
-        fill: true,
-        tension: 0.35,
-        borderWidth: 2.5,
-        pointRadius: 2,
-      },
-      {
-        label: 'AI Dự báo T+5s (Mbps)',
-        data: predictedData,
-        borderColor: isLightMode ? '#9333ea' : '#a855f7',
-        borderDash: [5, 5],
-        backgroundColor: 'transparent',
-        tension: 0.35,
-        borderWidth: 2,
-        pointRadius: 0,
-      },
-      {
-        label: `Ngưỡng nghẽn tải (${threshold.toFixed(1)} Mbps)`,
-        data: thresholdData,
-        borderColor: isLightMode ? '#e11d48' : '#f43f5e',
-        borderDash: [3, 3],
-        backgroundColor: 'transparent',
-        borderWidth: 1.5,
-        pointRadius: 0,
-      },
-    ],
-  };
+  const datasets = [
+    {
+      label: 'Băng thông thực tế (Mbps)',
+      data: actualData,
+      borderColor: isLightMode ? '#2563eb' : '#3b82f6',
+      backgroundColor: isLightMode ? 'rgba(37, 99, 235, 0.15)' : 'rgba(59, 130, 246, 0.12)',
+      fill: true,
+      tension: 0.35,
+      borderWidth: 2.5,
+      pointRadius: 2,
+    },
+    {
+      label: 'AI Dự báo T+5s (Mbps)',
+      data: predictedData,
+      borderColor: isLightMode ? '#9333ea' : '#a855f7',
+      borderDash: [5, 5],
+      backgroundColor: 'transparent',
+      tension: 0.35,
+      borderWidth: 2,
+      pointRadius: 0,
+    },
+  ];
+
+  if (threshold !== null) {
+    datasets.push({
+      label: `Ngưỡng nghẽn tải (${threshold.toFixed(1)} Mbps)`,
+      data: history.map(() => threshold),
+      borderColor: isLightMode ? '#e11d48' : '#f43f5e',
+      borderDash: [3, 3],
+      backgroundColor: 'transparent',
+      tension: 0,
+      borderWidth: 1.5,
+      pointRadius: 0,
+    });
+  }
 
   const options = {
     responsive: true,
@@ -109,7 +107,6 @@ export const TrafficChart: React.FC<TrafficChartProps> = ({
       },
       y: {
         min: 0,
-        suggestedMax: 180,
         grace: '10%',
         grid: { color: isLightMode ? 'rgba(0, 0, 0, 0.06)' : 'rgba(255, 255, 255, 0.05)' },
         ticks: { color: isLightMode ? '#475569' : '#64748b', font: { size: 10 } },
@@ -130,11 +127,19 @@ export const TrafficChart: React.FC<TrafficChartProps> = ({
           <span className="w-2.5 h-2.5 rounded-full bg-purple-500 animate-pulse" />
           Real-Time Traffic vs AI Forecasting (T+5s)
         </h2>
-        <span className="text-xs text-purple-700 dark:text-purple-400 font-bold">LSTM / Time-Series Predictor</span>
+        <span className="text-xs text-purple-700 dark:text-purple-400 font-bold">
+          {history.length} mẫu đo thực tế
+        </span>
       </div>
 
-      <div className="flex-1 min-h-[280px] w-full">
-        <Line data={data} options={options} />
+      <div className="flex-1 min-h-[280px] w-full flex items-center justify-center">
+        {history.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-gray-400">
+            Chưa có chuỗi dữ liệu telemetry thực tế từ Backend.
+          </p>
+        ) : (
+          <Line data={{ labels, datasets }} options={options} />
+        )}
       </div>
     </div>
   );
