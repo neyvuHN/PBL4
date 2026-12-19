@@ -6,7 +6,7 @@ và suy luận (predictor.py), hỗ trợ cả 2 chế độ:
 - 'bw_delta': 2 features [bandwidth_mbps, delta_bw]
 """
 
-from typing import Dict, Any, Sequence
+from typing import Dict, Any, Sequence, Tuple, Union
 import numpy as np
 
 FEATURE_MODES = ("bw_only", "bw_delta")
@@ -14,6 +14,7 @@ FEATURE_INPUT_SIZES: Dict[str, int] = {
     "bw_only": 1,
     "bw_delta": 2,
 }
+SCALE_MODES = ("zscore", "window_max")
 
 
 def validate_feature_mode(feature_mode: str) -> str:
@@ -24,6 +25,16 @@ def validate_feature_mode(feature_mode: str) -> str:
             f"Chỉ hỗ trợ: {FEATURE_MODES}"
         )
     return feature_mode
+
+
+def validate_scale_mode(scale_mode: str) -> str:
+    """Xác thực phương pháp chuẩn hóa hợp lệ ('zscore' hoặc 'window_max')."""
+    if scale_mode not in SCALE_MODES:
+        raise ValueError(
+            f"[AI Features ERROR] scale_mode='{scale_mode}' không hợp lệ. "
+            f"Chỉ hỗ trợ: {SCALE_MODES}"
+        )
+    return scale_mode
 
 
 def extract_feature_matrix(window: Sequence[float], feature_mode: str) -> np.ndarray:
@@ -138,3 +149,92 @@ class FeatureScaler:
             target_mean=float(data["target_mean"]),
             target_std=float(data["target_std"]),
         )
+
+
+class WindowMaxScaler:
+    """
+    Bộ chuẩn hóa theo giá trị cực đại của từng cửa sổ quan sát (Per-Window Max Scaling).
+    Giúp mô hình GRU bất biến theo thang đo băng thông khi huấn luyện trên nhiều tổ chức
+    có dải lưu lượng chênh lệch lớn (từ vài Mbps tới hàng trăm/nghìn Mbps).
+    """
+
+    def __init__(self, min_window_scale: float = 0.05) -> None:
+        if min_window_scale <= 0.0:
+            raise ValueError(f"[WindowMaxScaler ERROR] min_window_scale phải > 0, nhận {min_window_scale}")
+        self.min_window_scale = float(min_window_scale)
+
+    @staticmethod
+    def compute_scales(x_windows: np.ndarray) -> np.ndarray:
+        """Tính scale = max(bandwidth_mbps) cho mỗi cửa sổ (N, seq_len, feat) hoặc (seq_len, feat)."""
+        arr = np.asarray(x_windows, dtype=np.float32)
+        if arr.ndim not in (2, 3):
+            raise ValueError(f"[WindowMaxScaler ERROR] Expected 2D/3D array, nhận shape={arr.shape}")
+        return np.max(arr[..., 0], axis=-1).astype(np.float32)
+
+    def filter_valid_windows(
+        self, x_windows: np.ndarray, y_windows: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Lọc bỏ các cửa sổ có đỉnh băng thông < min_window_scale để tránh nhiễu vùng 0 khi train."""
+        scales = self.compute_scales(x_windows)
+        mask = scales >= self.min_window_scale
+        if not np.any(mask):
+            raise ValueError(
+                f"[WindowMaxScaler ERROR] Không có cửa sổ nào có scale >= {self.min_window_scale} Mbps."
+            )
+        return x_windows[mask], y_windows[mask], scales[mask]
+
+    def transform_features_batch(self, x_windows: np.ndarray, scales: np.ndarray) -> np.ndarray:
+        """Chuẩn hóa batch (N, seq_len, feat) bằng cách chia cho scale của từng cửa sổ."""
+        arr = np.asarray(x_windows, dtype=np.float32)
+        sc = np.asarray(scales, dtype=np.float32).reshape(-1, 1, 1)
+        if np.any(sc <= 0.0):
+            raise ValueError("[WindowMaxScaler ERROR] Scale của cửa sổ phải > 0.")
+        return arr / sc
+
+    def transform_target_batch(self, y_windows: np.ndarray, scales: np.ndarray) -> np.ndarray:
+        """Chuẩn hóa nhãn mục tiêu (N, 1) theo đúng scale của cửa sổ tương ứng."""
+        arr = np.asarray(y_windows, dtype=np.float32)
+        sc = np.asarray(scales, dtype=np.float32).reshape(-1, 1)
+        if np.any(sc <= 0.0):
+            raise ValueError("[WindowMaxScaler ERROR] Scale của cửa sổ phải > 0.")
+        return arr / sc
+
+    def transform_single_window(self, feat_matrix: np.ndarray) -> Tuple[np.ndarray, float]:
+        """Chuẩn hóa 1 cửa sổ (seq_len, feat) lúc suy luận, trả về (ma trận đã chuẩn hóa, scale)."""
+        arr = np.asarray(feat_matrix, dtype=np.float32)
+        if arr.ndim != 2:
+            raise ValueError(f"[WindowMaxScaler ERROR] Expected 2D window, nhận shape={arr.shape}")
+        scale = float(np.max(arr[:, 0]))
+        if scale <= 0.0:
+            return np.zeros_like(arr, dtype=np.float32), 0.0
+        return (arr / scale).astype(np.float32), scale
+
+    @staticmethod
+    def inverse_transform_target(scaled_target: Any, scale: Any) -> Any:
+        """Khôi phục giá trị dự báo từ tỷ lệ chuẩn hóa về đơn vị Mbps thực tế."""
+        return scaled_target * scale
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Xuất cấu hình scaler ra dictionary thuần Python để nhúng vào checkpoint."""
+        return {
+            "method": "window_max",
+            "min_window_scale": float(self.min_window_scale),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "WindowMaxScaler":
+        """Khôi phục WindowMaxScaler từ dictionary lưu trong checkpoint."""
+        if "min_window_scale" not in data:
+            raise KeyError("[WindowMaxScaler ERROR] Thiếu khóa 'min_window_scale' trong checkpoint.")
+        return cls(min_window_scale=float(data["min_window_scale"]))
+
+
+def scaler_from_dict(data: Dict[str, Any]) -> Union[FeatureScaler, WindowMaxScaler]:
+    """Khôi phục đúng loại Scaler dựa trên trường 'method' trong checkpoint."""
+    if not isinstance(data, dict):
+        raise ValueError("[AI Features ERROR] Dữ liệu scaler trong checkpoint phải là dict.")
+    method = str(data.get("method", "zscore"))
+    validate_scale_mode(method)
+    if method == "window_max":
+        return WindowMaxScaler.from_dict(data)
+    return FeatureScaler.from_dict(data)

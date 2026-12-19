@@ -12,15 +12,18 @@ import os
 import time
 import logging
 import threading
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Union
 
 import torch
 
 from backend_ai.ai.features import (
     FEATURE_INPUT_SIZES,
     FeatureScaler,
+    WindowMaxScaler,
     extract_feature_matrix,
+    scaler_from_dict,
     validate_feature_mode,
+    validate_scale_mode,
 )
 from backend_ai.ai.model import GRUForecaster
 
@@ -39,9 +42,10 @@ class TrafficPredictor:
             else os.getenv("AI_GRU_CHECKPOINT_PATH", self.DEFAULT_CHECKPOINT_PATH)
         )
         self.feature_mode: str
+        self.scale_mode: str
         self.lookback: int
         self.horizon_seconds: int
-        self.scaler: FeatureScaler
+        self.scaler: Union[FeatureScaler, WindowMaxScaler]
         self.checkpoint_confidence_score: Optional[float]
         self.model: GRUForecaster
         self.has_checkpoint = False
@@ -69,6 +73,7 @@ class TrafficPredictor:
             state_dict = checkpoint["model_state_dict"]
 
             loaded_mode = validate_feature_mode(str(data_config["feature_mode"]))
+            loaded_scale_mode = validate_scale_mode(str(data_config.get("scale_mode", "zscore")))
             expected_input_size = FEATURE_INPUT_SIZES[loaded_mode]
             if int(model_config["input_size"]) != expected_input_size:
                 raise ValueError(
@@ -80,12 +85,17 @@ class TrafficPredictor:
             if loaded_lookback < 1:
                 raise ValueError(f"lookback trong checkpoint không hợp lệ: {loaded_lookback}")
 
-            loaded_scaler = FeatureScaler.from_dict(scaler_dict)
+            loaded_scaler = scaler_from_dict(scaler_dict)
+            if (loaded_scale_mode == "window_max") != isinstance(loaded_scaler, WindowMaxScaler):
+                raise ValueError(
+                    f"Không khớp scale_mode='{loaded_scale_mode}' với scaler '{type(loaded_scaler).__name__}'."
+                )
             loaded_model = GRUForecaster(
                 input_size=int(model_config["input_size"]),
                 hidden_size=int(model_config["hidden_size"]),
                 num_layers=int(model_config["num_layers"]),
                 dropout=float(model_config.get("dropout", 0.0)),
+                residual=bool(model_config.get("residual", False)),
             )
             loaded_model.load_state_dict(state_dict)
             loaded_model.eval()
@@ -96,6 +106,7 @@ class TrafficPredictor:
 
             self.model = loaded_model
             self.feature_mode = loaded_mode
+            self.scale_mode = loaded_scale_mode
             self.lookback = loaded_lookback
             self.horizon_seconds = int(data_config.get("horizon_seconds", 5))
             self.scaler = loaded_scaler
@@ -104,7 +115,8 @@ class TrafficPredictor:
 
             logger.info(
                 f"[AI Predictor] Nạp checkpoint GRU thành công từ {self.checkpoint_path} "
-                f"(feature_mode={self.feature_mode}, lookback={self.lookback}, confidence={conf_score})"
+                f"(feature_mode={self.feature_mode}, scale_mode={self.scale_mode}, "
+                f"lookback={self.lookback}, confidence={conf_score})"
             )
         except Exception as e:
             self.has_checkpoint = False
@@ -130,11 +142,20 @@ class TrafficPredictor:
         try:
             window = recent_sequence[-self.lookback :]
             feat_matrix = extract_feature_matrix(window, self.feature_mode)
-            scaled_features = self.scaler.transform_features(feat_matrix)
-            seq_tensor = torch.from_numpy(scaled_features).unsqueeze(0)
-            with torch.no_grad():
-                scaled_pred = float(self.model(seq_tensor).item())
-            pred_mbps = float(self.scaler.inverse_transform_target(scaled_pred))
+            if isinstance(self.scaler, WindowMaxScaler):
+                scaled_features, window_scale = self.scaler.transform_single_window(feat_matrix)
+                if window_scale <= 0.0:
+                    return 0.0
+                seq_tensor = torch.from_numpy(scaled_features).unsqueeze(0)
+                with torch.no_grad():
+                    scaled_pred = float(self.model(seq_tensor).item())
+                pred_mbps = float(self.scaler.inverse_transform_target(scaled_pred, window_scale))
+            else:
+                scaled_features = self.scaler.transform_features(feat_matrix)
+                seq_tensor = torch.from_numpy(scaled_features).unsqueeze(0)
+                with torch.no_grad():
+                    scaled_pred = float(self.model(seq_tensor).item())
+                pred_mbps = float(self.scaler.inverse_transform_target(scaled_pred))
             return max(0.0, round(pred_mbps, 1))
         except Exception as e:
             logger.error(
@@ -169,6 +190,7 @@ class TrafficPredictor:
             "has_ai_checkpoint": self.has_checkpoint,
             "model_type": "GRU",
             "feature_mode": self.feature_mode,
+            "scale_mode": self.scale_mode,
         }
 
 
