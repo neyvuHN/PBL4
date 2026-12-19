@@ -14,6 +14,7 @@ Chịu trách nhiệm thuần túy về quan sát mạng thời gian thực:
 from collections import deque
 import asyncio
 import logging
+import os
 import threading
 from typing import Dict, Any, List, Optional, Callable, Awaitable, Union
 
@@ -49,6 +50,14 @@ class TelemetryService:
         policy_cfg = (getattr(topology_service, "metadata", None) or {}).get("policy_thresholds", {})
         default_ratio = float(policy_cfg.get("congestion_ratio", 0.8))
 
+        raw_mode = os.getenv("BACKEND_MODE", "AUTO_AI").strip().upper() or "AUTO_AI"
+        valid_modes = ("AUTO_AI", "MANUAL", "BASELINE_0", "BASELINE_1")
+        if raw_mode not in valid_modes:
+            raise ValueError(
+                f"[TelemetryService ERROR] BACKEND_MODE='{raw_mode}' không hợp lệ! "
+                f"Giá trị cho phép: {valid_modes}."
+            )
+
         # Trạng thái ban đầu chuẩn tắc (Baseline Clean State)
         self._state: Dict[str, Any] = {
             "status": "waiting_controller",
@@ -63,7 +72,7 @@ class TelemetryService:
             "available_paths": [],           # List[Dict]
             "steered_match": None,
             "bottleneck_dpid": None,         # Scoped Bottleneck Switch DPID (e.g. '12')
-            "mode": "AUTO_AI",
+            "mode": raw_mode,
             "surge_active": False,
             "surge_threshold_ratio": default_ratio,
             "top_flows": [],
@@ -201,9 +210,14 @@ class TelemetryService:
                     self._latest_snapshot.get("is_controller_connected") == self._state.get("is_controller_connected")
                     and self._latest_snapshot.get("status") == self._state.get("status")
                     and self._latest_snapshot.get("current_bandwidth") == self._state.get("current_bandwidth")
+                    and self._latest_snapshot.get("predicted_bandwidth") == self._state.get("predicted_bandwidth")
                     and self._latest_snapshot.get("active_path_id") == self._state.get("active_path_id")
+                    and self._latest_snapshot.get("routing_state") == self._state.get("routing_state")
                     and self._latest_snapshot.get("latency_ms") == self._state.get("latency_ms")
                     and self._latest_snapshot.get("packet_loss") == self._state.get("packet_loss")
+                    and self._latest_snapshot.get("mode") == self._state.get("mode")
+                    and self._latest_snapshot.get("surge_active") == self._state.get("surge_active")
+                    and self._latest_snapshot.get("surge_threshold_ratio") == self._state.get("surge_threshold_ratio")
                 ):
                     return dict(self._latest_snapshot)
 
@@ -259,9 +273,9 @@ class TelemetryService:
                     path_links=path_link_keys
                 )
 
-                probe_data = self.monitor.get_active_probe_metrics()
+                probe_data = await asyncio.to_thread(self.monitor.get_active_probe_metrics)
                 probe_links = probe_data.get("links", {})
-                port_events = self.monitor.get_port_events()
+                port_events = await asyncio.to_thread(self.monitor.get_port_events)
 
                 if path_link_keys:
                     path_probe_losses = [
@@ -278,7 +292,7 @@ class TelemetryService:
 
                 top_flows = telemetry.get("top_heavy_flows", [])
 
-                transit_disc = topology_service.discover_transit_paths()
+                transit_disc = await asyncio.to_thread(topology_service.discover_transit_paths)
                 available_paths = transit_disc.get("sorted_paths", [])
                 default_path_id = str(transit_disc.get("default_path_id", ""))
 

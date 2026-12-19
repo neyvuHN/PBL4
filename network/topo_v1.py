@@ -37,7 +37,7 @@ try:
     from mininet.link import TCLink
     from mininet.cli import CLI
     from mininet.log import setLogLevel, info
-    from mininet.clean import Cleanup
+    from mininet.clean import Cleanup, sh, killprocs, cleanUpScreens
 except ImportError as e:
     # WARNING: SILENT_EXCEPTION_ALLOWED - Soft dependency for testing outside Mininet VM
     sys.stderr.write(f"[Topo Init Info] Mininet không có sẵn trong môi trường ({e}). Kích hoạt StandaloneTopo cho Unit Tests.\n")
@@ -89,6 +89,9 @@ except ImportError as e:
     setLogLevel = lambda x: None
     info = print
     Cleanup = None
+    sh = None
+    killprocs = None
+    cleanUpScreens = None
 
 from network.config import CONTROLLER_IP, CONTROLLER_PORT, TOPOLOGY_METADATA_PATH
 from backend_ai.utils.topology_validator import (
@@ -209,6 +212,33 @@ topos = {
     'dynamic_topo': (lambda: PBL4DynamicTopo())
 }
 
+def _cleanup_mininet_preserve_ryu() -> None:
+    """Dọn dẹp OVS bridge, interface veth và tiến trình Mininet cũ nhưng giữ nguyên Ryu Controller."""
+    if not Cleanup or not sh or not killprocs or not cleanUpScreens:
+        return
+
+    stale_procs = (
+        "controller ofprotocol ofdatapath ping nox_core "
+        "lt-nox_core ovs-openflowd ovs-controller "
+        "ovs-testcontroller udpbwtest mnexec ivs iperf3"
+    )
+    sh(f"killall -9 {stale_procs} 2>/dev/null")
+    sh("pkill -9 -f 'sudo mnexec'")
+    sh("rm -f /tmp/vconn* /tmp/vlogs* /tmp/*.out /tmp/*.log")
+    cleanUpScreens()
+
+    dps = [dp.strip() for dp in sh("ovs-vsctl --timeout=1 list-br").splitlines() if dp.strip()]
+    if dps:
+        sh("ovs-vsctl " + " -- ".join(f"--if-exists del-br {dp}" for dp in dps))
+
+    links = sh("ip link show | egrep -o '([-_.[:alnum:]]+-eth[[:digit:]]+)'").splitlines()
+    for i in range(0, len(links), 1000):
+        cmd = ";".join(f"ip link del {lk}" for lk in links[i : i + 1000])
+        sh(f"( {cmd} ) 2>/dev/null")
+
+    killprocs("mininet:")
+    for callback in getattr(Cleanup, "callbacks", []):
+        callback()
 
 def create_topology(metadata_path: Optional[str] = None, scenario_path: Optional[str] = None, seed: Optional[int] = None, headless: bool = False):
     """Khởi chạy mạng Mininet tự động kết nối với Ryu SDN Controller."""
@@ -234,8 +264,7 @@ def create_topology(metadata_path: Optional[str] = None, scenario_path: Optional
 
     setLogLevel('info')
     info('*** Dọn dẹp các cổng mạng rác dư thừa từ phiên làm việc trước...\n')
-    if Cleanup:
-        Cleanup.cleanup()
+    _cleanup_mininet_preserve_ryu()
 
     target_meta = args.metadata or str(TOPOLOGY_METADATA_PATH)
     info(f'*** Đang nạp cấu trúc mạng từ Single Source of Truth: {target_meta}...\n')

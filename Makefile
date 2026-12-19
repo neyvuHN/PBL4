@@ -1,4 +1,4 @@
-.PHONY: help ryu ryu-stp topo backend client frontend \
+.PHONY: help ryu ryu-stp topo backend backend-manual client frontend \
         clean-mn clean-ryu clean-iperf clean-all \
         case-0 case-1 case-2 case-3 \
         scenario-1 scenario-2 scenario-3 scenario-4 scenario-5
@@ -27,7 +27,8 @@ help:
 	@echo "   make ryu          : Chạy Ryu Controller (Standard BFS Routing)"
 	@echo "   make ryu-stp      : Chạy Ryu Controller (kèm STP chống loop)"
 	@echo "   make topo         : Khởi chạy Mininet Topology cơ bản (sudo)"
-	@echo "   make backend      : Khởi chạy FastAPI Backend Server"
+	@echo "   make backend      : Khởi chạy FastAPI Backend Server (AUTO_AI)"
+	@echo "   make backend-manual: Khởi chạy FastAPI Backend Server (MANUAL - cho case-0/case-1)"
 	@echo "   make frontend     : Khởi chạy Next.js Web NOC Dashboard"
 	@echo "   make clean-all    : Dọn dẹp toàn bộ Mininet, Ryu, iPerf & giải phóng cổng"
 	@echo "=================================================================="
@@ -97,6 +98,9 @@ topo:
 
 backend:
 	uv run $(PYTHON) -m backend_ai.main
+
+backend-manual:
+	BACKEND_MODE=MANUAL uv run $(PYTHON) -m backend_ai.main
 
 frontend:
 	cd frontend && npm run dev
