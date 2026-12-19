@@ -5,7 +5,7 @@ import {
   AUTO_AI_LOCKOUT_PROMPT,
   AiTrafficControlView,
 } from '@/components/control/AiTrafficControlView';
-import { NetworkStatusPayload } from '@/types/network';
+import { NetworkStatusPayload, TopologyData } from '@/types/network';
 
 vi.mock('react-chartjs-2', () => ({
   Line: () => React.createElement('div', { 'data-testid': 'mock-chartjs-line' }),
@@ -138,5 +138,61 @@ describe('AiTrafficControlView (T021)', () => {
     );
 
     expect(container.textContent).not.toMatch(/\bPRIMARY\b|\bBACKUP\b/);
+  });
+
+  it('displays active_flow_paths (Host-to-Host MAC routes) with DEFAULT vs STEERED badges when topology is provided', () => {
+    const topo: TopologyData = {
+      timestamp: 1234,
+      is_live_connected: true,
+      zones: [],
+      warnings: [],
+      nodes: [],
+      links: [],
+      active_flow_paths: [
+        {
+          flow_id: 'flow_h_a1_to_h_web1',
+          source: 'h_a1',
+          target: 'h_web1',
+          links: [{ from: 'h_a1', to: 's11' }],
+          routing_state: 'STEERED',
+          active_path_id: '15',
+          path_nodes: ['h_a1', 's11', 's12', 's15', 's7', 's9', 'h_web1'],
+          state: 'STEERED_PATH',
+          used_flow_rules: true,
+        },
+        {
+          flow_id: 'flow_h_hr_to_h_db',
+          source: 'h_hr',
+          target: 'h_db',
+          links: [{ from: 'h_hr', to: 's6' }],
+          routing_state: 'DEFAULT',
+          active_path_id: '16',
+          path_nodes: ['h_hr', 's6', 's7', 's10', 'h_db'],
+          state: 'DEFAULT_PATH',
+          used_flow_rules: true,
+        },
+      ],
+    };
+
+    render(
+      React.createElement(AiTrafficControlView, {
+        status: buildStatus({ mode: 'MANUAL' }),
+        topology: topo,
+        connectionState: 'LIVE_ACTIVE',
+        chartHistory: [],
+        theme: 'dark',
+        isMutating: false,
+        controlError: null,
+        onSetMode: vi.fn(),
+        onReroute: vi.fn(),
+        onRestore: vi.fn(),
+      })
+    );
+
+    expect(screen.getByText(/Active Installed Routes — Host-to-Host MAC Paths \(2\)/)).toBeInTheDocument();
+    expect(screen.getByText('STEERED: 1')).toBeInTheDocument();
+    expect(screen.getByText('DEFAULT: 1')).toBeInTheDocument();
+    expect(screen.getByText('h_a1 → s11 → s12 → s15 → s7 → s9 → h_web1')).toBeInTheDocument();
+    expect(screen.getByText('h_hr → s6 → s7 → s10 → h_db')).toBeInTheDocument();
   });
 });

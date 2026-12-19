@@ -1,6 +1,7 @@
 import {
   NodePositionMap,
   SavedLayoutVersion,
+  TopologyLayoutExportBundle,
   TopologyLink,
   TopologyNode,
   TopologyZone,
@@ -143,6 +144,73 @@ export function saveLayoutPositions(fingerprint: string, positions: NodePosition
   }
 }
 
+function sanitizeNodePositions(raw: unknown): NodePositionMap {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const valid: NodePositionMap = {};
+  for (const [id, coord] of Object.entries(raw as Record<string, unknown>)) {
+    if (
+      coord &&
+      typeof coord === 'object' &&
+      typeof (coord as { x?: unknown }).x === 'number' &&
+      typeof (coord as { y?: unknown }).y === 'number' &&
+      Number.isFinite((coord as { x: number }).x) &&
+      Number.isFinite((coord as { y: number }).y)
+    ) {
+      valid[id] = { x: (coord as { x: number }).x, y: (coord as { y: number }).y };
+    }
+  }
+  return valid;
+}
+
+function sanitizeZoneCustomizations(raw: unknown): ZoneCustomizationMap {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const valid: ZoneCustomizationMap = {};
+  for (const [zoneId, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const clean: ZoneCustomization = {};
+    if (typeof obj.x === 'number' && Number.isFinite(obj.x)) clean.x = obj.x;
+    if (typeof obj.y === 'number' && Number.isFinite(obj.y)) clean.y = obj.y;
+    if (typeof obj.width === 'number' && Number.isFinite(obj.width) && obj.width >= 180) {
+      clean.width = obj.width;
+    }
+    if (typeof obj.height === 'number' && Number.isFinite(obj.height) && obj.height >= 140) {
+      clean.height = obj.height;
+    }
+    if (typeof obj.colorHex === 'string' && isValidHexColor(obj.colorHex)) {
+      clean.colorHex = obj.colorHex;
+    }
+    if (Object.keys(clean).length > 0) {
+      valid[zoneId] = clean;
+    }
+  }
+  return valid;
+}
+
+function sanitizeSavedLayoutVersions(raw: unknown): SavedLayoutVersion[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const result: SavedLayoutVersion[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.id !== 'string' || typeof rec.name !== 'string') continue;
+    result.push({
+      id: rec.id,
+      name: rec.name,
+      savedAt: typeof rec.savedAt === 'string' ? rec.savedAt : new Date().toISOString(),
+      nodePositions: sanitizeNodePositions(rec.nodePositions),
+      zoneCustomizations: sanitizeZoneCustomizations(rec.zoneCustomizations),
+    });
+  }
+  return result;
+}
+
 export function loadLayoutPositions(fingerprint: string): NodePositionMap {
   if (typeof window === 'undefined' || !window.localStorage) {
     return {};
@@ -152,24 +220,7 @@ export function loadLayoutPositions(fingerprint: string): NodePositionMap {
     if (!raw) {
       return {};
     }
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object') {
-      return {};
-    }
-    const valid: NodePositionMap = {};
-    for (const [id, coord] of Object.entries(parsed as Record<string, unknown>)) {
-      if (
-        coord &&
-        typeof coord === 'object' &&
-        typeof (coord as { x?: unknown }).x === 'number' &&
-        typeof (coord as { y?: unknown }).y === 'number' &&
-        Number.isFinite((coord as { x: number }).x) &&
-        Number.isFinite((coord as { y: number }).y)
-      ) {
-        valid[id] = { x: (coord as { x: number }).x, y: (coord as { y: number }).y };
-      }
-    }
-    return valid;
+    return sanitizeNodePositions(JSON.parse(raw) as unknown);
   } catch (err) {
     console.error('[layoutEngine] Failed to load persisted layout from localStorage:', err);
     return {};
@@ -214,31 +265,7 @@ export function loadZoneCustomizations(fingerprint: string): ZoneCustomizationMa
     if (!raw) {
       return {};
     }
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object') {
-      return {};
-    }
-    const valid: ZoneCustomizationMap = {};
-    for (const [zoneId, entry] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!entry || typeof entry !== 'object') continue;
-      const obj = entry as Record<string, unknown>;
-      const clean: ZoneCustomization = {};
-      if (typeof obj.x === 'number' && Number.isFinite(obj.x)) clean.x = obj.x;
-      if (typeof obj.y === 'number' && Number.isFinite(obj.y)) clean.y = obj.y;
-      if (typeof obj.width === 'number' && Number.isFinite(obj.width) && obj.width >= 180) {
-        clean.width = obj.width;
-      }
-      if (typeof obj.height === 'number' && Number.isFinite(obj.height) && obj.height >= 140) {
-        clean.height = obj.height;
-      }
-      if (typeof obj.colorHex === 'string' && isValidHexColor(obj.colorHex)) {
-        clean.colorHex = obj.colorHex;
-      }
-      if (Object.keys(clean).length > 0) {
-        valid[zoneId] = clean;
-      }
-    }
-    return valid;
+    return sanitizeZoneCustomizations(JSON.parse(raw) as unknown);
   } catch (err) {
     console.error('[layoutEngine] Failed to load zone customizations from localStorage:', err);
     return {};
@@ -269,19 +296,7 @@ export function loadSavedLayoutVersions(fingerprint: string): SavedLayoutVersion
     if (!raw) {
       return [];
     }
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    return parsed.filter(
-      (item): item is SavedLayoutVersion =>
-        Boolean(item) &&
-        typeof item === 'object' &&
-        typeof (item as SavedLayoutVersion).id === 'string' &&
-        typeof (item as SavedLayoutVersion).name === 'string' &&
-        typeof (item as SavedLayoutVersion).nodePositions === 'object' &&
-        typeof (item as SavedLayoutVersion).zoneCustomizations === 'object'
-    );
+    return sanitizeSavedLayoutVersions(JSON.parse(raw) as unknown);
   } catch (err) {
     console.error('[layoutEngine] Failed to load saved layout versions:', err);
     return [];
@@ -339,6 +354,144 @@ export function deleteSavedLayoutVersion(
     }
   }
   return updated;
+}
+
+function filterRecordByKnownIds<T>(record: Record<string, T>, knownIds: Set<string>): Record<string, T> {
+  const filtered: Record<string, T> = {};
+  for (const [id, value] of Object.entries(record)) {
+    if (knownIds.has(id)) {
+      filtered[id] = value;
+    }
+  }
+  return filtered;
+}
+
+export function buildTopologyLayoutExportBundle(
+  fingerprint: string,
+  nodePositions: NodePositionMap,
+  zoneCustomizations: ZoneCustomizationMap
+): TopologyLayoutExportBundle {
+  return {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    fingerprint,
+    activeLayout: {
+      nodePositions: JSON.parse(JSON.stringify(nodePositions)) as NodePositionMap,
+      zoneCustomizations: JSON.parse(JSON.stringify(zoneCustomizations)) as ZoneCustomizationMap,
+    },
+    savedVersions: loadSavedLayoutVersions(fingerprint),
+  };
+}
+
+export type ImportTopologyLayoutResult =
+  | {
+    ok: true;
+    nodePositions: NodePositionMap;
+    zoneCustomizations: ZoneCustomizationMap;
+    savedVersions: SavedLayoutVersion[];
+  }
+  | {
+    ok: false;
+    error: string;
+  };
+
+/**
+ * Validates and imports a layout JSON bundle into browser `localStorage`.
+ * Rejects malformed JSON, unsupported schemas, or mismatched topology fingerprints
+ * cleanly without mutating active state or applying silent fallbacks (Principle VIII & XI).
+ */
+export function importTopologyLayoutBundle(params: {
+  rawJson: string;
+  activeFingerprint: string;
+  knownNodeIds: Set<string>;
+  knownZoneIds: Set<string>;
+}): ImportTopologyLayoutResult {
+  const { rawJson, activeFingerprint, knownNodeIds, knownZoneIds } = params;
+
+  if (!activeFingerprint) {
+    return {
+      ok: false,
+      error: 'Cannot import layout while no active topology is loaded.',
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: `Invalid JSON layout file: ${reason}` };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Invalid layout file structure: expected JSON object.' };
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  if (obj.schemaVersion !== 1) {
+    return {
+      ok: false,
+      error: `Unsupported layout schemaVersion (${String(obj.schemaVersion)}); expected 1.`,
+    };
+  }
+
+  if (typeof obj.fingerprint !== 'string' || !obj.fingerprint.trim()) {
+    return { ok: false, error: 'Invalid layout file: missing topology fingerprint.' };
+  }
+
+  if (obj.fingerprint !== activeFingerprint) {
+    return {
+      ok: false,
+      error: `Topology mismatch: file fingerprint (${obj.fingerprint}) does not match active backend topology (${activeFingerprint}). Import rejected.`,
+    };
+  }
+
+  if (!obj.activeLayout || typeof obj.activeLayout !== 'object' || Array.isArray(obj.activeLayout)) {
+    return { ok: false, error: 'Invalid layout file: missing activeLayout object.' };
+  }
+
+  const activeObj = obj.activeLayout as Record<string, unknown>;
+  const nodePositions = filterRecordByKnownIds(
+    sanitizeNodePositions(activeObj.nodePositions),
+    knownNodeIds
+  );
+  const zoneCustomizations = filterRecordByKnownIds(
+    sanitizeZoneCustomizations(activeObj.zoneCustomizations),
+    knownZoneIds
+  );
+
+  const importedVersions = sanitizeSavedLayoutVersions(obj.savedVersions).map((ver) => ({
+    ...ver,
+    nodePositions: filterRecordByKnownIds(ver.nodePositions, knownNodeIds),
+    zoneCustomizations: filterRecordByKnownIds(ver.zoneCustomizations, knownZoneIds),
+  }));
+
+  const existingVersions = loadSavedLayoutVersions(activeFingerprint);
+  const importedIds = new Set(importedVersions.map((v) => v.id));
+  const mergedVersions = [
+    ...importedVersions,
+    ...existingVersions.filter((v) => !importedIds.has(v.id)),
+  ];
+
+  saveLayoutPositions(activeFingerprint, nodePositions);
+  saveZoneCustomizations(activeFingerprint, zoneCustomizations);
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(
+        getLayoutVersionsStorageKey(activeFingerprint),
+        JSON.stringify(mergedVersions)
+      );
+    } catch (err) {
+      console.error('[layoutEngine] Failed to persist imported layout versions:', err);
+    }
+  }
+
+  return {
+    ok: true,
+    nodePositions,
+    zoneCustomizations,
+    savedVersions: mergedVersions,
+  };
 }
 
 export function isValidHexColor(hex: string | undefined | null): hex is string {

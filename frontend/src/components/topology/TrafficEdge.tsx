@@ -156,7 +156,10 @@ function TrafficEdgeComponent({
           stroke: strokeColor,
           strokeWidth,
           strokeDasharray,
-          opacity: shouldAnimate || isDown || isCongested || isUnconfigured || selected ? 1 : 0.55,
+          opacity:
+            shouldAnimate || isDown || isCongested || isUnconfigured || selected
+              ? 1
+              : 'var(--noc-edge-idle-opacity)',
           filter: isCongested ? 'drop-shadow(0 0 6px rgba(239, 68, 68, 0.65))' : undefined,
           transition: 'stroke 0.2s ease, stroke-width 0.2s ease, opacity 0.2s ease',
         }}

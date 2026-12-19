@@ -1,9 +1,12 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, Network } from 'lucide-react';
 import { EventConsole } from '@/components/common/EventConsole';
 import { MetricsCards } from '@/components/common/MetricsCards';
+import {
+  InfrastructureHealthBar,
+  TopNNetworkPanels,
+} from '@/components/common/NetworkOverviewPanels';
 import { SettingsModal } from '@/components/common/SettingsModal';
 import { TrafficChart } from '@/components/common/TrafficChart';
 import { AiTrafficControlView } from '@/components/control/AiTrafficControlView';
@@ -74,10 +77,6 @@ export default function NocDashboardPage() {
     });
   }, [applyThemeClass]);
 
-  const discoveredNodesCount = topology?.nodes.length ?? 0;
-  const discoveredLinksCount = topology?.links.length ?? 0;
-  const congestedLinksCount = topology?.links.filter((l) => l.is_congested).length ?? 0;
-
   const isFullBleedTopology = activeTab === 'topology';
 
   return (
@@ -126,29 +125,17 @@ export default function NocDashboardPage() {
             <div className="flex flex-col gap-5">
               <MetricsCards status={status} connectionState={connectionState} />
 
-              <div className="noc-panel rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3 text-xs">
-                  <div className="w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/30 flex items-center justify-center">
-                    <Network className="w-4 h-4 text-noc-accent" />
-                  </div>
-                  <div>
-                    <span className="font-bold text-noc-text">Live Topology Summary: </span>
-                    <span className="text-noc-secondary font-mono">
-                      {topology
-                        ? `${discoveredNodesCount} devices · ${discoveredLinksCount} physical links · ${congestedLinksCount} congested`
-                        : 'Unavailable (Backend disconnected)'}
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('topology')}
-                  className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
-                >
-                  <span>Open Topology Map</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              <InfrastructureHealthBar
+                topology={topology}
+                connectionState={connectionState}
+                onOpenTopology={() => setActiveTab('topology')}
+              />
+
+              <TopNNetworkPanels
+                topology={topology}
+                status={status}
+                connectionState={connectionState}
+              />
 
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
                 <TrafficChart
@@ -175,6 +162,7 @@ export default function NocDashboardPage() {
             <div className="flex flex-col gap-5">
               <AiTrafficControlView
                 status={status}
+                topology={topology}
                 connectionState={connectionState}
                 chartHistory={chartHistory}
                 theme={theme}

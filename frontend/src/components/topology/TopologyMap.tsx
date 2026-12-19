@@ -22,6 +22,7 @@ import '@xyflow/react/dist/style.css';
 import {
   AlertCircle,
   BoxSelect,
+  Download,
   GripHorizontal,
   Hand,
   Maximize2,
@@ -29,7 +30,9 @@ import {
   RotateCcw,
   Save,
   Trash2,
+  Upload,
   WifiOff,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -50,6 +53,7 @@ import {
   NodeRectItem,
   ZoneLayoutBox,
   ZoneRect,
+  buildTopologyLayoutExportBundle,
   clearLayoutPositions,
   clearZoneCustomizations,
   computeTopologyFingerprint,
@@ -57,6 +61,7 @@ import {
   computeZoneTierLayout,
   deleteSavedLayoutVersion,
   groupParallelLinks,
+  importTopologyLayoutBundle,
   isNodeCenterInsideZone,
   isValidHexColor,
   loadLayoutPositions,
@@ -315,6 +320,11 @@ function TopologyMapInner({
   const [fittedFingerprint, setFittedFingerprint] = useState<string>('');
   const [versionNameInput, setVersionNameInput] = useState<string>('');
   const [activeVersionId, setActiveVersionId] = useState<string>('');
+  const [layoutTransferBanner, setLayoutTransferBanner] = useState<{
+    tone: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const fingerprint = useMemo(
     () => (topology?.nodes ? computeTopologyFingerprint(topology.nodes) : ''),
@@ -781,6 +791,92 @@ function TopologyMapInner({
     setActiveVersionId('');
   }, [activeVersionId, fingerprint]);
 
+  const handleExportLayout = useCallback(() => {
+    if (!fingerprint || !topology) return;
+
+    const fullZonesSnapshot: ZoneCustomizationMap = {};
+    for (const zb of layout.zoneBounds) {
+      fullZonesSnapshot[zb.id] = {
+        x: zb.x,
+        y: zb.y,
+        width: zb.width,
+        height: zb.height,
+        ...(zb.colorHex ? { colorHex: zb.colorHex } : {}),
+      };
+    }
+
+    const bundle = buildTopologyLayoutExportBundle(
+      fingerprint,
+      layout.positions,
+      fullZonesSnapshot
+    );
+    const json = JSON.stringify(bundle, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `topology-layout-${fingerprint}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+
+    setLayoutTransferBanner({
+      tone: 'success',
+      message: `Exported layout bundle (${bundle.savedVersions.length} saved version(s)) for topology ${fingerprint}.`,
+    });
+  }, [fingerprint, layout.positions, layout.zoneBounds, topology]);
+
+  const handleImportLayoutFile = useCallback(
+    async (ev: React.ChangeEvent<HTMLInputElement>) => {
+      const file = ev.target.files?.[0];
+      ev.target.value = '';
+      if (!file || !topology || !fingerprint) {
+        return;
+      }
+
+      try {
+        const rawJson = await file.text();
+        const knownNodeIds = new Set(topology.nodes.map((n) => n.id));
+        const knownZoneIds = new Set(topology.zones.map((z) => z.id));
+
+        const result = importTopologyLayoutBundle({
+          rawJson,
+          activeFingerprint: fingerprint,
+          knownNodeIds,
+          knownZoneIds,
+        });
+
+        if (!result.ok) {
+          console.error('[TopologyMap] Layout import rejected:', result.error);
+          setLayoutTransferBanner({ tone: 'error', message: result.error });
+          return;
+        }
+
+        setSavedPositions(result.nodePositions);
+        setZoneCustomizations(result.zoneCustomizations);
+        setSavedVersions(result.savedVersions);
+        setActiveVersionId(result.savedVersions[0]?.id ?? '');
+        setLayoutTransferBanner({
+          tone: 'success',
+          message: `Imported layout into browser localStorage (${Object.keys(result.nodePositions).length} node(s), ${result.savedVersions.length} saved version(s)). Persisted across reloads.`,
+        });
+
+        setTimeout(() => {
+          void fitView({ padding: fullBleed ? 0.03 : 0.06, duration: 250 });
+        }, 60);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error('[TopologyMap] Failed to read imported layout file:', err);
+        setLayoutTransferBanner({
+          tone: 'error',
+          message: `Failed to read layout file: ${msg}`,
+        });
+      }
+    },
+    [fingerprint, fitView, fullBleed, topology]
+  );
+
   const flowEdges: CanvasEdge[] = useMemo(() => {
     if (!topology || topology.links.length === 0) {
       return [];
@@ -1028,6 +1124,38 @@ function TopologyMapInner({
                 </>
               )}
             </div>
+
+            <div className="w-px h-4 bg-noc-border mx-0.5" />
+
+            {/* Shareable JSON Export / Import (stored in browser localStorage, matched strictly by topology fingerprint) */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleExportLayout}
+                className="px-2.5 py-1 rounded-lg border border-noc-border hover:bg-noc-elevated text-xs font-medium text-noc-secondary hover:text-noc-text flex items-center gap-1 transition-colors"
+                title="Export current layout and saved versions to a JSON file for sharing"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => importFileInputRef.current?.click()}
+                className="px-2.5 py-1 rounded-lg border border-noc-border hover:bg-noc-elevated text-xs font-medium text-noc-secondary hover:text-noc-text flex items-center gap-1 transition-colors"
+                title="Import layout JSON file exported from the same backend topology"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import</span>
+              </button>
+              <input
+                ref={importFileInputRef}
+                type="file"
+                accept=".json,application/json"
+                aria-label="Import Layout JSON File"
+                onChange={(ev) => void handleImportLayoutFile(ev)}
+                className="hidden"
+              />
+            </div>
           </div>
 
           <div className="hidden xl:flex flex-wrap items-center gap-3 text-[11px] text-noc-secondary">
@@ -1058,6 +1186,27 @@ function TopologyMapInner({
             </span>
           </div>
         </div>
+
+        {layoutTransferBanner && (
+          <div
+            role={layoutTransferBanner.tone === 'error' ? 'alert' : 'status'}
+            className={`px-3.5 py-2 border-b text-xs flex items-center justify-between gap-3 ${
+              layoutTransferBanner.tone === 'error'
+                ? 'bg-red-500/10 border-red-500/40 text-red-400'
+                : 'bg-emerald-500/10 border-emerald-500/40 text-emerald-400'
+            }`}
+          >
+            <span className="font-medium">{layoutTransferBanner.message}</span>
+            <button
+              type="button"
+              onClick={() => setLayoutTransferBanner(null)}
+              aria-label="Dismiss layout notification"
+              className="p-0.5 rounded hover:bg-noc-elevated/60"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         <div className={`relative w-full ${heightClass}`}>
           <ReactFlow

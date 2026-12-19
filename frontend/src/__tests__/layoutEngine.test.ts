@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  buildTopologyLayoutExportBundle,
   clearLayoutPositions,
   clearZoneCustomizations,
   computeTopologyFingerprint,
@@ -9,6 +10,7 @@ import {
   getIncidentLinks,
   getLayoutStorageKey,
   groupParallelLinks,
+  importTopologyLayoutBundle,
   isNodeCenterInsideZone,
   loadLayoutPositions,
   loadSavedLayoutVersions,
@@ -291,5 +293,58 @@ describe('topology layoutEngine (T010)', () => {
 
     expect(secondMoveUpdates['n-inside-persisted']).toEqual({ x: 230, y: 240 });
     expect(secondMoveUpdates['n-outside-persisted']).toEqual({ x: 220, y: 230 });
+  });
+
+  it('exports portable JSON layout bundle, persists imported state in localStorage, and rejects mismatched topology fingerprints', () => {
+    const fp = computeTopologyFingerprint([makeNode('n1', 'Z_A'), makeNode('n2', 'Z_B')]);
+    const activePos = { n1: { x: 100, y: 120 }, n2: { x: 400, y: 120 } };
+    const activeZones = { Z_A: { x: 40, y: 40, width: 320, height: 260, colorHex: '#06b6d4' } };
+
+    saveNamedLayoutVersion(fp, 'Team Preset 1', activePos, activeZones);
+    const bundle = buildTopologyLayoutExportBundle(fp, activePos, activeZones);
+    expect(bundle.schemaVersion).toBe(1);
+    expect(bundle.fingerprint).toBe(fp);
+    expect(bundle.savedVersions).toHaveLength(1);
+
+    // Clear storage to simulate opening on a friend's fresh browser
+    window.localStorage.clear();
+    expect(loadLayoutPositions(fp)).toEqual({});
+    expect(loadZoneCustomizations(fp)).toEqual({});
+    expect(loadSavedLayoutVersions(fp)).toEqual([]);
+
+    // Import succeeds for matching topology and persists across reloads
+    const okRes = importTopologyLayoutBundle({
+      rawJson: JSON.stringify(bundle),
+      activeFingerprint: fp,
+      knownNodeIds: new Set(['n1', 'n2']),
+      knownZoneIds: new Set(['Z_A', 'Z_B']),
+    });
+    expect(okRes.ok).toBe(true);
+    expect(loadLayoutPositions(fp)).toEqual(activePos);
+    expect(loadZoneCustomizations(fp)).toEqual(activeZones);
+    expect(loadSavedLayoutVersions(fp)).toHaveLength(1);
+
+    // Different backend topology metadata -> fingerprint differs -> strictly rejected
+    const otherFp = computeTopologyFingerprint([makeNode('leaf1', 'CORE'), makeNode('leaf2', 'CORE')]);
+    const mismatchRes = importTopologyLayoutBundle({
+      rawJson: JSON.stringify(bundle),
+      activeFingerprint: otherFp,
+      knownNodeIds: new Set(['leaf1', 'leaf2']),
+      knownZoneIds: new Set(['CORE']),
+    });
+    expect(mismatchRes.ok).toBe(false);
+    if (!mismatchRes.ok) {
+      expect(mismatchRes.error).toContain('Topology mismatch');
+    }
+    expect(loadLayoutPositions(otherFp)).toEqual({});
+
+    // Malformed JSON -> strictly rejected
+    const badJsonRes = importTopologyLayoutBundle({
+      rawJson: '{bad-json',
+      activeFingerprint: fp,
+      knownNodeIds: new Set(['n1', 'n2']),
+      knownZoneIds: new Set(['Z_A', 'Z_B']),
+    });
+    expect(badJsonRes.ok).toBe(false);
   });
 });
