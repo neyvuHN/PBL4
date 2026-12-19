@@ -22,7 +22,8 @@ html.dark {
   --noc-warn: #f59e0b;
   --noc-steered: #a855f7;
   --noc-grid-dot: rgba(148, 163, 184, 0.22);
-  --noc-edge-idle: #475569;
+  --noc-edge-idle: #cbd5e1;
+  --noc-edge-idle-opacity: 0.78;
 }
 
 html.light {
@@ -45,6 +46,7 @@ html.light {
   --noc-steered: #7c3aed;
   --noc-grid-dot: rgba(15, 23, 42, 0.18);
   --noc-edge-idle: #64748b;
+  --noc-edge-idle-opacity: 0.55;
 }
 
 body {

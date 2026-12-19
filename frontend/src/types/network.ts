@@ -238,3 +238,14 @@ export interface SavedLayoutVersion {
   nodePositions: NodePositionMap;
   zoneCustomizations: ZoneCustomizationMap;
 }
+
+export interface TopologyLayoutExportBundle {
+  schemaVersion: 1;
+  exportedAt: string;
+  fingerprint: string;
+  activeLayout: {
+    nodePositions: NodePositionMap;
+    zoneCustomizations: ZoneCustomizationMap;
+  };
+  savedVersions: SavedLayoutVersion[];
+}

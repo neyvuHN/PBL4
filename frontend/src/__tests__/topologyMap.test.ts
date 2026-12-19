@@ -82,6 +82,9 @@ describe('TopologyMap render check', () => {
     expect(screen.getByRole('button', { name: 'Select' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reset Layout' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Import' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Import Layout JSON File')).toBeInTheDocument();
     expect(screen.getByLabelText('Layout Version Name')).toBeInTheDocument();
     expect(screen.getByLabelText('Zone DMZ color')).toBeInTheDocument();
     expect(screen.getByLabelText('Zone WAN color')).toBeInTheDocument();
