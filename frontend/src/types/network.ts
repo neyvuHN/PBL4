@@ -220,3 +220,21 @@ export interface ControlResponse {
 }
 
 export type NodePositionMap = Record<string, { x: number; y: number }>;
+
+export interface ZoneCustomization {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  colorHex?: string;
+}
+
+export type ZoneCustomizationMap = Record<string, ZoneCustomization>;
+
+export interface SavedLayoutVersion {
+  id: string;
+  name: string;
+  savedAt: string;
+  nodePositions: NodePositionMap;
+  zoneCustomizations: ZoneCustomizationMap;
+}

@@ -1,13 +1,21 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   clearLayoutPositions,
+  clearZoneCustomizations,
   computeTopologyFingerprint,
+  computeZoneDragPositionUpdates,
   computeZoneTierLayout,
+  deleteSavedLayoutVersion,
   getIncidentLinks,
   getLayoutStorageKey,
   groupParallelLinks,
+  isNodeCenterInsideZone,
   loadLayoutPositions,
+  loadSavedLayoutVersions,
+  loadZoneCustomizations,
   saveLayoutPositions,
+  saveNamedLayoutVersion,
+  saveZoneCustomizations,
 } from '@/components/topology/layoutEngine';
 import { TopologyLink, TopologyNode, TopologyZone } from '@/types/network';
 
@@ -160,5 +168,128 @@ describe('topology layoutEngine (T010)', () => {
     const incident = getIncidentLinks(links, 'sw-core');
     expect(incident.map((l) => l.id)).toEqual(['l1', 'l2']);
     expect(incident.some((l) => l.is_congested)).toBe(true);
+  });
+
+  it('persists zone customizations and preserves saved layout versions when Reset Layout clears working state', () => {
+    const zones: TopologyZone[] = [
+      { id: 'Z_A', name: 'Zone Alpha', order: 1, color: 'blue', color_hex: '#3b82f6' },
+    ];
+    const nodes: TopologyNode[] = [makeNode('n1', 'Z_A', 'switch', 1)];
+    const fp = computeTopologyFingerprint(nodes);
+
+    saveLayoutPositions(fp, { n1: { x: 120, y: 140 } });
+    saveZoneCustomizations(fp, {
+      Z_A: { x: 50, y: 60, width: 420, height: 340, colorHex: '#10b981' },
+    });
+
+    const loadedZones = loadZoneCustomizations(fp);
+    expect(loadedZones.Z_A).toEqual({
+      x: 50,
+      y: 60,
+      width: 420,
+      height: 340,
+      colorHex: '#10b981',
+    });
+
+    const res = computeZoneTierLayout(
+      nodes,
+      zones,
+      loadLayoutPositions(fp),
+      [],
+      loadedZones
+    );
+    expect(res.zoneBounds[0]).toEqual({
+      id: 'Z_A',
+      name: 'Zone Alpha',
+      x: 50,
+      y: 60,
+      width: 420,
+      height: 340,
+      colorHex: '#10b981',
+      missingMetadata: false,
+    });
+
+    const versionsAfterSave = saveNamedLayoutVersion(
+      fp,
+      'Custom Layout v1',
+      { n1: { x: 120, y: 140 } },
+      loadedZones
+    );
+    expect(versionsAfterSave).toHaveLength(1);
+    expect(versionsAfterSave[0].name).toBe('Custom Layout v1');
+
+    // Simulate clicking Reset Layout: active working overrides are cleared
+    clearLayoutPositions(fp);
+    clearZoneCustomizations(fp);
+    expect(loadLayoutPositions(fp)).toEqual({});
+    expect(loadZoneCustomizations(fp)).toEqual({});
+
+    // Saved layout versions MUST survive Reset Layout
+    const survivingVersions = loadSavedLayoutVersions(fp);
+    expect(survivingVersions).toHaveLength(1);
+    expect(survivingVersions[0].nodePositions).toEqual({ n1: { x: 120, y: 140 } });
+    expect(survivingVersions[0].zoneCustomizations.Z_A.colorHex).toBe('#10b981');
+
+    const remainingAfterDelete = deleteSavedLayoutVersion(fp, survivingVersions[0].id);
+    expect(remainingAfterDelete).toHaveLength(0);
+  });
+
+  it('moves geometrically contained nodes (even if previously persisted) with Zone drag, leaves outside nodes still, and re-attaches when dragged back in', () => {
+    const startZoneRect = { x: 100, y: 100, width: 300, height: 300 };
+
+    // n-inside-persisted: inside zone AND already manually arranged once
+    // n-outside-persisted: previously dragged outside zone
+    // n-outside-unpersisted: belongs to Z_A logically, but outside shrunk zone bounds
+    const devices = [
+      { id: 'n-inside-persisted', x: 150, y: 160, width: 80, height: 90, zone: 'Z_A' },
+      { id: 'n-outside-persisted', x: 10, y: 20, width: 80, height: 90, zone: 'Z_A' },
+      { id: 'n-outside-unpersisted', x: 460, y: 200, width: 80, height: 90, zone: 'Z_A' },
+    ];
+
+    expect(isNodeCenterInsideZone(devices[0], startZoneRect)).toBe(true);
+    expect(isNodeCenterInsideZone(devices[1], startZoneRect)).toBe(false);
+    expect(isNodeCenterInsideZone(devices[2], startZoneRect)).toBe(false);
+
+    const firstMoveUpdates = computeZoneDragPositionUpdates({
+      devices,
+      startZoneRect,
+      zoneId: 'Z_A',
+      dx: 120,
+      dy: 50,
+      existingSavedPositions: {
+        'n-inside-persisted': { x: 150, y: 160 },
+        'n-outside-persisted': { x: 10, y: 20 },
+      },
+    });
+
+    // Inside node shifts with Zone even though it was already persisted
+    expect(firstMoveUpdates['n-inside-persisted']).toEqual({ x: 270, y: 210 });
+    // Previously dragged-out node does NOT move
+    expect(firstMoveUpdates['n-outside-persisted']).toBeUndefined();
+    // Unpersisted node outside shrunk Zone is frozen in place so auto-layout does not pull it
+    expect(firstMoveUpdates['n-outside-unpersisted']).toEqual({ x: 460, y: 200 });
+
+    // Now simulate dragging n-outside-persisted back inside the moved Zone (now at x:220..520, y:150..450)
+    const movedZoneRect = { x: 220, y: 150, width: 300, height: 300 };
+    const returnedDevices = [
+      { id: 'n-inside-persisted', x: 270, y: 210, width: 80, height: 90, zone: 'Z_A' },
+      { id: 'n-outside-persisted', x: 260, y: 200, width: 80, height: 90, zone: 'Z_A' },
+    ];
+    expect(isNodeCenterInsideZone(returnedDevices[1], movedZoneRect)).toBe(true);
+
+    const secondMoveUpdates = computeZoneDragPositionUpdates({
+      devices: returnedDevices,
+      startZoneRect: movedZoneRect,
+      zoneId: 'Z_A',
+      dx: -40,
+      dy: 30,
+      existingSavedPositions: {
+        'n-inside-persisted': { x: 270, y: 210 },
+        'n-outside-persisted': { x: 260, y: 200 },
+      },
+    });
+
+    expect(secondMoveUpdates['n-inside-persisted']).toEqual({ x: 230, y: 240 });
+    expect(secondMoveUpdates['n-outside-persisted']).toEqual({ x: 220, y: 230 });
   });
 });
