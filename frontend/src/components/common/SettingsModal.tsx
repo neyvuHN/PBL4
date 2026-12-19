@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { AlertCircle, Sliders, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, DollarSign, Sliders, X } from 'lucide-react';
 import { NetworkStatusPayload, OperationalConnectionState } from '@/types/network';
 
 interface SettingsModalProps {
@@ -11,7 +11,7 @@ interface SettingsModalProps {
   connectionState: OperationalConnectionState;
   isMutating: boolean;
   controlError: string | null;
-  onSaveThresholdRatio: (ratio: number) => Promise<void>;
+  onSaveThresholdRatio: (ratio: number, scalingCosts?: Record<string, number>) => Promise<void>;
 }
 
 export function SettingsModal({
@@ -24,19 +24,44 @@ export function SettingsModal({
   onSaveThresholdRatio,
 }: SettingsModalProps) {
   const [ratioInput, setRatioInput] = useState<string>('');
+  const [costInputs, setCostInputs] = useState<Record<string, string>>({});
   const [validationError, setValidationError] = useState<string | null>(null);
+  const wasOpenRef = useRef<boolean>(false);
 
   const isDisconnected =
     connectionState === 'BACKEND_CONFIG_ERROR' ||
     connectionState === 'BACKEND_OFFLINE' ||
     !status;
 
+  const scalablePaths = useMemo(
+    () =>
+      (status?.available_paths ?? []).filter(
+        (p) => typeof p.scaling_cost_per_mbps === 'number' && p.scaling_cost_per_mbps > 0
+      ),
+    [status?.available_paths]
+  );
+
   useEffect(() => {
-    if (isOpen && status) {
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!status) {
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
       setRatioInput(String(status.surge_threshold_ratio));
+      const nextCosts: Record<string, string> = {};
+      for (const p of scalablePaths) {
+        if (p.scaling_cost_per_mbps != null) {
+          nextCosts[p.path_id] = String(p.scaling_cost_per_mbps);
+        }
+      }
+      setCostInputs(nextCosts);
       setValidationError(null);
     }
-  }, [isOpen, status]);
+  }, [isOpen, status, scalablePaths]);
 
   if (!isOpen) {
     return null;
@@ -46,13 +71,27 @@ export function SettingsModal({
     ev.preventDefault();
     setValidationError(null);
 
-    const parsed = Number(ratioInput);
-    if (!Number.isFinite(parsed) || parsed < 0.1 || parsed > 1.0) {
+    const parsedRatio = Number(ratioInput);
+    if (!Number.isFinite(parsedRatio) || parsedRatio < 0.1 || parsedRatio > 1.0) {
       setValidationError('Threshold ratio must be a number within [0.1, 1.0] (10% - 100%).');
       return;
     }
 
-    await onSaveThresholdRatio(parsed);
+    const parsedCosts: Record<string, number> = {};
+    for (const p of scalablePaths) {
+      const raw = costInputs[p.path_id] ?? '';
+      const val = Number(raw);
+      if (!raw.trim() || !Number.isFinite(val) || val <= 0) {
+        setValidationError(`Scaling cost for ${p.label} must be a positive number (> 0).`);
+        return;
+      }
+      parsedCosts[p.path_id] = val;
+    }
+
+    await onSaveThresholdRatio(
+      parsedRatio,
+      Object.keys(parsedCosts).length > 0 ? parsedCosts : undefined
+    );
   };
 
   return (
@@ -62,7 +101,7 @@ export function SettingsModal({
       aria-modal="true"
       aria-label="Orchestration Settings"
     >
-      <div className="noc-panel rounded-2xl w-full max-w-md p-5 shadow-2xl border border-noc-borderStrong flex flex-col gap-4">
+      <div className="noc-panel rounded-2xl w-full max-w-lg p-5 shadow-2xl border border-noc-borderStrong flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-noc-border pb-3">
           <div className="flex items-center gap-2">
             <Sliders className="w-4 h-4 text-noc-accent" />
@@ -113,6 +152,71 @@ export function SettingsModal({
             </span>
           </label>
 
+          {scalablePaths.length > 0 && (
+            <div className="flex flex-col gap-2.5 pt-2 border-t border-noc-border">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-noc-secondary">
+                <DollarSign className="w-3.5 h-3.5 text-noc-accent" />
+                <span>Dynamic Scaling Cost (VNĐ / Mbps)</span>
+              </div>
+              <p className="text-[11px] text-noc-muted">
+                Đơn giá VNĐ cho mỗi Mbps mở rộng thêm khi SCALE_UP (ưu tiên tuyến có tổng chi phí thấp nhất).
+              </p>
+              <div className="flex flex-col gap-2">
+                {scalablePaths.map((path) => {
+                  const currentVal = Number(costInputs[path.path_id] ?? '');
+                  const formattedVnd =
+                    Number.isFinite(currentVal) && currentVal > 0
+                      ? `${new Intl.NumberFormat('vi-VN').format(currentVal)} ₫/Mbps`
+                      : null;
+
+                  return (
+                    <div
+                      key={path.path_id}
+                      className="noc-card rounded-xl p-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-noc-text truncate">
+                          {path.label}{' '}
+                          <span className="font-mono text-[11px] text-noc-muted">
+                            ({path.capacity_mbps}M)
+                          </span>
+                        </p>
+                        {path.scaling_tiers_mbps && path.scaling_tiers_mbps.length > 0 && (
+                          <p className="text-[11px] text-noc-muted font-mono">
+                            Tiers: {path.scaling_tiers_mbps.join(' / ')} Mbps
+                          </p>
+                        )}
+                        {formattedVnd && (
+                          <p className="text-[11px] text-noc-accent font-mono mt-0.5">
+                            {formattedVnd}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <input
+                          type="number"
+                          step="1000"
+                          min="1"
+                          aria-label={`Scaling cost per Mbps (VND) for ${path.label}`}
+                          disabled={isDisconnected || isMutating}
+                          value={costInputs[path.path_id] ?? ''}
+                          onChange={(e) =>
+                            setCostInputs((prev) => ({
+                              ...prev,
+                              [path.path_id]: e.target.value,
+                            }))
+                          }
+                          className="w-28 rounded-xl px-2.5 py-1.5 bg-noc-input text-noc-text border border-noc-borderStrong font-mono text-xs text-right disabled:opacity-50"
+                        />
+                        <span className="text-[11px] text-noc-muted font-mono">VNĐ/Mbps</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {(validationError || controlError) && (
             <div
               role="alert"
@@ -136,7 +240,7 @@ export function SettingsModal({
               disabled={isDisconnected || isMutating}
               className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              {isMutating ? 'Saving...' : 'Save Threshold'}
+              {isMutating ? 'Saving...' : 'Save Settings'}
             </button>
           </div>
         </form>

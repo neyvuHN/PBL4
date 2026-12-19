@@ -14,11 +14,12 @@ import {
 import { getPublicApiUrl, getPublicWsUrl } from '@/lib/config';
 
 export interface ControlPayload {
-  action?: 'REROUTE' | 'RESTORE' | 'TOGGLE_SURGE' | 'SET_THRESHOLD';
+  action?: 'REROUTE' | 'RESTORE' | 'TOGGLE_SURGE' | 'SET_THRESHOLD' | 'SET_SCALING_COSTS';
   target_path_id?: string;
   value?: boolean;
   mode?: 'AUTO_AI' | 'MANUAL';
   surge_threshold_ratio?: number;
+  scaling_costs?: Record<string, number>;
   match_fields?: ControlMatchFields | Record<string, unknown>;
 }
 

@@ -605,8 +605,28 @@ async def control_network(req: ControlRequest):
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    if req.action == "SET_SCALING_COSTS" and req.scaling_costs is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Thiếu trường 'scaling_costs' khi thực hiện SET_SCALING_COSTS.",
+        )
+
+    if req.scaling_costs is not None:
+        try:
+            await asyncio.to_thread(topology_service.update_path_scaling_costs, req.scaling_costs)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     if req.action == "TOGGLE_SURGE":
         system_state["surge_active"] = bool(req.value)
+
+    if (
+        req.mode is not None
+        or req.surge_threshold_ratio is not None
+        or req.scaling_costs is not None
+        or req.action == "TOGGLE_SURGE"
+    ):
+        telemetry_service.refresh_snapshot()
 
     transit_disc = topology_service.discover_transit_paths()
     available_paths = transit_disc.get("sorted_paths", [])

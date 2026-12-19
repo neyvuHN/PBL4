@@ -11,6 +11,8 @@ export interface PathInfo {
   capacity_mbps: number;
   base_delay_ms: number;
   ospf_cost: number;
+  scaling_cost_per_mbps?: number | null;
+  scaling_tiers_mbps?: number[];
 }
 
 export interface TopFlowInfo {
@@ -168,7 +170,7 @@ export interface TopologyData {
 }
 
 export type PolicyMode = 'AUTO_AI' | 'MANUAL';
-export type RoutingAction = 'REROUTE' | 'RESTORE' | 'SET_THRESHOLD';
+export type RoutingAction = 'REROUTE' | 'RESTORE' | 'SET_THRESHOLD' | 'SET_SCALING_COSTS';
 
 export type OperationalConnectionState =
   | 'BACKEND_CONFIG_ERROR'
