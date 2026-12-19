@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { AlertTriangle, RefreshCw, ShieldAlert, Unplug, X } from 'lucide-react';
-import { OperationalConnectionState } from '@/types/network';
+import { OperationalConnectionState, ScalingStateInfo } from '@/types/network';
 
 interface StatusBannerProps {
   connectionState: OperationalConnectionState;
@@ -10,6 +10,7 @@ interface StatusBannerProps {
   backendError: string | null;
   controlError: string | null;
   topologyWarnings: string[];
+  scalingState?: ScalingStateInfo;
   onRetry?: () => void;
   onDismissControlError?: () => void;
 }
@@ -20,6 +21,7 @@ export function StatusBanner({
   backendError,
   controlError,
   topologyWarnings,
+  scalingState,
   onRetry,
   onDismissControlError,
 }: StatusBannerProps) {
@@ -29,7 +31,9 @@ export function StatusBanner({
     connectionState === 'CONTROLLER_OFFLINE';
 
   const hasWarnings = topologyWarnings.length > 0;
-  if (!showStateBanner && !controlError && !hasWarnings) {
+  const scalingError = scalingState?.last_scaling_error || null;
+  const isScaled = Boolean(scalingState?.is_scaled);
+  if (!showStateBanner && !controlError && !hasWarnings && !scalingError && !isScaled) {
     return null;
   }
 
@@ -104,6 +108,33 @@ export function StatusBanner({
               <X className="w-3.5 h-3.5" />
             </button>
           )}
+        </div>
+      )}
+
+      {isScaled && scalingState && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 flex items-start gap-2.5 text-xs">
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <div className="flex-1">
+            <span className="font-bold text-amber-300">
+              Dynamic Bandwidth Scaling Active (Path #{scalingState.scaled_path_id}:{' '}
+              {scalingState.baseline_capacity_mbps ?? '?'} {'->'} {scalingState.effective_capacity_mbps ?? '?'} Mbps)
+            </span>
+            {scalingState.scale_down_elapsed_sec > 0 && (
+              <span className="ml-2 font-mono text-noc-secondary">
+                · Safe cooldown: {scalingState.scale_down_elapsed_sec.toFixed(1)}s / {scalingState.scale_down_hold_sec.toFixed(0)}s
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {scalingError && (
+        <div className="rounded-xl border border-red-500/50 bg-red-500/10 px-4 py-2.5 flex items-start gap-2.5 text-xs">
+          <ShieldAlert className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold text-red-400">Bandwidth Scaling Enforcement Error: </span>
+            <span className="text-noc-text">{scalingError}</span>
+          </div>
         </div>
       )}
 

@@ -169,8 +169,28 @@ class TelemetryService:
         try:
             from backend_ai.decision.policy import policy_engine
             surge_ratio = float(policy_engine.surge_threshold_ratio)
+            scaling_state_snap = policy_engine.get_scaling_state_snapshot()
         except Exception:
             surge_ratio = float(self._state.get("surge_threshold_ratio", 0.8))
+            scaling_state_snap = {
+                "is_scaled": False,
+                "scaled_path_id": None,
+                "baseline_capacity_mbps": None,
+                "effective_capacity_mbps": None,
+                "scale_down_hold_sec": 0.0,
+                "scale_down_elapsed_sec": 0.0,
+                "last_scaling_action": "NONE",
+                "last_scaling_reason": "",
+                "last_scaling_error": None,
+            }
+
+        if (
+            scaling_state_snap.get("is_scaled")
+            and scaling_state_snap.get("scaled_path_id") == str(active_id)
+            and scaling_state_snap.get("effective_capacity_mbps") is not None
+        ):
+            active_cap = max(active_cap, float(scaling_state_snap["effective_capacity_mbps"]))
+
         surge_thresh_mbps = round(active_cap * surge_ratio, 2)
 
         # Cập nhật danh sách history trong state để người đọc trực tiếp thấy đồng bộ
@@ -196,7 +216,8 @@ class TelemetryService:
             "surge_threshold_mbps": surge_thresh_mbps,
             "top_flows": list(self._state.get("top_flows", [])),
             "port_events": list(self._state.get("port_events", [])),
-            "active_probe_links": dict(self._state.get("active_probe_links", {}))
+            "active_probe_links": dict(self._state.get("active_probe_links", {})),
+            "scaling_state": scaling_state_snap,
         }
 
     def get_latest_snapshot(self, force_refresh: bool = False) -> Dict[str, Any]:
@@ -206,6 +227,12 @@ class TelemetryService:
         """
         with self._state_lock:
             if self._latest_snapshot is not None and not force_refresh:
+                try:
+                    from backend_ai.decision.policy import policy_engine
+                    curr_scaling_snap = policy_engine.get_scaling_state_snapshot()
+                except Exception:
+                    curr_scaling_snap = self._latest_snapshot.get("scaling_state")
+
                 if (
                     self._latest_snapshot.get("is_controller_connected") == self._state.get("is_controller_connected")
                     and self._latest_snapshot.get("status") == self._state.get("status")
@@ -218,6 +245,7 @@ class TelemetryService:
                     and self._latest_snapshot.get("mode") == self._state.get("mode")
                     and self._latest_snapshot.get("surge_active") == self._state.get("surge_active")
                     and self._latest_snapshot.get("surge_threshold_ratio") == self._state.get("surge_threshold_ratio")
+                    and self._latest_snapshot.get("scaling_state") == curr_scaling_snap
                 ):
                     return dict(self._latest_snapshot)
 

@@ -69,6 +69,19 @@ class TopFlowInfo(BaseModel):
     actions: List[str] = Field(default=[], description="Danh sách actions chuyển tiếp của flow rule")
 
 
+class ScalingStateInfo(BaseModel):
+    """Trạng thái chỉ đọc của Dynamic Bandwidth Scaling phát qua telemetry (FR-009)."""
+    is_scaled: bool = Field(default=False, description="Đang có tuyến được mở rộng băng thông hay không")
+    scaled_path_id: Optional[str] = Field(default=None, description="ID tuyến đang mở rộng băng thông")
+    baseline_capacity_mbps: Optional[float] = Field(default=None, description="Dung lượng gốc trước khi mở rộng (Mbps)")
+    effective_capacity_mbps: Optional[float] = Field(default=None, description="Dung lượng hiệu lực hiện tại sau mở rộng (Mbps)")
+    scale_down_hold_sec: float = Field(default=0.0, description="Thời gian giữ an toàn trước khi hạ băng thông (giây)")
+    scale_down_elapsed_sec: float = Field(default=0.0, description="Thời gian tích lũy lưu lượng < 60% dung lượng gốc (giây)")
+    last_scaling_action: str = Field(default="NONE", description="Hành động scaling gần nhất: NONE | SCALE_UP | SCALE_DOWN | ERROR")
+    last_scaling_reason: str = Field(default="", description="Lý do quyết định hoặc trạng thái scaling gần nhất")
+    last_scaling_error: Optional[str] = Field(default=None, description="Thông báo lỗi thực thi tầng dữ liệu nếu có")
+
+
 class NetworkStatusResponse(BaseModel):
     """Schema tổng hợp toàn bộ trạng thái hệ thống mạng và kết nối thực tế (Fail-Fast, Zero Silent Fallback)."""
     status: str = Field(..., description="Trạng thái tổng thể (online / controller_disconnected / waiting_controller)")
@@ -90,6 +103,7 @@ class NetworkStatusResponse(BaseModel):
     top_flows: List[TopFlowInfo] = Field(default=[], description="Danh sách các luồng chiếm nhiều băng thông nhất")
     port_events: List[Dict[str, Any]] = Field(default=[], description="Danh sách các sự kiện cổng OpenFlow gần nhất")
     active_probe_links: Dict[str, Any] = Field(default={}, description="Báo cáo trạng thái Active Probing trên các link")
+    scaling_state: ScalingStateInfo = Field(default_factory=ScalingStateInfo, description="Trạng thái chỉ đọc của Dynamic Bandwidth Scaling (FR-009)")
 
 
 # ==============================================================================

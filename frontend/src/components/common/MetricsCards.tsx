@@ -62,6 +62,15 @@ export function MetricsCards({ status, connectionState }: MetricsCardsProps) {
           ? `Path #${status.active_path_id}`
           : 'None';
 
+  const scalingState = !isDisconnected ? status.scaling_state : undefined;
+  const isScaled = Boolean(scalingState?.is_scaled);
+  const scalingStatusLabel = isScaled
+    ? `Scaled #${scalingState?.scaled_path_id}: ${scalingState?.baseline_capacity_mbps ?? '?'} -> ${scalingState?.effective_capacity_mbps ?? '?'} Mbps` +
+      (scalingState && scalingState.scale_down_elapsed_sec > 0
+        ? ` (Hold ${scalingState.scale_down_elapsed_sec.toFixed(1)}/${scalingState.scale_down_hold_sec.toFixed(0)}s)`
+        : '')
+    : null;
+
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
       <div className="noc-panel rounded-xl p-4 flex flex-col justify-between">
@@ -115,17 +124,24 @@ export function MetricsCards({ status, connectionState }: MetricsCardsProps) {
             {activePathTitle}
           </span>
           {!isDisconnected && (
-            <span
-              className={`px-2 py-0.5 text-[10px] font-bold rounded-full border shrink-0 ${
-                status.routing_state === 'STEERED'
-                  ? 'bg-purple-500/20 text-purple-400 border-purple-500/40'
-                  : status.routing_state === 'IDLE'
-                    ? 'bg-noc-elevated text-noc-muted border-noc-border'
-                    : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
-              }`}
-            >
-              {status.routing_state}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isScaled && (
+                <span className="px-2 py-0.5 text-[10px] font-bold rounded-full border bg-amber-500/20 text-amber-300 border-amber-500/40">
+                  SCALED
+                </span>
+              )}
+              <span
+                className={`px-2 py-0.5 text-[10px] font-bold rounded-full border shrink-0 ${
+                  status.routing_state === 'STEERED'
+                    ? 'bg-purple-500/20 text-purple-400 border-purple-500/40'
+                    : status.routing_state === 'IDLE'
+                      ? 'bg-noc-elevated text-noc-muted border-noc-border'
+                      : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
+                }`}
+              >
+                {status.routing_state}
+              </span>
+            </div>
           )}
         </div>
         <div className="mt-2 text-[11px] text-noc-muted space-y-0.5">
@@ -137,6 +153,9 @@ export function MetricsCards({ status, connectionState }: MetricsCardsProps) {
                 : `Active ID: #${status.active_path_id ?? 'N/A'}`}
           </p>
           <p className="font-mono">{thresholdLabel}</p>
+          {scalingStatusLabel && (
+            <p className="font-mono text-amber-300 truncate">{scalingStatusLabel}</p>
+          )}
         </div>
       </div>
 

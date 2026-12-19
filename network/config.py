@@ -20,6 +20,12 @@ CONTROLLER_PORT = int(os.getenv("CONTROLLER_PORT", "6653"))
 RYU_REST_PORT = int(os.getenv("RYU_REST_PORT", "8080"))
 RYU_REST_URL = f"http://{CONTROLLER_IP}:{RYU_REST_PORT}"
 
+# Cấu hình kênh điều khiển Dynamic Bandwidth Scaling tới Mininet Runner (FR-005 & Clarifications)
+MININET_CONTROL_HOST = os.getenv("MININET_CONTROL_HOST", "0.0.0.0")
+MININET_CONTROL_PORT = int(os.getenv("MININET_CONTROL_PORT", "8090"))
+MININET_CONTROL_URL = os.getenv("MININET_CONTROL_URL", f"http://127.0.0.1:{MININET_CONTROL_PORT}")
+MININET_CONTROL_TIMEOUT_SEC = float(os.getenv("MININET_CONTROL_TIMEOUT_SEC", "2.0"))
+
 # Cấu hình kết nối Backend AI Service (Principle VIII.1 & X - SSOT)
 BACKEND_HOST = os.getenv("BACKEND_HOST", "0.0.0.0")
 BACKEND_PORT = int(os.getenv("BACKEND_PORT", "8000"))
