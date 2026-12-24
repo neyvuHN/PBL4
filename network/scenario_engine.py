@@ -59,6 +59,9 @@ class ScenarioEngine:
         self.dry_run = dry_run
         self.time_scale = max(0.0001, float(time_scale))  # Cho phép tua nhanh khi chạy test/dry-run
         self.running = False
+        self.current_second: int = 0
+        self._stop_event = threading.Event()
+        self._cleanup_lock = threading.Lock()
         self.modified_links: List[tuple] = []  # Lưu các liên kết bị ngắt để khôi phục khi cleanup
         self.workload_thread: Optional[threading.Thread] = None
         
@@ -173,7 +176,8 @@ class ScenarioEngine:
                         flow_name=flow_name,
                         net=net
                     )
-            time.sleep(1.0 * self.time_scale)
+            if self._stop_event.wait(timeout=1.0 * self.time_scale):
+                break
 
     def _dispatch_events_at_time(self, current_sec: int, net: Any = None):
         """Kích hoạt các sự kiện được lên lịch tại giây current_sec."""
@@ -359,10 +363,10 @@ class ScenarioEngine:
         print("=" * 80)
 
 
-    def run(self, net: Any = None):
+    def run(self, net: Any = None, register_signals: bool = True):
         """
         Khởi chạy kịch bản hoàn chỉnh từ t=0 đến t=total_duration.
-        Hỗ trợ ngắt an toàn và dọn dẹp khi người dùng bấm Ctrl+C.
+        Hỗ trợ ngắt an toàn và dọn dẹp khi người dùng bấm Ctrl+C hoặc qua HTTP Stop.
         """
         print("=" * 80)
         print(f" P B L 4   S C E N A R I O   E N G I N E")
@@ -376,20 +380,23 @@ class ScenarioEngine:
             print(f"Tốc độ thời gian: x{1.0 / self.time_scale:.1f} (Tua nhanh)")
         print("=" * 80)
 
+        self.current_second = 0
+        self._stop_event.clear()
         self.running = True
 
-        # Đăng ký Signal Handler để dọn dẹp khi nhận Ctrl+C
-        def handle_signal(sig, frame):
-            print("\n[SCENARIO ENGINE] Nhận tín hiệu ngắt (Ctrl+C). Đang dọn dẹp hệ thống...")
-            self.cleanup(net=net)
-            sys.exit(0)
+        # Đăng ký Signal Handler khi chạy trực tiếp từ main thread CLI
+        if register_signals:
+            def handle_signal(sig, frame):
+                print("\n[SCENARIO ENGINE] Nhận tín hiệu ngắt (Ctrl+C). Đang dọn dẹp hệ thống...")
+                self.cleanup(net=net)
+                sys.exit(0)
 
-        try:
-            signal.signal(signal.SIGINT, handle_signal)
-            signal.signal(signal.SIGTERM, handle_signal)
-        except Exception as e:
-            logger.warning(f"Không thể gán bộ xử lý tín hiệu OS: {e}", exc_info=True)
-            print(f"  [CẢNH BÁO] Không thể gán bộ xử lý tín hiệu OS: {e}")
+            try:
+                signal.signal(signal.SIGINT, handle_signal)
+                signal.signal(signal.SIGTERM, handle_signal)
+            except Exception as e:
+                logger.warning(f"Không thể gán bộ xử lý tín hiệu OS: {e}", exc_info=True)
+                print(f"  [CẢNH BÁO] Không thể gán bộ xử lý tín hiệu OS: {e}")
 
         try:
             # 1. Bật máy chủ Server iPerf3
@@ -406,11 +413,13 @@ class ScenarioEngine:
                 self.workload_thread.start()
 
             print(f"\n[SCENARIO ENGINE] >>> BẮT ĐẦU ĐỒNG HỒ KỊCH BẢN (0s -> {self.total_duration}s)...")
-            
+
             # 3. Vòng lặp đồng hồ thời gian (Timeline Loop)
             for t in range(self.total_duration + 1):
-                if not self.running:
+                if not self.running or self._stop_event.is_set():
                     break
+
+                self.current_second = t
 
                 # Kích hoạt sự kiện tại giây t
                 self._dispatch_events_at_time(t, net=net)
@@ -423,11 +432,13 @@ class ScenarioEngine:
                     pct = int((t / self.total_duration) * 100)
                     print(f"  [ĐỒNG HỒ] t = {t:3d}s / {self.total_duration}s ({pct}%) đang tiến hành...")
 
-                time.sleep(1.0 * self.time_scale)
+                if self._stop_event.wait(timeout=1.0 * self.time_scale):
+                    break
 
-            print(f"\n[SCENARIO ENGINE] >>> Kịch bản đã hoàn thành trọn vẹn {self.total_duration} giây.")
-            # Xuất báo cáo benchmark định lượng (Principle VII)
-            self.print_benchmark_report()
+            if self.running and not self._stop_event.is_set():
+                print(f"\n[SCENARIO ENGINE] >>> Kịch bản đã hoàn thành trọn vẹn {self.total_duration} giây.")
+                # Xuất báo cáo benchmark định lượng (Principle VII)
+                self.print_benchmark_report()
 
         finally:
             self.cleanup(net=net)
@@ -439,29 +450,31 @@ class ScenarioEngine:
         - Thu hồi toàn bộ tiến trình iPerf3 (stop_all).
         - Khôi phục mọi liên kết bị ngắt về trạng thái 'up'.
         """
-        if not self.running and not self.modified_links and not self.traffic_gen.active_flows:
-            return
-        
-        self.running = False
-        print("\n[SCENARIO ENGINE] >>> DỌN DẸP HỆ THỐNG (CLEAN LIFECYCLE)...")
+        with self._cleanup_lock:
+            self.running = False
+            self._stop_event.set()
+            if not self.modified_links and not self.traffic_gen.active_flows and not self.traffic_gen.active_servers:
+                return
 
-        # 1. Khôi phục các đường truyền bị ngắt
-        if self.modified_links:
-            print("  Khôi phục các liên kết mạng về trạng thái UP:")
-            for node1, node2 in self.modified_links:
-                print(f"    -> Đưa liên kết {node1} <-> {node2} về trạng thái UP")
-                if not self.dry_run and net is not None:
-                    try:
-                        net.configLinkStatus(node1, node2, "up")
-                    except Exception as e:
-                        logger.error(f"Không thể khôi phục liên kết {node1} <-> {node2}: {e}", exc_info=True)
-                        print(f"  [LỖI NGHIÊM TRỌNG] Không thể khôi phục liên kết {node1} <-> {node2}: {e}")
-            self.modified_links.clear()
+            print("\n[SCENARIO ENGINE] >>> DỌN DẸP HỆ THỐNG (CLEAN LIFECYCLE)...")
 
-        # 2. Dừng toàn bộ tiến trình iPerf3
-        self.traffic_gen.stop_all(net=net)
+            # 1. Khôi phục các đường truyền bị ngắt
+            if self.modified_links:
+                print("  Khôi phục các liên kết mạng về trạng thái UP:")
+                for node1, node2 in self.modified_links:
+                    print(f"    -> Đưa liên kết {node1} <-> {node2} về trạng thái UP")
+                    if not self.dry_run and net is not None:
+                        try:
+                            net.configLinkStatus(node1, node2, "up")
+                        except Exception as e:
+                            logger.error(f"Không thể khôi phục liên kết {node1} <-> {node2}: {e}", exc_info=True)
+                            print(f"  [LỖI NGHIÊM TRỌNG] Không thể khôi phục liên kết {node1} <-> {node2}: {e}")
+                self.modified_links.clear()
 
-        print("  Đã dọn dẹp sạch sẽ toàn bộ tiến trình lưu lượng. Hệ sinh thái sẵn sàng cho bài test mới.\n")
+            # 2. Dừng toàn bộ tiến trình iPerf3
+            self.traffic_gen.stop_all(net=net)
+
+            print("  Đã dọn dẹp sạch sẽ toàn bộ tiến trình lưu lượng. Hệ sinh thái sẵn sàng cho bài test mới.\n")
 
 
 # ==============================================================================

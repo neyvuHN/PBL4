@@ -9,8 +9,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 import math
+from pathlib import Path
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from network.config import SCENARIOS_DIR
+from network.scenario_engine import ScenarioEngine
 
 logger = logging.getLogger("network.scaling_agent")
 
@@ -165,6 +169,48 @@ def apply_links_rate_batch(
         raise
 
 
+def _verify_link_exists(u_node: Any, v_node: Any) -> bool:
+    """Kiểm tra hai node có liên kết vật lý trực tiếp trên Mininet hay không."""
+    links_between = getattr(u_node, "linksBetween", None)
+    if callable(links_between):
+        return bool(links_between(v_node))
+
+    u_intfs = getattr(u_node, "intfs", None)
+    if isinstance(u_intfs, dict):
+        for intf in u_intfs.values():
+            lnk = getattr(intf, "link", None)
+            if lnk is None:
+                continue
+            n1 = getattr(getattr(lnk, "intf1", None), "node", None)
+            n2 = getattr(getattr(lnk, "intf2", None), "node", None)
+            if (n1 is u_node and n2 is v_node) or (n1 is v_node and n2 is u_node):
+                return True
+    return False
+
+
+def set_link_status(net: Any, node1: Any, node2: Any, action: str) -> Dict[str, Any]:
+    """Đổi trạng thái UP/DOWN của một liên kết vật lý bất kỳ trên Mininet (Zero Hardcoding)."""
+    if net is None:
+        raise RuntimeError("Mininet network instance is not initialized.")
+
+    act = str(action or "").strip().lower()
+    if act not in ("down", "up"):
+        raise ValueError(f"Hành động 'action' không hợp lệ: '{action}'. Chỉ chấp nhận 'down' hoặc 'up'.")
+
+    u_node = _resolve_mininet_node(net, node1)
+    v_node = _resolve_mininet_node(net, node2)
+    if not _verify_link_exists(u_node, v_node):
+        raise KeyError(
+            f"Không tìm thấy liên kết vật lý trực tiếp giữa '{getattr(u_node, 'name', node1)}' "
+            f"và '{getattr(v_node, 'name', node2)}' trên Mininet."
+        )
+
+    u_name = str(getattr(u_node, "name", node1))
+    v_name = str(getattr(v_node, "name", node2))
+    net.configLinkStatus(u_name, v_name, act)
+    return {"node1": u_name, "node2": v_name, "action": act}
+
+
 class MininetScalingAgent:
     """HTTP control server chạy nền bên trong tiến trình Mininet runner."""
 
@@ -174,14 +220,158 @@ class MininetScalingAgent:
         host: str = "0.0.0.0",
         port: int = 8090,
         rate_applier: Optional[Callable[[Any, float], float]] = None,
+        scenarios_dir: Optional[Path] = None,
+        dry_run_scenarios: bool = False,
     ):
         self.net = net
         self.host = host
         self.port = int(port)
         self.rate_applier = rate_applier
+        self.scenarios_dir = Path(scenarios_dir) if scenarios_dir is not None else Path(SCENARIOS_DIR)
+        self.dry_run_scenarios = bool(dry_run_scenarios)
         self._lock = threading.Lock()
+        self._scenario_lock = threading.Lock()
         self._server: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
+
+        self._scenario_engine: Optional[ScenarioEngine] = None
+        self._scenario_thread: Optional[threading.Thread] = None
+        self._scenario_state: str = "IDLE"
+        self._scenario_file: Optional[str] = None
+        self._scenario_name: Optional[str] = None
+        self._scenario_description: Optional[str] = None
+        self._scenario_seed: Optional[int] = None
+        self._scenario_total_duration_sec: int = 0
+        self._scenario_last_elapsed_sec: int = 0
+        self._scenario_last_error: Optional[str] = None
+        self._scenario_stop_requested: bool = False
+
+    def _resolve_scenario_path(self, scenario_ref: str) -> Path:
+        raw = str(scenario_ref or "").strip()
+        if not raw:
+            raise ValueError("Thiếu tên hoặc đường dẫn file kịch bản ('scenario_file').")
+        base_dir = self.scenarios_dir.resolve()
+        candidate = Path(raw)
+        resolved = candidate.resolve() if candidate.is_absolute() else (base_dir / candidate).resolve()
+        try:
+            resolved.relative_to(base_dir)
+        except ValueError as e:
+            raise ValueError(f"Đường dẫn kịch bản '{raw}' nằm ngoài thư mục cho phép '{base_dir}'.") from e
+        if not resolved.is_file() or resolved.suffix.lower() not in (".yaml", ".yml"):
+            raise FileNotFoundError(f"Không tìm thấy file kịch bản YAML hợp lệ: '{resolved.name}'.")
+        return resolved
+
+    def get_scenario_status(self) -> Dict[str, Any]:
+        """Trả về trạng thái thực tế của ScenarioEngine đang chạy trên Mininet."""
+        with self._scenario_lock:
+            engine = self._scenario_engine
+            thread = self._scenario_thread
+            is_running = bool(
+                self._scenario_state == "RUNNING"
+                and engine is not None
+                and (engine.running or (thread is not None and thread.is_alive()))
+            )
+            elapsed = int(engine.current_second) if (engine is not None and is_running) else int(self._scenario_last_elapsed_sec)
+            return {
+                "running": is_running,
+                "state": self._scenario_state,
+                "scenario_file": self._scenario_file,
+                "scenario_name": self._scenario_name,
+                "description": self._scenario_description,
+                "seed": self._scenario_seed,
+                "elapsed_sec": elapsed,
+                "total_duration_sec": int(self._scenario_total_duration_sec),
+                "last_error": self._scenario_last_error,
+            }
+
+    def stop_scenario(self) -> Dict[str, Any]:
+        """Dừng sạch kịch bản hiện tại, kill iPerf3 và phục hồi toàn bộ link."""
+        with self._scenario_lock:
+            engine = self._scenario_engine
+            thread = self._scenario_thread
+            if engine is not None:
+                self._scenario_stop_requested = True
+                engine.running = False
+                engine._stop_event.set()
+
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=3.0)
+
+        if engine is not None:
+            engine.cleanup(net=self.net)
+
+        with self._scenario_lock:
+            if self._scenario_engine is not None:
+                self._scenario_last_elapsed_sec = int(self._scenario_engine.current_second)
+                if self._scenario_state == "RUNNING":
+                    self._scenario_state = "STOPPED"
+            else:
+                self._scenario_state = "IDLE"
+                self._scenario_last_elapsed_sec = 0
+
+        return self.get_scenario_status()
+
+    def start_scenario(
+        self,
+        scenario_ref: str,
+        seed: Optional[int] = None,
+        time_scale: float = 1.0,
+    ) -> Dict[str, Any]:
+        """Khởi chạy ScenarioEngine nền trên Mininet `net` (tự động dừng sạch kịch bản cũ nếu có)."""
+        resolved_path = self._resolve_scenario_path(scenario_ref)
+        parsed_seed = int(seed) if seed is not None else None
+        engine = ScenarioEngine(
+            scenario_path=str(resolved_path),
+            seed=parsed_seed,
+            dry_run=self.dry_run_scenarios,
+            time_scale=float(time_scale),
+        )
+
+        # Dừng sạch kịch bản đang chạy trước đó (nếu có)
+        self.stop_scenario()
+
+        with self._scenario_lock:
+            self._scenario_engine = engine
+            self._scenario_state = "RUNNING"
+            self._scenario_file = resolved_path.name
+            self._scenario_name = str(engine.name)
+            self._scenario_description = str(engine.description or "")
+            self._scenario_seed = int(engine.seed)
+            self._scenario_total_duration_sec = int(engine.total_duration)
+            self._scenario_last_elapsed_sec = 0
+            self._scenario_last_error = None
+            self._scenario_stop_requested = False
+
+            def _worker() -> None:
+                try:
+                    engine.run(net=self.net, register_signals=False)
+                    with self._scenario_lock:
+                        if self._scenario_engine is engine:
+                            self._scenario_last_elapsed_sec = int(engine.current_second)
+                            if self._scenario_stop_requested:
+                                self._scenario_state = "STOPPED"
+                            else:
+                                self._scenario_state = "COMPLETED"
+                except Exception as exc:
+                    logger.error(
+                        f"[ScalingAgent Scenario ERROR] Lỗi thực thi kịch bản '{resolved_path.name}': {exc}",
+                        exc_info=True,
+                    )
+                    with self._scenario_lock:
+                        if self._scenario_engine is engine:
+                            self._scenario_last_elapsed_sec = int(engine.current_second)
+                            self._scenario_state = "FAILED"
+                            self._scenario_last_error = str(exc)
+
+            worker = threading.Thread(
+                target=_worker,
+                name=f"scenario-runner-{resolved_path.stem}",
+                daemon=True,
+            )
+            self._scenario_thread = worker
+            worker.start()
+
+        return self.get_scenario_status()
 
     def _build_handler(self):
         agent = self
@@ -198,8 +388,22 @@ class MininetScalingAgent:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _read_json_dict(self) -> Optional[Dict[str, Any]]:
+                try:
+                    content_len = int(self.headers.get("Content-Length", "0"))
+                    raw_body = self.rfile.read(content_len) if content_len > 0 else b"{}"
+                    payload = json.loads(raw_body.decode("utf-8"))
+                except (ValueError, UnicodeDecodeError) as e:
+                    self._send_json(400, {"success": False, "error": f"JSON không hợp lệ: {e}"})
+                    return None
+                if not isinstance(payload, dict):
+                    self._send_json(400, {"success": False, "error": "Payload phải là JSON object."})
+                    return None
+                return payload
+
             def do_GET(self) -> None:
-                if self.path.rstrip("/") == "/health":
+                clean_path = self.path.split("?", 1)[0].rstrip("/")
+                if clean_path == "/health":
                     switches = getattr(agent.net, "switches", [])
                     links = getattr(agent.net, "links", [])
                     self._send_json(
@@ -211,39 +415,97 @@ class MininetScalingAgent:
                         },
                     )
                     return
+                if clean_path == "/api/scenarios/status":
+                    self._send_json(200, {"success": True, **agent.get_scenario_status()})
+                    return
                 self._send_json(404, {"success": False, "error": f"Unknown GET endpoint: {self.path}"})
 
             def do_POST(self) -> None:
-                if self.path.rstrip("/") != "/api/links/scale":
-                    self._send_json(404, {"success": False, "error": f"Unknown POST endpoint: {self.path}"})
+                clean_path = self.path.split("?", 1)[0].rstrip("/")
+
+                if clean_path == "/api/links/scale":
+                    payload = self._read_json_dict()
+                    if payload is None:
+                        return
+                    try:
+                        with agent._lock:
+                            applied = apply_links_rate_batch(
+                                agent.net,
+                                payload.get("links", []),
+                                rate_applier=agent.rate_applier,
+                            )
+                        self._send_json(200, {"success": True, "applied": applied})
+                    except (KeyError, ValueError) as e:
+                        logger.error(f"[ScalingAgent] Yêu cầu scale không hợp lệ: {e}")
+                        self._send_json(400, {"success": False, "error": str(e)})
+                    except Exception as e:
+                        logger.error(f"[ScalingAgent] Lỗi thực thi scale liên kết: {e}", exc_info=True)
+                        self._send_json(500, {"success": False, "error": str(e)})
                     return
 
-                try:
-                    content_len = int(self.headers.get("Content-Length", "0"))
-                    raw_body = self.rfile.read(content_len) if content_len > 0 else b"{}"
-                    payload = json.loads(raw_body.decode("utf-8"))
-                except (ValueError, UnicodeDecodeError) as e:
-                    self._send_json(400, {"success": False, "error": f"JSON không hợp lệ: {e}"})
+                if clean_path == "/api/links/status":
+                    payload = self._read_json_dict()
+                    if payload is None:
+                        return
+                    for req_k in ("node1", "node2", "action"):
+                        if req_k not in payload:
+                            self._send_json(400, {"success": False, "error": f"Thiếu trường bắt buộc '{req_k}'."})
+                            return
+                    try:
+                        with agent._lock:
+                            updated = set_link_status(
+                                agent.net,
+                                payload["node1"],
+                                payload["node2"],
+                                payload["action"],
+                            )
+                        self._send_json(200, {"success": True, **updated})
+                    except (KeyError, ValueError) as e:
+                        logger.error(f"[ScalingAgent] Yêu cầu đổi trạng thái link không hợp lệ: {e}")
+                        self._send_json(400, {"success": False, "error": str(e)})
+                    except Exception as e:
+                        logger.error(f"[ScalingAgent] Lỗi đổi trạng thái link: {e}", exc_info=True)
+                        self._send_json(500, {"success": False, "error": str(e)})
                     return
 
-                if not isinstance(payload, dict):
-                    self._send_json(400, {"success": False, "error": "Payload phải là JSON object."})
-                    return
-
-                try:
-                    with agent._lock:
-                        applied = apply_links_rate_batch(
-                            agent.net,
-                            payload.get("links", []),
-                            rate_applier=agent.rate_applier,
+                if clean_path == "/api/scenarios/start":
+                    payload = self._read_json_dict()
+                    if payload is None:
+                        return
+                    scenario_ref = payload.get("scenario_file") or payload.get("scenario_path") or ""
+                    raw_seed = payload.get("seed")
+                    if isinstance(raw_seed, bool):
+                        self._send_json(400, {"success": False, "error": "'seed' không thể là boolean."})
+                        return
+                    raw_scale = payload.get("time_scale", 1.0)
+                    try:
+                        status_data = agent.start_scenario(
+                            scenario_ref=str(scenario_ref),
+                            seed=int(raw_seed) if raw_seed is not None else None,
+                            time_scale=float(raw_scale),
                         )
-                    self._send_json(200, {"success": True, "applied": applied})
-                except (KeyError, ValueError) as e:
-                    logger.error(f"[ScalingAgent] Yêu cầu scale không hợp lệ: {e}")
-                    self._send_json(400, {"success": False, "error": str(e)})
-                except Exception as e:
-                    logger.error(f"[ScalingAgent] Lỗi thực thi scale liên kết: {e}", exc_info=True)
-                    self._send_json(500, {"success": False, "error": str(e)})
+                        self._send_json(200, {"success": True, "status": status_data})
+                    except FileNotFoundError as e:
+                        logger.error(f"[ScalingAgent] Không tìm thấy file kịch bản: {e}")
+                        self._send_json(404, {"success": False, "error": str(e)})
+                    except (KeyError, ValueError, TypeError) as e:
+                        logger.error(f"[ScalingAgent] Tham số khởi chạy kịch bản không hợp lệ: {e}")
+                        self._send_json(400, {"success": False, "error": str(e)})
+                    except Exception as e:
+                        logger.error(f"[ScalingAgent] Lỗi khởi chạy kịch bản: {e}", exc_info=True)
+                        self._send_json(500, {"success": False, "error": str(e)})
+                    return
+
+                if clean_path == "/api/scenarios/stop":
+                    try:
+                        status_data = agent.stop_scenario()
+                        self._send_json(200, {"success": True, "status": status_data})
+                    except Exception as e:
+                        logger.error(f"[ScalingAgent] Lỗi dừng kịch bản: {e}", exc_info=True)
+                        self._send_json(500, {"success": False, "error": str(e)})
+                    return
+
+                self._send_json(404, {"success": False, "error": f"Unknown POST endpoint: {self.path}"})
 
         return _Handler
 
@@ -260,7 +522,12 @@ class MininetScalingAgent:
         return self.host, bound_port
 
     def stop(self) -> None:
-        """Dừng sạch sẽ HTTP control server khi kết thúc Mininet."""
+        """Dừng sạch sẽ kịch bản (nếu có) và đóng HTTP control server khi kết thúc Mininet."""
+        try:
+            self.stop_scenario()
+        except Exception as e:
+            logger.error(f"[ScalingAgent] Lỗi khi dọn dẹp kịch bản lúc stop agent: {e}", exc_info=True)
+
         if self._server is not None:
             try:
                 self._server.shutdown()

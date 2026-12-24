@@ -13,6 +13,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 TOPOLOGY_METADATA_PATH = Path(
     os.getenv("TOPOLOGY_METADATA_PATH", str(BASE_DIR / "backend_ai" / "config" / "topology_metadata.json"))
 )
+SCENARIOS_DIR = Path(
+    os.getenv("SCENARIOS_DIR", str(BASE_DIR / "scenarios"))
+)
 
 # Cấu hình kết nối SDN Controller & Ryu REST API
 CONTROLLER_IP = os.getenv("CONTROLLER_IP", "127.0.0.1")

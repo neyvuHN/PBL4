@@ -7,8 +7,12 @@ import {
   ActiveProbeReport,
   ControlMatchFields,
   ControlResponse,
+  LinkStatusResponse,
   NetworkStatusPayload,
+  PolicyMode,
   PortStatusEvent,
+  ScenarioActionResponse,
+  ScenarioCatalogResponse,
   TopologyData,
 } from '@/types/network';
 import { getPublicApiUrl, getPublicWsUrl } from '@/lib/config';
@@ -17,7 +21,7 @@ export interface ControlPayload {
   action?: 'REROUTE' | 'RESTORE' | 'TOGGLE_SURGE' | 'SET_THRESHOLD';
   target_path_id?: string;
   value?: boolean;
-  mode?: 'AUTO_AI' | 'MANUAL';
+  mode?: PolicyMode;
   surge_threshold_ratio?: number;
   match_fields?: ControlMatchFields | Record<string, unknown>;
 }
@@ -129,6 +133,60 @@ export const networkService = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+  },
+
+  async getScenarios(): Promise<ScenarioCatalogResponse> {
+    const apiBaseUrl = getPublicApiUrl();
+    return fetchJsonStrict<ScenarioCatalogResponse>(
+      `${apiBaseUrl}/api/network/scenarios`,
+      'Failed to fetch scenarios'
+    );
+  },
+
+  async runScenario(scenarioFile: string, seed?: number): Promise<ScenarioActionResponse> {
+    const apiBaseUrl = getPublicApiUrl();
+    return fetchJsonStrict<ScenarioActionResponse>(
+      `${apiBaseUrl}/api/network/scenarios/run`,
+      'Failed to start scenario',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scenario_file: scenarioFile,
+          ...(seed !== undefined ? { seed } : {}),
+        }),
+      }
+    );
+  },
+
+  async stopScenario(): Promise<ScenarioActionResponse> {
+    const apiBaseUrl = getPublicApiUrl();
+    return fetchJsonStrict<ScenarioActionResponse>(
+      `${apiBaseUrl}/api/network/scenarios/stop`,
+      'Failed to stop scenario',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      }
+    );
+  },
+
+  async setLinkStatus(
+    node1: string,
+    node2: string,
+    action: 'down' | 'up'
+  ): Promise<LinkStatusResponse> {
+    const apiBaseUrl = getPublicApiUrl();
+    return fetchJsonStrict<LinkStatusResponse>(
+      `${apiBaseUrl}/api/network/links/status`,
+      'Failed to update physical link status',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ node1, node2, action }),
+      }
+    );
   },
 
   connectTelemetrySocket(callbacks: TelemetrySocketCallbacks): { close: () => void } {

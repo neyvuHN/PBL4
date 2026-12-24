@@ -1,12 +1,14 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AUTO_AI_LOCKOUT_PROMPT,
   AiTrafficControlView,
   flowToMatchFields,
 } from '@/components/control/AiTrafficControlView';
-import { NetworkStatusPayload, TopologyData } from '@/types/network';
+import { ScenarioFaultLabPanel } from '@/components/control/ScenarioFaultLabPanel';
+import { networkService } from '@/services/networkService';
+import { NetworkStatusPayload, ScenarioCatalogResponse, TopologyData } from '@/types/network';
 
 vi.mock('react-chartjs-2', () => ({
   Line: () => React.createElement('div', { 'data-testid': 'mock-chartjs-line' }),
@@ -249,5 +251,196 @@ describe('AiTrafficControlView (T021)', () => {
       eth_src: '00:00:00:00:05:10',
       eth_dst: '00:00:00:00:04:11',
     });
+  });
+
+  it('renders separated Case 0/1/2/3/MANUAL buttons, emits exact modes, and locks out manual steer in AUTO_AI_STEER & AUTO_AI_SCALE', () => {
+    const onSetMode = vi.fn().mockResolvedValue(undefined);
+    const baseProps = {
+      connectionState: 'LIVE_IDLE' as const,
+      chartHistory: [],
+      theme: 'dark' as const,
+      isMutating: false,
+      controlError: null,
+      onSetMode,
+      onReroute: vi.fn(),
+      onRestore: vi.fn(),
+    };
+
+    const { rerender } = render(
+      React.createElement(AiTrafficControlView, {
+        ...baseProps,
+        status: buildStatus({ mode: 'AUTO_AI_STEER' }),
+      })
+    );
+
+    expect(screen.getByText(AUTO_AI_LOCKOUT_PROMPT)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /REROUTE/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /RESTORE/i })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Case 0 · OSPF' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Case 1 · Reactive' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Case 2 · AI Steer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Case 3 · AI + Scale' }));
+    fireEvent.click(screen.getByRole('button', { name: 'MANUAL' }));
+
+    expect(onSetMode.mock.calls.map((c) => c[0])).toEqual([
+      'BASELINE_0',
+      'BASELINE_1',
+      'AUTO_AI_STEER',
+      'AUTO_AI_SCALE',
+      'MANUAL',
+    ]);
+
+    rerender(
+      React.createElement(AiTrafficControlView, {
+        ...baseProps,
+        status: buildStatus({ mode: 'AUTO_AI_SCALE' }),
+      })
+    );
+    expect(screen.getByText(AUTO_AI_LOCKOUT_PROMPT)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /REROUTE/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Case 3 · AI + Scale' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
+});
+
+describe('ScenarioFaultLabPanel', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const sampleCatalog: ScenarioCatalogResponse = {
+    scenarios: [
+      {
+        scenario_file: 'scenario_1_normal_traffic.yaml',
+        scenario_name: 'scenario_1_normal_traffic',
+        description: 'Normal enterprise workload',
+        seed: 42,
+        total_duration_sec: 120,
+        events_count: 2,
+      },
+      {
+        scenario_file: 'scenario_4_link_failure.yaml',
+        scenario_name: 'scenario_4_link_failure',
+        description: 'Physical fiber cut & recovery',
+        seed: 100,
+        total_duration_sec: 120,
+        events_count: 2,
+      },
+    ],
+    runtime_status: {
+      running: false,
+      state: 'IDLE',
+      scenario_file: null,
+      scenario_name: null,
+      description: null,
+      seed: null,
+      elapsed_sec: 0,
+      total_duration_sec: 0,
+      last_error: null,
+    },
+    runner_connected: true,
+    runner_error: null,
+  };
+
+  const sampleTopology: TopologyData = {
+    timestamp: 1000,
+    is_live_connected: true,
+    is_stale: false,
+    zones: [],
+    warnings: [],
+    nodes: [],
+    links: [
+      {
+        id: 'leafA-spineB',
+        source: 'leafA',
+        target: 'spineB',
+        capacity: '100M',
+        delay: '5ms',
+        current_traffic_mbps: 10,
+        is_congested: false,
+        is_bidirectional: true,
+        discovery_status: 'DISCOVERED',
+        is_unconfigured: false,
+      },
+    ],
+    active_flow_paths: [],
+  };
+
+  it('runs selected scenario with optional seed and injects link DOWN/UP on discovered links', async () => {
+    vi.spyOn(networkService, 'getScenarios').mockResolvedValue(sampleCatalog);
+    const runSpy = vi.spyOn(networkService, 'runScenario').mockResolvedValue({
+      success: true,
+      status: {
+        running: true,
+        state: 'RUNNING',
+        scenario_file: 'scenario_4_link_failure.yaml',
+        scenario_name: 'scenario_4_link_failure',
+        description: 'Physical fiber cut & recovery',
+        seed: 777,
+        elapsed_sec: 12,
+        total_duration_sec: 120,
+        last_error: null,
+      },
+    });
+    const linkSpy = vi.spyOn(networkService, 'setLinkStatus').mockResolvedValue({
+      success: true,
+      node1: 'leafA',
+      node2: 'spineB',
+      action: 'down',
+    });
+
+    render(
+      React.createElement(ScenarioFaultLabPanel, {
+        connectionState: 'LIVE_ACTIVE',
+        topology: sampleTopology,
+        initialCatalog: sampleCatalog,
+      })
+    );
+
+    const scenarioSelect = screen.getByLabelText('Select Scenario') as HTMLSelectElement;
+    fireEvent.change(scenarioSelect, { target: { value: 'scenario_4_link_failure.yaml' } });
+    fireEvent.change(screen.getByLabelText('Scenario Seed Override'), {
+      target: { value: '777' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Run Scenario/i }));
+
+    await waitFor(() => {
+      expect(runSpy).toHaveBeenCalledWith('scenario_4_link_failure.yaml', 777);
+    });
+
+    expect(screen.getByLabelText('Select Physical Link')).toHaveTextContent(/leafA ↔ spineB/);
+    fireEvent.click(screen.getByRole('button', { name: 'Set DOWN' }));
+
+    await waitFor(() => {
+      expect(linkSpy).toHaveBeenCalledWith('leafA', 'spineB', 'down');
+    });
+  });
+
+  it('shows Mininet Runner Offline status and disables execution buttons when make topo is not running', async () => {
+    const offlineCatalog: ScenarioCatalogResponse = {
+      ...sampleCatalog,
+      runtime_status: null,
+      runner_connected: false,
+      runner_error: 'Connection refused http://127.0.0.1:8090',
+    };
+    vi.spyOn(networkService, 'getScenarios').mockResolvedValue(offlineCatalog);
+
+    render(
+      React.createElement(ScenarioFaultLabPanel, {
+        connectionState: 'LIVE_IDLE',
+        topology: sampleTopology,
+        initialCatalog: offlineCatalog,
+      })
+    );
+
+    expect(screen.getByText('Mininet Runner Offline')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Run Scenario/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Stop & Clean/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Set DOWN' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Set UP' })).toBeDisabled();
   });
 });

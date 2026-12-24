@@ -52,6 +52,44 @@ class HttpMininetScalingExecutor(BandwidthScalingExecutor):
             # Tránh proxy hệ thống chặn truy cập trực tiếp loopback/VPC runner (Direct IP access)
             self.session.trust_env = False
 
+    def _request_json(
+        self,
+        method: str,
+        path: str,
+        payload: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[bool, Optional[Dict[str, Any]], Optional[str], int]:
+        """Thực thi HTTP request tới MininetScalingAgent, chuẩn hóa lỗi kết nối (503) và từ chối (4xx/5xx)."""
+        url = f"{self.control_url}{path}"
+        try:
+            if method == "GET":
+                resp = self.session.get(url, timeout=self.timeout_sec)
+            else:
+                resp = self.session.post(url, json=payload if payload is not None else {}, timeout=self.timeout_sec)
+        except requests.RequestException as e:
+            err_msg = f"Không thể kết nối Mininet Scaling Agent tại '{url}': {e}"
+            logger.error(f"[ScalingExecutor ERROR] {err_msg}")
+            return False, None, err_msg, 503
+
+        try:
+            body = resp.json()
+        except ValueError as e:
+            err_msg = f"Phản hồi từ '{url}' (HTTP {resp.status_code}) không phải JSON hợp lệ: {e}"
+            logger.error(f"[ScalingExecutor ERROR] {err_msg}")
+            return False, None, err_msg, 502
+
+        if not isinstance(body, dict):
+            err_msg = f"Phản hồi JSON từ '{url}' không phải object."
+            logger.error(f"[ScalingExecutor ERROR] {err_msg}")
+            return False, None, err_msg, 502
+
+        if resp.status_code != 200 or not body.get("success", False):
+            detail = body.get("error") or str(body)
+            err_msg = f"Mininet Scaling Agent từ chối lệnh (HTTP {resp.status_code}): {detail}"
+            logger.error(f"[ScalingExecutor ERROR] {err_msg}")
+            return False, body, err_msg, int(resp.status_code)
+
+        return True, body, None, 200
+
     def apply_link_rates(
         self,
         links: List[Dict[str, Any]],
@@ -62,26 +100,37 @@ class HttpMininetScalingExecutor(BandwidthScalingExecutor):
             logger.error(err_msg)
             return False, err_msg
 
-        url = f"{self.control_url}/api/links/scale"
-        payload = {"links": links, "reason": reason}
-        try:
-            resp = self.session.post(url, json=payload, timeout=self.timeout_sec)
-        except requests.RequestException as e:
-            err_msg = f"Không thể kết nối Mininet Scaling Agent tại '{url}': {e}"
-            logger.error(f"[ScalingExecutor ERROR] {err_msg}")
-            return False, err_msg
+        ok, _, err_msg, _ = self._request_json(
+            "POST",
+            "/api/links/scale",
+            {"links": links, "reason": reason},
+        )
+        return ok, err_msg
 
-        try:
-            body = resp.json()
-        except ValueError as e:
-            err_msg = f"Phản hồi từ '{url}' (HTTP {resp.status_code}) không phải JSON hợp lệ: {e}"
-            logger.error(f"[ScalingExecutor ERROR] {err_msg}")
-            return False, err_msg
+    def set_link_status(
+        self,
+        node1: str,
+        node2: str,
+        action: str,
+    ) -> Tuple[bool, Optional[Dict[str, Any]], Optional[str], int]:
+        return self._request_json(
+            "POST",
+            "/api/links/status",
+            {"node1": node1, "node2": node2, "action": action},
+        )
 
-        if resp.status_code != 200 or not isinstance(body, dict) or not body.get("success"):
-            detail = body.get("error") if isinstance(body, dict) else str(body)
-            err_msg = f"Mininet Scaling Agent từ chối lệnh (HTTP {resp.status_code}): {detail}"
-            logger.error(f"[ScalingExecutor ERROR] {err_msg}")
-            return False, err_msg
+    def get_scenario_status(self) -> Tuple[bool, Optional[Dict[str, Any]], Optional[str], int]:
+        return self._request_json("GET", "/api/scenarios/status")
 
-        return True, None
+    def start_scenario(
+        self,
+        scenario_file: str,
+        seed: Optional[int] = None,
+    ) -> Tuple[bool, Optional[Dict[str, Any]], Optional[str], int]:
+        payload: Dict[str, Any] = {"scenario_file": scenario_file}
+        if seed is not None:
+            payload["seed"] = int(seed)
+        return self._request_json("POST", "/api/scenarios/start", payload)
+
+    def stop_scenario(self) -> Tuple[bool, Optional[Dict[str, Any]], Optional[str], int]:
+        return self._request_json("POST", "/api/scenarios/stop", {})

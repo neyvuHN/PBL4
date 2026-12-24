@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch, MagicMock
 from backend_ai.decision.policy import AutonomousPolicyEngine, get_policy_engine, policy_engine
 from backend_ai.schemas import ControlRequest, NetworkStatusResponse, PathInfo
-from backend_ai.api.routes import get_network_status, control_network, receive_telemetry, system_state
+from backend_ai.api.routes import get_network_status, control_network, receive_telemetry, on_telemetry_cycle, system_state
 from backend_ai.schemas import TelemetryData
 
 
@@ -563,7 +563,10 @@ class TestApiRoutesIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(system_state["routing_state"], "STEERED")
         mock_steer.assert_called_once()
         self.assertEqual(mock_steer.call_args[0][0], "17")
-        self.assertEqual(mock_steer.call_args[1]["match_fields"], explicit_match)
+        self.assertEqual(
+            mock_steer.call_args[1]["match_fields"],
+            {**explicit_match, "eth_type": 0x0800},
+        )
 
     @patch("backend_ai.api.routes.apply_path_steering")
     async def test_02b_control_network_reroute_from_top_flows(self, mock_steer):
@@ -602,6 +605,109 @@ class TestApiRoutesIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(res["success"])
         self.assertEqual(system_state["routing_state"], "DEFAULT")
         mock_steer.assert_called_once()
+
+
+class TestCase2VsCase3Orchestration(unittest.IsolatedAsyncioTestCase):
+    """Kiểm chứng tách biệt Case 0 / Case 1 / Case 2 (AUTO_AI_STEER) / Case 3 (AUTO_AI_SCALE)."""
+
+    def setUp(self):
+        self._orig_mode = system_state.get("mode", "MANUAL")
+        system_state["active_path_id"] = "16"
+        system_state["routing_state"] = "DEFAULT"
+        system_state["current_bandwidth"] = 25.0
+        system_state["predicted_bandwidth"] = 25.0
+        system_state["top_flows"] = []
+
+    def tearDown(self):
+        system_state["mode"] = self._orig_mode
+
+    @patch("backend_ai.api.routes.policy_engine")
+    @patch("backend_ai.api.routes.topology_service")
+    @patch("backend_ai.api.routes.predictor_instance")
+    async def test_case2_auto_ai_steer_uses_gru_and_skips_scaling(self, mock_pred, mock_topo, mock_policy):
+        system_state["mode"] = "AUTO_AI_STEER"
+        mock_pred.predict.return_value = 46.5
+        mock_topo.discover_transit_paths.return_value = {
+            "sorted_paths": [{"path_id": "16", "capacity_mbps": 50.0, "base_delay_ms": 10.0}],
+            "default_path_id": "16",
+        }
+        mock_policy.evaluate.return_value = ("HOLD", {"max_bw_mbps": 46.5})
+
+        await on_telemetry_cycle({"current_bandwidth": 25.0})
+
+        mock_policy.pause_scaling_non_auto.assert_called_once()
+        mock_policy.evaluate_scaling.assert_not_called()
+        mock_policy.evaluate.assert_called_once()
+        self.assertEqual(mock_policy.evaluate.call_args.kwargs["current_bw"], 25.0)
+        self.assertEqual(mock_policy.evaluate.call_args.kwargs["predicted_bw"], 46.5)
+
+    @patch("backend_ai.api.routes.policy_engine")
+    @patch("backend_ai.api.routes.topology_service")
+    @patch("backend_ai.api.routes.predictor_instance")
+    async def test_case3_auto_ai_scale_invokes_scaling_with_gru_forecast(self, mock_pred, mock_topo, mock_policy):
+        system_state["mode"] = "AUTO_AI_SCALE"
+        mock_pred.predict.return_value = 48.0
+        mock_topo.discover_transit_paths.return_value = {
+            "sorted_paths": [{"path_id": "16", "capacity_mbps": 50.0, "base_delay_ms": 10.0}],
+            "default_path_id": "16",
+        }
+        mock_topo.get_path_constituent_links.return_value = []
+        mock_policy.evaluate_scaling.return_value = ("HOLD", {})
+        mock_policy.evaluate.return_value = ("HOLD", {})
+
+        await on_telemetry_cycle({"current_bandwidth": 25.0})
+
+        mock_policy.pause_scaling_non_auto.assert_not_called()
+        mock_policy.evaluate_scaling.assert_called_once()
+        self.assertEqual(mock_policy.evaluate_scaling.call_args.kwargs["predicted_bw"], 48.0)
+        mock_policy.evaluate.assert_called_once()
+        self.assertEqual(mock_policy.evaluate.call_args.kwargs["predicted_bw"], 48.0)
+
+    @patch("backend_ai.api.routes.policy_engine")
+    @patch("backend_ai.api.routes.topology_service")
+    @patch("backend_ai.api.routes.predictor_instance")
+    async def test_case1_baseline1_ignores_gru_forecast_and_skips_scaling(self, mock_pred, mock_topo, mock_policy):
+        system_state["mode"] = "BASELINE_1"
+        system_state["current_bandwidth"] = 22.0
+        mock_pred.predict.return_value = 49.0
+        mock_topo.discover_transit_paths.return_value = {
+            "sorted_paths": [{"path_id": "16", "capacity_mbps": 50.0, "base_delay_ms": 10.0}],
+            "default_path_id": "16",
+        }
+        mock_policy.evaluate.return_value = ("HOLD", {})
+
+        await on_telemetry_cycle({"current_bandwidth": 22.0})
+
+        mock_policy.pause_scaling_non_auto.assert_called_once()
+        mock_policy.evaluate_scaling.assert_not_called()
+        mock_policy.evaluate.assert_called_once()
+        self.assertEqual(mock_policy.evaluate.call_args.kwargs["predicted_bw"], 22.0)
+
+    @patch("backend_ai.api.routes.policy_engine")
+    @patch("backend_ai.api.routes.predictor_instance")
+    async def test_case0_baseline0_disables_scaling_and_steering(self, mock_pred, mock_policy):
+        system_state["mode"] = "BASELINE_0"
+        mock_pred.predict.return_value = 49.0
+
+        await on_telemetry_cycle({"current_bandwidth": 22.0})
+
+        mock_policy.pause_scaling_non_auto.assert_called_once()
+        mock_policy.evaluate_scaling.assert_not_called()
+        mock_policy.evaluate.assert_not_called()
+
+    async def test_control_network_mode_validation(self):
+        from fastapi import HTTPException
+        res_steer = await control_network(ControlRequest(action="SET_MODE", mode="AUTO_AI_STEER"))
+        self.assertTrue(res_steer["success"])
+        self.assertEqual(system_state["mode"], "AUTO_AI_STEER")
+
+        res_scale = await control_network(ControlRequest(action="SET_MODE", mode="AUTO_AI_SCALE"))
+        self.assertTrue(res_scale["success"])
+        self.assertEqual(system_state["mode"], "AUTO_AI_SCALE")
+
+        with self.assertRaises(HTTPException) as ctx:
+            await control_network(ControlRequest(action="SET_MODE", mode="UNKNOWN_MODE"))
+        self.assertEqual(ctx.exception.status_code, 400)
 
 
 if __name__ == "__main__":

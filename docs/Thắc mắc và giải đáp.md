@@ -629,3 +629,33 @@ Việc giữ lại hai nhãn `"type": "firewall"` và `"type": "lb"` cho các sw
 3. **Hướng tối ưu nếu muốn giảm trễ hiển thị trong tương lai (tùy chọn, không bắt buộc cho đồ án):**
    * Có thể nâng cấp đẩy cập nhật `topology` trực tiếp qua WebSocket (thay cho chu kỳ poll HTTP `2.0s` hiện tại) để giảm độ trễ từ lúc switch có số liệu tới lúc trình duyệt vẽ lại; tuy nhiên độ lệch pha nhỏ (~`≤ 1s`) giữa các switch tại giây đầu tiên do cơ chế `OFPPortStatsReply` bất đồng bộ vẫn là đặc tính vật lý bình thường.
 
+---
+
+## CÂU HỎI: TRONG CASE 2 (`AUTO_AI_STEER`), AI (GRU) ĐÓNG GÓP GÌ VÀO CÔNG THỨC REROUTE HAY CHỈ DÙNG THUẬT TOÁN TÍNH COST?
+
+> **Thắc mắc:** Case 2 chỉ dùng thuật toán tính cost để reroute thôi đúng không? Vậy mô hình AI (GRU) để làm gì, có đóng góp gì vào công thức reroute đâu?
+
+### TRẢ LỜI: **AI (PYTORCH GRU) ĐÓNG GÓP TRỰC TIẾP VÀO CẢ THỜI ĐIỂM KÍCH HOẠT LẪN CÔNG THỨC `Cost(p)`**
+
+Mô hình **PyTorch GRU** không hề đứng ngoài trang trí mà tham gia trực tiếp ở **2 điểm cốt lõi** trong `backend_ai/decision/policy.py` và `backend_ai/api/routes.py`:
+
+1. **Đầu vào chung `max_bw = max(current_bw, predicted_bw)` (`backend_ai/decision/policy.py`):**
+   * Mỗi chu kỳ trong `on_telemetry_cycle` (`backend_ai/api/routes.py`), GRU dự báo băng thông tương lai `predicted` ($T+5\text{s}$).
+   * Ở **Case 1 (`BASELINE_1`)**: Hệ thống ép `eval_predicted = curr_bw`, nên `max_bw = current_bw` (chỉ bẻ tuyến *bị động / Reactive* sau khi lưu lượng thực tế đã chạm ngưỡng).
+   * Ở **Case 2 (`AUTO_AI_STEER`)**: Hệ thống truyền `eval_predicted = predicted` (giá trị GRU dự báo).
+     * **Kích hoạt `REROUTE` sớm (Proactive):** Điều kiện kích hoạt là `max_bw >= surge_trigger_bw`. Nếu `current_bw` hiện tại chưa tới ngưỡng nhưng GRU dự báo 5 giây nữa sẽ vọt ngưỡng (`predicted_bw >= surge_trigger_bw`), hệ thống **bẻ tuyến trước khi nghẽn xảy ra**.
+     * **Chống quay về sớm khi `RESTORE`:** Điều kiện khôi phục là `max_bw < restore_trigger_bw`, đòi hỏi **cả** `current_bw` lẫn `predicted_bw` đều hạ nhiệt. Nếu lưu lượng thực vừa tụt thoáng qua nhưng GRU dự báo tải sắp bật tăng trở lại, hệ thống giữ nguyên tuyến dự phòng để tránh *route flapping*.
+
+2. **Đóng góp trực tiếp vào thành phần tải $U_p$ trong công thức `Cost(p)`:**
+   * Công thức hàm chi phí đa mục tiêu tại `backend_ai/decision/cost_math.py`:
+     $$\text{Cost}(p) = \alpha \cdot U_p + \beta \cdot D_p + \gamma \cdot L_p$$
+     trong đó $U_p = \max(0,\; \text{traffic\_demand\_mbps} / \text{capacity}_p)$ (`calculate_path_cost` trong `backend_ai/decision/policy.py`).
+   * Khi chấm điểm toàn bộ các tuyến ứng viên để chọn tuyến `REROUTE` tối ưu, hệ thống gọi:
+     `self.calculate_path_cost(cand, max_bw, live_metrics)`
+   * Như vậy, **chính `max_bw` (có sự tham gia của GRU `predicted_bw`) là `traffic_demand_mbps` nằm ngay trên tử số của $U_p$** khi xếp hạng các tuyến ứng viên (kết hợp cùng độ trễ chuẩn hóa $D_p$ và tỷ lệ mất gói $L_p$ đo được).
+
+3. **Điểm khác nhau duy nhất giữa Case 2 và Case 3:**
+   * **Case 2 (`AUTO_AI_STEER`)**: Dùng **GRU + `Cost(p)`** để **chỉ bẻ tuyến (`REROUTE`/`RESTORE`)**, **tắt** Dynamic Bandwidth Scaling (`pause_scaling_non_auto()`).
+   * **Case 3 (`AUTO_AI_SCALE` / `AUTO_AI`)**: Dùng **GRU + bật Dynamic Bandwidth Scaling** (`evaluate_scaling` dùng `predicted_bw` để mở rộng băng thông tuyến gốc trước khi fallback sang `REROUTE` nếu vẫn vượt ngưỡng).
+
+

@@ -25,7 +25,7 @@ class ControlRequest(BaseModel):
     action: Optional[str] = Field(None, description="Tên hành động (REROUTE / RESTORE / TOGGLE_SURGE / SET_THRESHOLD)")
     target_path_id: Optional[str] = Field(None, description="ID tuyến đích muốn bẻ sang (vd: '15', '17', 's102')")
     value: Optional[bool] = Field(None, description="Giá trị bật/tắt (true/false)")
-    mode: Optional[str] = Field(None, description="Chế độ vận hành (AUTO_AI / MANUAL / BASELINE_0 / BASELINE_1)")
+    mode: Optional[str] = Field(None, description="Chế độ vận hành (MANUAL / BASELINE_0 / BASELINE_1 / AUTO_AI_STEER / AUTO_AI_SCALE / AUTO_AI)")
     policy: Optional[str] = Field(None, description="Chính sách điều phối")
     surge_threshold_ratio: Optional[float] = Field(None, description="Tỷ lệ ngưỡng kích hoạt bẻ tuyến (0.1 - 1.0)")
     match_fields: Optional[Dict[str, Any]] = Field(None, description="5-tuple match fields tường minh cho nắn tuyến (Principle XI.3)")
@@ -210,3 +210,47 @@ class ActiveProbeReport(BaseModel):
     timestamp: float
     total_probed_links: int
     links: Dict[str, LinkProbeMetric]
+
+
+class ScenarioMetadata(BaseModel):
+    """Thông tin kịch bản YAML được quét động từ thư mục scenarios/."""
+    scenario_file: str
+    scenario_name: str
+    description: str
+    seed: Optional[int] = None
+    total_duration_sec: int
+    events_count: int
+
+
+class ScenarioRuntimeStatus(BaseModel):
+    """Trạng thái thực thi trực tiếp từ ScenarioEngine trên Mininet."""
+    running: bool
+    state: str
+    scenario_file: Optional[str] = None
+    scenario_name: Optional[str] = None
+    description: Optional[str] = None
+    seed: Optional[int] = None
+    elapsed_sec: int = 0
+    total_duration_sec: int = 0
+    last_error: Optional[str] = None
+
+
+class ScenarioCatalogResponse(BaseModel):
+    """Danh sách kịch bản và trạng thái kết nối Mininet Runner."""
+    scenarios: List[ScenarioMetadata]
+    runtime_status: Optional[ScenarioRuntimeStatus] = None
+    runner_connected: bool
+    runner_error: Optional[str] = None
+
+
+class ScenarioRunRequest(BaseModel):
+    """Yêu cầu chạy một kịch bản YAML trên Mininet."""
+    scenario_file: str = Field(..., description="Tên file YAML trong thư mục scenarios/")
+    seed: Optional[int] = Field(None, description="Ghi đè random seed (tùy chọn)")
+
+
+class LinkStatusControlRequest(BaseModel):
+    """Yêu cầu ngắt hoặc nối lại liên kết vật lý trên Mininet."""
+    node1: str = Field(..., description="ID node đầu mút 1 (vd: 's12')")
+    node2: str = Field(..., description="ID node đầu mút 2 (vd: 's16')")
+    action: str = Field(..., description="Trạng thái mong muốn: 'down' hoặc 'up'")

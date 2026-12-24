@@ -167,7 +167,13 @@ export interface TopologyData {
   active_flow_paths: ActiveFlowPath[];
 }
 
-export type PolicyMode = 'AUTO_AI' | 'MANUAL';
+export type PolicyMode =
+  | 'MANUAL'
+  | 'BASELINE_0'
+  | 'BASELINE_1'
+  | 'AUTO_AI_STEER'
+  | 'AUTO_AI_SCALE'
+  | 'AUTO_AI';
 export type RoutingAction = 'REROUTE' | 'RESTORE' | 'SET_THRESHOLD';
 
 export type OperationalConnectionState =
@@ -261,4 +267,44 @@ export interface TopologyLayoutExportBundle {
     zoneCustomizations: ZoneCustomizationMap;
   };
   savedVersions: SavedLayoutVersion[];
+}
+
+export interface ScenarioMetadata {
+  scenario_file: string;
+  scenario_name: string;
+  description: string;
+  seed: number | null;
+  total_duration_sec: number;
+  events_count: number;
+}
+
+export interface ScenarioRuntimeStatus {
+  running: boolean;
+  state: 'IDLE' | 'RUNNING' | 'COMPLETED' | 'STOPPED' | 'FAILED' | string;
+  scenario_file: string | null;
+  scenario_name: string | null;
+  description: string | null;
+  seed: number | null;
+  elapsed_sec: number;
+  total_duration_sec: number;
+  last_error: string | null;
+}
+
+export interface ScenarioCatalogResponse {
+  scenarios: ScenarioMetadata[];
+  runtime_status: ScenarioRuntimeStatus | null;
+  runner_connected: boolean;
+  runner_error: string | null;
+}
+
+export interface ScenarioActionResponse {
+  success: boolean;
+  status: ScenarioRuntimeStatus;
+}
+
+export interface LinkStatusResponse {
+  success: boolean;
+  node1: string;
+  node2: string;
+  action: 'down' | 'up';
 }

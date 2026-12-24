@@ -13,15 +13,19 @@ import {
 import { buildMatchFieldsFrom5Tuple } from '@/hooks/useNocTelemetry';
 import {
   ChartSeriesPoint,
+  EventCategory,
+  EventSource,
   NetworkStatusPayload,
   OperationalConnectionState,
   PolicyMode,
+  ScenarioCatalogResponse,
   ThemeMode,
   TopFlowInfo,
   TopologyData,
   TopologyNode,
 } from '@/types/network';
 import { TrafficChart } from '@/components/common/TrafficChart';
+import { ScenarioFaultLabPanel } from '@/components/control/ScenarioFaultLabPanel';
 
 export const AUTO_AI_LOCKOUT_PROMPT = 'Switch to MANUAL mode to perform manual steering.';
 
@@ -123,7 +127,53 @@ interface AiTrafficControlViewProps {
   onSetMode: (mode: PolicyMode) => Promise<void>;
   onReroute: (targetPathId: string, matchFields?: Record<string, unknown>) => Promise<void>;
   onRestore: () => Promise<void>;
+  onRefreshTelemetry?: () => Promise<void>;
+  onAppendLog?: (
+    category: EventCategory,
+    source: EventSource,
+    title: string,
+    details: string
+  ) => void;
+  initialScenarioCatalog?: ScenarioCatalogResponse | null;
 }
+
+const ORCHESTRATION_MODE_OPTIONS: ReadonlyArray<{
+  value: PolicyMode;
+  label: string;
+  detail: string;
+  activeClass: string;
+}> = [
+  {
+    value: 'BASELINE_0',
+    label: 'Case 0 · OSPF',
+    detail: 'Static Dijkstra only (No reroute, no scaling)',
+    activeClass: 'bg-slate-600 text-white border-slate-500',
+  },
+  {
+    value: 'BASELINE_1',
+    label: 'Case 1 · Reactive',
+    detail: 'Reactive Cost(p) reroute on current_bw (No GRU, no scaling)',
+    activeClass: 'bg-cyan-600 text-white border-cyan-500',
+  },
+  {
+    value: 'AUTO_AI_STEER',
+    label: 'Case 2 · AI Steer',
+    detail: 'Proactive GRU (T+5s) + Cost(p) reroute (Dynamic Scaling OFF)',
+    activeClass: 'bg-purple-600 text-white border-purple-500',
+  },
+  {
+    value: 'AUTO_AI_SCALE',
+    label: 'Case 3 · AI + Scale',
+    detail: 'Proactive GRU (T+5s) + Cost(p) reroute + Dynamic Bandwidth Scaling ON',
+    activeClass: 'bg-emerald-600 text-white border-emerald-500',
+  },
+  {
+    value: 'MANUAL',
+    label: 'MANUAL',
+    detail: 'Operator manual REROUTE / RESTORE by 5-tuple flow',
+    activeClass: 'bg-blue-600 text-white border-blue-500',
+  },
+];
 
 export function AiTrafficControlView({
   status,
@@ -136,13 +186,22 @@ export function AiTrafficControlView({
   onSetMode,
   onReroute,
   onRestore,
+  onRefreshTelemetry,
+  onAppendLog,
+  initialScenarioCatalog = null,
 }: AiTrafficControlViewProps) {
   const isDisconnected =
     connectionState === 'BACKEND_CONFIG_ERROR' ||
     connectionState === 'BACKEND_OFFLINE' ||
     !status;
 
-  const isAutoAi = status?.mode === 'AUTO_AI';
+  const isManualLockout = !isDisconnected && status.mode !== 'MANUAL';
+  const activeModeOption =
+    ORCHESTRATION_MODE_OPTIONS.find(
+      (opt) =>
+        opt.value === status?.mode ||
+        (opt.value === 'AUTO_AI_SCALE' && status?.mode === 'AUTO_AI')
+    ) ?? null;
   const availablePaths = status?.available_paths ?? [];
   const topFlows = status?.top_flows ?? [];
   const activeFlowPaths = topology?.active_flow_paths ?? [];
@@ -215,12 +274,12 @@ export function AiTrafficControlView({
     }
   };
 
-  const manualDisabled = isDisconnected || isAutoAi || isMutating;
+  const manualDisabled = isDisconnected || isManualLockout || isMutating;
 
   return (
     <div className="flex flex-col gap-5">
-      {/* AI Readiness & Mode Bar */}
-      <div className="noc-panel rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* AI Readiness & Strategy Mode Bar (Case 0 / Case 1 / Case 2 / Case 3 / MANUAL) */}
+      <div className="noc-panel rounded-2xl p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl bg-purple-500/15 border border-purple-500/40 flex items-center justify-center shrink-0">
             <Bot className="w-5 h-5 text-purple-400" />
@@ -236,39 +295,43 @@ export function AiTrafficControlView({
                   ? `PyTorch GRU Active · Forecast ${status.predicted_bandwidth.toFixed(2)} Mbps vs Threshold ${status.surge_threshold_mbps.toFixed(1)} Mbps`
                   : `Heuristic Predictor Active (No AI checkpoint) · Threshold ${status.surge_threshold_mbps.toFixed(1)} Mbps`}
             </p>
+            {activeModeOption && (
+              <p className="text-[11px] font-medium text-noc-secondary mt-1">
+                Active Strategy: <span className="font-mono font-bold">{activeModeOption.label}</span> —{' '}
+                {activeModeOption.detail}
+              </p>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={isDisconnected || isMutating}
-            onClick={() => void onSetMode('AUTO_AI')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${
-              status?.mode === 'AUTO_AI'
-                ? 'bg-purple-600 text-white border-purple-500'
-                : 'noc-card text-noc-secondary hover:text-noc-text border-noc-border disabled:opacity-50'
-            }`}
-          >
-            AUTO_AI
-          </button>
-          <button
-            type="button"
-            disabled={isDisconnected || isMutating}
-            onClick={() => void onSetMode('MANUAL')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${
-              status?.mode === 'MANUAL'
-                ? 'bg-blue-600 text-white border-blue-500'
-                : 'noc-card text-noc-secondary hover:text-noc-text border-noc-border disabled:opacity-50'
-            }`}
-          >
-            MANUAL
-          </button>
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Orchestration Strategy Mode">
+          {ORCHESTRATION_MODE_OPTIONS.map((opt) => {
+            const isSelected =
+              status?.mode === opt.value ||
+              (opt.value === 'AUTO_AI_SCALE' && status?.mode === 'AUTO_AI');
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={isSelected}
+                disabled={isDisconnected || isMutating}
+                onClick={() => void onSetMode(opt.value)}
+                title={opt.detail}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                  isSelected
+                    ? opt.activeClass
+                    : 'noc-card text-noc-secondary hover:text-noc-text border-noc-border disabled:opacity-50'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* AUTO_AI Lockout Prompt (FR-010 / Option C) */}
-      {isAutoAi && (
+      {/* Autonomous Lockout Prompt (FR-010 / Option C) */}
+      {isManualLockout && (
         <div
           role="status"
           className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex items-center gap-2.5 text-xs font-medium text-amber-300"
@@ -277,6 +340,15 @@ export function AiTrafficControlView({
           <span>{AUTO_AI_LOCKOUT_PROMPT}</span>
         </div>
       )}
+
+      {/* Live Scenario Runner & Physical Link Fault Injector (Mininet Control) */}
+      <ScenarioFaultLabPanel
+        connectionState={connectionState}
+        topology={topology}
+        onRefreshTelemetry={onRefreshTelemetry}
+        onAppendLog={onAppendLog}
+        initialCatalog={initialScenarioCatalog}
+      />
 
       {/* Forecast Comparison Chart */}
       <TrafficChart

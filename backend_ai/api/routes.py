@@ -16,12 +16,16 @@ from backend_ai.schemas import (
     TopFlowInfo,
     PortStatusEvent,
     ActiveProbeReport,
-    PathInfo
+    PathInfo,
+    ScenarioCatalogResponse,
+    ScenarioRunRequest,
+    LinkStatusControlRequest,
 )
 from backend_ai.ai.predictor import predictor_instance
 from backend_ai.decision.policy import policy_engine
 from backend_ai.services.topology_service import topology_service
 from backend_ai.services.telemetry_service import telemetry_service
+from backend_ai.services.scenario_service import list_scenarios, resolve_scenario_file
 from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
 from typing import Optional, Dict, Any, List
 from backend_ai.adapters.sdn.flow_manager import FlowManager, invert_match_fields
@@ -442,31 +446,38 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
             logger.warning(f"[Backend AI Prediction Skipped] Không thể suy luận GRU ({pred_err}); đánh giá policy theo current_bandwidth={curr_bw:.2f} Mbps.")
             predicted = curr_bw
 
-        # 2. Đánh giá chính sách điều phối & Dynamic Bandwidth Scaling nếu ở chế độ AUTO_AI
-        if system_state.get("mode") == "AUTO_AI":
+        # 2. Đánh giá chính sách điều phối tách biệt từng Case:
+        # - Case 3 (AUTO_AI / AUTO_AI_SCALE): GRU Forecast + Cost Steering + Dynamic Bandwidth Scaling
+        # - Case 2 (AUTO_AI_STEER): GRU Forecast + Cost Steering ONLY (tắt Dynamic Bandwidth Scaling)
+        # - Case 1 (BASELINE_1): Reactive Cost Steering theo current_bw (bỏ qua GRU & tắt Scaling)
+        # - Case 0 (BASELINE_0) & MANUAL: Tắt hoàn toàn cả auto-scaling lẫn auto-steering
+        mode = str(system_state.get("mode", "MANUAL")).strip().upper()
+        if mode in ("AUTO_AI", "AUTO_AI_SCALE", "AUTO_AI_STEER", "BASELINE_1"):
             transit_disc = await asyncio.to_thread(topology_service.discover_transit_paths)
             available_paths = transit_disc.get("sorted_paths", [])
             default_path_id = str(transit_disc.get("default_path_id", ""))
 
-            constituents_by_path = {
-                str(p.get("path_id", "")): topology_service.get_path_constituent_links(p)
-                for p in available_paths
-            }
-
             scaled_handled = False
-            try:
-                scale_action, scale_meta = policy_engine.evaluate_scaling(
-                    current_bw=curr_bw,
-                    predicted_bw=predicted,
-                    candidate_paths=available_paths,
-                    constituent_links_by_path=constituents_by_path,
-                    default_path_id=default_path_id,
-                    mode=str(system_state.get("mode", "AUTO_AI")),
-                )
-                if scale_action in ("SCALE_UP", "SCALE_DOWN"):
-                    scaled_handled = await _apply_auto_scaling_action(scale_action, scale_meta, default_path_id)
-            except (KeyError, ValueError) as scale_err:
-                logger.warning(f"[Backend Scaling Skipped] {scale_err}")
+            if mode in ("AUTO_AI", "AUTO_AI_SCALE"):
+                constituents_by_path = {
+                    str(p.get("path_id", "")): topology_service.get_path_constituent_links(p)
+                    for p in available_paths
+                }
+                try:
+                    scale_action, scale_meta = policy_engine.evaluate_scaling(
+                        current_bw=curr_bw,
+                        predicted_bw=predicted,
+                        candidate_paths=available_paths,
+                        constituent_links_by_path=constituents_by_path,
+                        default_path_id=default_path_id,
+                        mode="AUTO_AI",
+                    )
+                    if scale_action in ("SCALE_UP", "SCALE_DOWN"):
+                        scaled_handled = await _apply_auto_scaling_action(scale_action, scale_meta, default_path_id)
+                except (KeyError, ValueError) as scale_err:
+                    logger.warning(f"[Backend Scaling Skipped] {scale_err}")
+            else:
+                policy_engine.pause_scaling_non_auto()
 
             if not scaled_handled:
                 # Làm mới candidate_paths nếu capacity vừa thay đổi
@@ -474,9 +485,10 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
                 if eval_path_id in (None, "IDLE"):
                     eval_path_id = default_path_id
 
+                eval_predicted = curr_bw if mode == "BASELINE_1" else predicted
                 action, meta = policy_engine.evaluate(
                     current_bw=curr_bw,
-                    predicted_bw=predicted,
+                    predicted_bw=eval_predicted,
                     active_path_id=eval_path_id,
                     candidate_paths=available_paths,
                     default_path_id=default_path_id
@@ -563,9 +575,12 @@ async def receive_telemetry(telemetry: TelemetryData):
     except (FileNotFoundError, ValueError, KeyError) as e:
         logger.warning(f"[Backend AI Prediction Skipped] Không thể suy luận GRU: {e}")
 
-    # Đánh giá Policy nếu đang ở chế độ AUTO_AI và đã có kết quả dự báo GRU hợp lệ
+    # Đánh giá Policy đồng bộ theo chế độ vận hành hiện tại
     action, decision_meta = "NONE", {}
-    if predicted is not None and system_state.get("mode") == "AUTO_AI":
+    curr_mode = str(system_state.get("mode", "MANUAL")).strip().upper()
+    if (curr_mode == "BASELINE_1") or (
+        predicted is not None and curr_mode in ("AUTO_AI", "AUTO_AI_SCALE", "AUTO_AI_STEER")
+    ):
         transit_disc = topology_service.discover_transit_paths()
         available_paths = transit_disc.get("sorted_paths", [])
         default_path_id = str(transit_disc.get("default_path_id", ""))
@@ -573,9 +588,10 @@ async def receive_telemetry(telemetry: TelemetryData):
         if curr_path_id == "IDLE":
             curr_path_id = default_path_id
 
+        eval_pred = telemetry.bandwidth_mbps if curr_mode == "BASELINE_1" else predicted
         action, decision_meta = policy_engine.evaluate(
             current_bw=telemetry.bandwidth_mbps,
-            predicted_bw=predicted,
+            predicted_bw=eval_pred,
             active_path_id=curr_path_id,
             candidate_paths=available_paths,
             default_path_id=default_path_id
@@ -591,11 +607,29 @@ async def receive_telemetry(telemetry: TelemetryData):
     }
 
 
+VALID_ORCHESTRATION_MODES = (
+    "MANUAL",
+    "BASELINE_0",
+    "BASELINE_1",
+    "AUTO_AI_STEER",
+    "AUTO_AI_SCALE",
+    "AUTO_AI",
+)
+
+
 @router.post("/control")
 async def control_network(req: ControlRequest):
     """Tiếp nhận lệnh điều khiển thủ công từ Web NOC (Manual Override / Bật Tắt Surge / Đổi Chế Độ / Đổi Ngưỡng)."""
     if req.mode is not None:
-        system_state["mode"] = req.mode
+        normalized_mode = str(req.mode).strip().upper()
+        if normalized_mode not in VALID_ORCHESTRATION_MODES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Chế độ vận hành không hợp lệ: '{req.mode}'. Hỗ trợ: {list(VALID_ORCHESTRATION_MODES)}."
+            )
+        system_state["mode"] = normalized_mode
+        if normalized_mode not in ("AUTO_AI", "AUTO_AI_SCALE"):
+            policy_engine.pause_scaling_non_auto()
 
     if req.surge_threshold_ratio is not None:
         try:
@@ -705,4 +739,104 @@ async def get_port_status_events():
 async def get_active_probe_metrics():
     """Lấy dữ liệu giám sát chủ động RTT và Packet Loss trên từng liên kết (Active Probing Engine)."""
     return await asyncio.to_thread(get_monitor_instance().get_active_probe_metrics)
+
+
+@router.get("/scenarios", response_model=ScenarioCatalogResponse)
+async def get_scenarios_catalog():
+    """Quét động danh sách kịch bản từ scenarios/*.yaml và đọc trạng thái thực từ Mininet Runner."""
+    try:
+        scenarios = await asyncio.to_thread(list_scenarios)
+    except (FileNotFoundError, ValueError, KeyError) as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    executor = get_scaling_executor_instance()
+    ok, body, err_msg, _ = await asyncio.to_thread(executor.get_scenario_status)
+    if ok and body is not None:
+        return {
+            "scenarios": scenarios,
+            "runtime_status": {
+                "running": bool(body.get("running", False)),
+                "state": str(body.get("state", "IDLE")),
+                "scenario_file": body.get("scenario_file"),
+                "scenario_name": body.get("scenario_name"),
+                "description": body.get("description"),
+                "seed": body.get("seed"),
+                "elapsed_sec": int(body.get("elapsed_sec", 0) or 0),
+                "total_duration_sec": int(body.get("total_duration_sec", 0) or 0),
+                "last_error": body.get("last_error"),
+            },
+            "runner_connected": True,
+            "runner_error": None,
+        }
+
+    return {
+        "scenarios": scenarios,
+        "runtime_status": None,
+        "runner_connected": False,
+        "runner_error": err_msg,
+    }
+
+
+@router.post("/scenarios/run")
+async def run_scenario_on_mininet(req: ScenarioRunRequest):
+    """Khởi chạy một kịch bản YAML trên tiến trình Mininet đang sống (make topo)."""
+    try:
+        resolved = await asyncio.to_thread(resolve_scenario_file, req.scenario_file)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    executor = get_scaling_executor_instance()
+    ok, body, err_msg, code = await asyncio.to_thread(
+        executor.start_scenario,
+        resolved.name,
+        req.seed,
+    )
+    if not ok or body is None:
+        raise HTTPException(status_code=code if code >= 400 else 503, detail=err_msg or "Không thể khởi chạy kịch bản.")
+
+    return {
+        "success": True,
+        "status": body.get("status"),
+    }
+
+
+@router.post("/scenarios/stop")
+async def stop_scenario_on_mininet():
+    """Dừng kịch bản đang chạy, kill sạch iPerf3 và khôi phục liên kết trên Mininet."""
+    executor = get_scaling_executor_instance()
+    ok, body, err_msg, code = await asyncio.to_thread(executor.stop_scenario)
+    if not ok or body is None:
+        raise HTTPException(status_code=code if code >= 400 else 503, detail=err_msg or "Không thể dừng kịch bản.")
+
+    return {
+        "success": True,
+        "status": body.get("status"),
+    }
+
+
+@router.post("/links/status")
+async def control_mininet_link_status(req: LinkStatusControlRequest):
+    """Ngắt (down) hoặc nối lại (up) bất kỳ liên kết vật lý nào trên Mininet để kiểm chứng failover."""
+    act = str(req.action or "").strip().lower()
+    if act not in ("down", "up"):
+        raise HTTPException(status_code=400, detail=f"Hành động '{req.action}' không hợp lệ; chỉ hỗ trợ 'down' hoặc 'up'.")
+
+    executor = get_scaling_executor_instance()
+    ok, body, err_msg, code = await asyncio.to_thread(
+        executor.set_link_status,
+        req.node1,
+        req.node2,
+        act,
+    )
+    if not ok or body is None:
+        raise HTTPException(status_code=code if code >= 400 else 503, detail=err_msg or "Không thể cập nhật trạng thái liên kết.")
+
+    return {
+        "success": True,
+        "node1": body.get("node1", req.node1),
+        "node2": body.get("node2", req.node2),
+        "action": body.get("action", act),
+    }
 

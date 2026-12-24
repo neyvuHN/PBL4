@@ -37,6 +37,7 @@ export default function NocDashboardPage() {
     rerouteFlow,
     restoreDefault,
     setThresholdRatio,
+    appendEventLog,
   } = useNocTelemetry();
 
   const [activeTab, setActiveTab] = useState<NocViewTab>('dashboard');
@@ -171,6 +172,8 @@ export default function NocDashboardPage() {
                 onSetMode={setMode}
                 onReroute={rerouteFlow}
                 onRestore={restoreDefault}
+                onRefreshTelemetry={refreshNow}
+                onAppendLog={appendEventLog}
               />
               <EventConsole logs={eventLogs} onClear={clearEventLogs} />
             </div>
