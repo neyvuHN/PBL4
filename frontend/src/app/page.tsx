@@ -144,6 +144,7 @@ export default function NocDashboardPage() {
                   connectionState={connectionState}
                   theme={theme}
                   heightClass="h-[320px]"
+                  forecastHorizonSeconds={status?.forecast_horizon_seconds ?? null}
                 />
                 <EventConsole logs={eventLogs} onClear={clearEventLogs} />
               </div>

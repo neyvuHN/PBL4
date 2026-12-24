@@ -199,6 +199,96 @@ class TestTelemetryService(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(hook_called)
         self.assertEqual(received_bw, 18.2)
 
+    async def test_09_atomic_snapshot_waits_for_prediction_hook(self):
+        """Không công bố cặp lệch pha (current_bandwidth mới + predicted_bandwidth cũ) khi hook AI đang chạy."""
+        self.mock_monitor.get_network_telemetry.return_value = {
+            "is_connected": True,
+            "active_switches": 4,
+            "packet_loss": 0.0,
+            "top_heavy_flows": []
+        }
+        self.mock_monitor.calculate_path_bandwidth.return_value = 40.0
+        self.mock_monitor.get_bottleneck_switch.return_value = None
+        self.mock_monitor.calculate_latency_ms.return_value = 2.0
+        self.mock_monitor.get_active_probe_metrics.return_value = {"links": {}}
+        self.mock_monitor.get_port_events.return_value = []
+
+        # Chu kỳ 1: ổn định ở 40.0 / 42.0
+        async def hook_cycle1(_snap):
+            self.service.set_predicted_bandwidth(42.0)
+
+        self.service.set_update_hook(hook_cycle1)
+        snap1 = await self.service.poll_once()
+        self.assertEqual(snap1["current_bandwidth"], 40.0)
+        self.assertEqual(snap1["predicted_bandwidth"], 42.0)
+        self.assertEqual(snap1["telemetry_seq"], 1)
+
+        # Chu kỳ 2: tải nhảy lên 190.0; trong lúc hook đang tính AI, reader bên ngoài chỉ thấy (40.0, 42.0)
+        self.mock_monitor.calculate_path_bandwidth.return_value = 190.0
+        mid_hook_snapshot = None
+
+        async def hook_cycle2(_snap):
+            nonlocal mid_hook_snapshot
+            await asyncio.sleep(0.01)
+            mid_hook_snapshot = self.service.get_latest_snapshot()
+            self.service.set_predicted_bandwidth(196.8)
+
+        self.service.set_update_hook(hook_cycle2)
+        snap2 = await self.service.poll_once()
+
+        self.assertEqual(mid_hook_snapshot["current_bandwidth"], 40.0)
+        self.assertEqual(mid_hook_snapshot["predicted_bandwidth"], 42.0)
+        self.assertEqual(snap2["current_bandwidth"], 190.0)
+        self.assertEqual(snap2["predicted_bandwidth"], 196.8)
+        self.assertEqual(snap2["telemetry_seq"], 2)
+        self.assertGreater(snap2["snapshot_version"], snap1["snapshot_version"])
+        self.assertIsNotNone(snap2["measured_at"])
+
+    async def test_10_wait_for_snapshot_update_wakes_on_refresh(self):
+        """wait_for_snapshot_update đánh thức ngay khi refresh_snapshot() hoặc poll_once() tạo version mới."""
+        v0 = self.service.get_snapshot_version()
+
+        async def trigger_refresh():
+            await asyncio.sleep(0.02)
+            self.service.refresh_snapshot()
+
+        t = asyncio.create_task(trigger_refresh())
+        v1 = await self.service.wait_for_snapshot_update(v0, timeout=1.0)
+        await t
+        self.assertGreater(v1, v0)
+
+    async def test_11_poll_once_calls_unified_topology_at_most_once(self):
+        """poll_once() chỉ gọi get_unified_topology() tối đa 1 lần qua get_active_path_summary trong thread pool."""
+        from backend_ai.services.topology_service import topology_service
+
+        self.mock_monitor.get_network_telemetry.return_value = {
+            "is_connected": True,
+            "active_switches": 4,
+            "packet_loss": 0.0,
+            "top_heavy_flows": []
+        }
+        self.mock_monitor.calculate_path_bandwidth.return_value = 30.0
+        self.mock_monitor.get_bottleneck_switch.return_value = "12"
+        self.mock_monitor.calculate_latency_ms.return_value = 4.5
+        self.mock_monitor.get_active_probe_metrics.return_value = {"links": {}}
+        self.mock_monitor.get_port_events.return_value = []
+
+        with patch.object(
+            topology_service,
+            "get_unified_topology",
+            wraps=topology_service.get_unified_topology,
+        ) as spy_unified:
+            await self.service.poll_once()
+            self.assertEqual(spy_unified.call_count, 1)
+
+    def test_12_fail_fast_when_policy_engine_errors(self):
+        """Không nuốt lỗi hay bịa ngưỡng fallback 0.8 khi đọc policy_engine thất bại."""
+        with patch("backend_ai.decision.policy.policy_engine.get_scaling_state_snapshot", side_effect=RuntimeError("Policy broken")):
+            with self.assertLogs("backend_ai.services.telemetry", level="ERROR") as cm:
+                with self.assertRaises(RuntimeError):
+                    self.service.get_latest_snapshot(force_refresh=True)
+                self.assertTrue(any("Không thể đọc trạng thái PolicyEngine" in log for log in cm.output))
+
 
 if __name__ == "__main__":
     unittest.main()

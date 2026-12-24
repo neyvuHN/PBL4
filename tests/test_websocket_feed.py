@@ -102,6 +102,8 @@ class TestWebSocketFeed(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(p["active_switches"], 4)
         self.assertIn("active_path_capacity_mbps", p)
         self.assertIn("available_paths", p)
+        self.assertIn("forecast_horizon_seconds", p)
+        self.assertEqual(p["forecast_horizon_seconds"], 2)
         self.assertEqual(p["port_events"], [{"port_no": 1, "status": "UP"}])
         self.assertEqual(p["active_probe_links"], {"1-2": {"loss_pct": 0.0}})
 
@@ -306,6 +308,71 @@ class TestWebSocketFeed(unittest.IsolatedAsyncioTestCase):
         with unittest.mock.patch("backend_ai.api.websocket.get_latest_telemetry_snapshot", side_effect=RuntimeError("AI Crash")):
             await websocket_telemetry_endpoint(mock_ws)
             mock_ws.close.assert_awaited_with(code=1011, reason="Internal server error")
+
+    async def test_websocket_skips_duplicate_unchanged_snapshot_version(self):
+        """Không gửi lặp lại frame giống hệt nhau khi snapshot_version chưa thay đổi."""
+        mock_ws = AsyncMock()
+
+        async def keep_open():
+            await asyncio.sleep(5.0)
+            return "ping"
+
+        mock_ws.receive_text.side_effect = keep_open
+
+        base_payload = {
+            "status": "online",
+            "is_controller_connected": True,
+            "active_switches": 4,
+            "mode": "AUTO_AI",
+            "current_bandwidth": 50.0,
+            "predicted_bandwidth": 52.0,
+            "snapshot_version": 10,
+            "telemetry_seq": 5,
+        }
+        updated_payload = {
+            **base_payload,
+            "current_bandwidth": 190.0,
+            "predicted_bandwidth": 196.8,
+            "snapshot_version": 11,
+            "telemetry_seq": 6,
+        }
+
+        sent_payloads = []
+
+        async def mock_send(payload):
+            sent_payloads.append(payload)
+            if len(sent_payloads) >= 2:
+                raise WebSocketDisconnect()
+
+        mock_ws.send_json.side_effect = mock_send
+
+        wait_calls = 0
+
+        async def mock_wait(last_ver, timeout=0.5):
+            nonlocal wait_calls
+            wait_calls += 1
+            if wait_calls == 1:
+                return last_ver  # Chu kỳ chờ đầu tiên vẫn là version 10 -> phải bỏ qua, không gửi trùng
+            return 11
+
+        snap_iter = iter([base_payload, updated_payload])
+
+        with (
+            unittest.mock.patch(
+                "backend_ai.api.websocket.get_latest_telemetry_snapshot",
+                side_effect=lambda: next(snap_iter),
+            ),
+            unittest.mock.patch(
+                "backend_ai.api.websocket.telemetry_service.wait_for_snapshot_update",
+                side_effect=mock_wait,
+            ),
+        ):
+            await websocket_telemetry_endpoint(mock_ws)
+
+        self.assertEqual(wait_calls, 2)
+        self.assertEqual(len(sent_payloads), 2)
+        self.assertEqual(sent_payloads[0]["snapshot_version"], 10)
+        self.assertEqual(sent_payloads[1]["snapshot_version"], 11)
 
 
 if __name__ == "__main__":

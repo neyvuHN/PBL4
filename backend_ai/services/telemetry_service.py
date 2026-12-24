@@ -16,7 +16,8 @@ import asyncio
 import logging
 import os
 import threading
-from typing import Dict, Any, List, Optional, Callable, Awaitable, Union
+import time
+from typing import Dict, Any, List, Optional, Callable, Awaitable, Set, Tuple, Union
 
 from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
 from backend_ai.adapters.sdn.flow_manager import FlowManager
@@ -48,7 +49,11 @@ class TelemetryService:
         self._state_lock = threading.Lock()
 
         policy_cfg = (getattr(topology_service, "metadata", None) or {}).get("policy_thresholds", {})
-        default_ratio = float(policy_cfg.get("congestion_ratio", 0.8))
+        if "congestion_ratio" not in policy_cfg:
+            raise KeyError(
+                "[TelemetryService ERROR] Thiếu 'congestion_ratio' trong 'policy_thresholds' của metadata! (Principle VIII & X)"
+            )
+        default_ratio = float(policy_cfg["congestion_ratio"])
 
         raw_mode = os.getenv("BACKEND_MODE", "AUTO_AI").strip().upper() or "AUTO_AI"
         valid_modes = ("AUTO_AI", "MANUAL", "BASELINE_0", "BASELINE_1")
@@ -85,13 +90,16 @@ class TelemetryService:
 
         # Bản chụp nguyên tử (Clean Atomic Snapshot) phục vụ các consumer đọc an toàn
         self._latest_snapshot: Optional[Dict[str, Any]] = None
+        self._telemetry_seq: int = 0
+        self._snapshot_version: int = 0
+        self._measured_at: Optional[float] = None
+        self._in_poll_commit_pending: bool = False
+        self._waiters: Set[Tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
 
         # Hook xử lý ngoại vi (ví dụ: kích hoạt AI Predictor & Policy Engine) sau mỗi chu kỳ đo đạc
         self._on_update_hook: Optional[Callable[[Dict[str, Any]], Any]] = None
-
-        # Khởi tạo bản chụp đầu tiên
-        with self._state_lock:
-            self._build_atomic_snapshot_locked()
+        # Không dựng snapshot ngay trong __init__ để tránh circular import với policy_engine khi nạp module;
+        # bản chụp đầu tiên sẽ được khởi tạo lười trong get_latest_snapshot() / poll_once().
 
     def set_update_hook(self, hook: Callable[[Dict[str, Any]], Any]) -> None:
         """Đăng ký hook xử lý sau khi hoàn thành chu kỳ nạp số đo mới (Decoupling Observer - Decision)."""
@@ -106,12 +114,51 @@ class TelemetryService:
         with self._state_lock:
             return list(self._history)
 
+    def _notify_waiters_locked(self) -> None:
+        """Đánh thức các WebSocket consumer đang chờ snapshot mới (đã giữ _state_lock)."""
+        for loop, ev in list(self._waiters):
+            if loop.is_closed():
+                self._waiters.discard((loop, ev))
+                continue
+            try:
+                loop.call_soon_threadsafe(ev.set)
+            except RuntimeError as e:
+                logger.debug(f"[TelemetryService] Bỏ qua waiter trên event loop đã đóng: {e}")
+                self._waiters.discard((loop, ev))
+
+    def get_snapshot_version(self) -> int:
+        """Lấy phiên bản snapshot nguyên tử hiện tại (Thread-Safe)."""
+        with self._state_lock:
+            return self._snapshot_version
+
+    async def wait_for_snapshot_update(self, last_version: int, timeout: float = 0.5) -> int:
+        """Chờ tối đa `timeout` giây cho tới khi snapshot_version thay đổi so với `last_version`."""
+        loop = asyncio.get_running_loop()
+        ev = asyncio.Event()
+        entry = (loop, ev)
+        with self._state_lock:
+            if self._snapshot_version != last_version:
+                return self._snapshot_version
+            self._waiters.add(entry)
+        try:
+            await asyncio.wait_for(ev.wait(), timeout=timeout)
+        except asyncio.TimeoutError:
+            pass
+        finally:
+            with self._state_lock:
+                self._waiters.discard(entry)
+        with self._state_lock:
+            return self._snapshot_version
+
     def set_predicted_bandwidth(self, predicted: float) -> None:
         """Cập nhật giá trị băng thông AI dự báo từ tầng Prediction độc lập."""
         with self._state_lock:
             self._state["predicted_bandwidth"] = float(predicted)
-            if self._latest_snapshot is not None:
+            if not self._in_poll_commit_pending and self._latest_snapshot is not None:
+                self._snapshot_version += 1
                 self._latest_snapshot["predicted_bandwidth"] = float(predicted)
+                self._latest_snapshot["snapshot_version"] = self._snapshot_version
+                self._notify_waiters_locked()
 
     def update_routing_state(
         self,
@@ -124,10 +171,11 @@ class TelemetryService:
             self._state["active_path_id"] = active_path_id
             self._state["routing_state"] = routing_state
             self._state["steered_match"] = steered_match
-            self._build_atomic_snapshot_locked()
+            if not self._in_poll_commit_pending:
+                self._build_atomic_snapshot_locked()
 
-    def _build_atomic_snapshot_locked(self) -> None:
-        """Xây dựng bản chụp nguyên tử (Atomic Snapshot) từ dữ liệu _state hiện tại (đã khóa _state_lock)."""
+    def _compose_snapshot_locked(self, snapshot_version: int) -> Dict[str, Any]:
+        """Dựng dict snapshot từ _state hiện tại (đã giữ _state_lock, không ghi đè _latest_snapshot)."""
         try:
             transit_disc = topology_service.discover_transit_paths()
             available_paths = transit_disc.get("sorted_paths", [])
@@ -147,8 +195,12 @@ class TelemetryService:
             try:
                 from backend_ai.decision.policy import policy_engine
                 active_cap = float(policy_engine.capacity_mbps)
-            except Exception:
-                active_cap = 0.0
+            except Exception as e:
+                logger.error(
+                    f"[TelemetryService ERROR] Không thể đọc capacity_mbps từ policy_engine cho default_path '{default_path_id}': {e}",
+                    exc_info=True,
+                )
+                raise
         elif str(active_id) == "IDLE":
             active_cap = 0.0
         else:
@@ -178,19 +230,12 @@ class TelemetryService:
             from backend_ai.decision.policy import policy_engine
             surge_ratio = float(policy_engine.surge_threshold_ratio)
             scaling_state_snap = policy_engine.get_scaling_state_snapshot()
-        except Exception:
-            surge_ratio = float(self._state.get("surge_threshold_ratio", 0.8))
-            scaling_state_snap = {
-                "is_scaled": False,
-                "scaled_path_id": None,
-                "baseline_capacity_mbps": None,
-                "effective_capacity_mbps": None,
-                "scale_down_hold_sec": 0.0,
-                "scale_down_elapsed_sec": 0.0,
-                "last_scaling_action": "NONE",
-                "last_scaling_reason": "",
-                "last_scaling_error": None,
-            }
+        except Exception as e:
+            logger.error(
+                f"[TelemetryService ERROR] Không thể đọc trạng thái PolicyEngine khi dựng snapshot: {e}",
+                exc_info=True,
+            )
+            raise
 
         if (
             scaling_state_snap.get("is_scaled")
@@ -205,11 +250,12 @@ class TelemetryService:
         self._state["history"] = list(self._history)
         self._state["available_paths"] = available_paths
 
-        self._latest_snapshot = {
+        return {
             "status": self._state["status"],
             "is_controller_connected": self._state["is_controller_connected"],
             "active_switches": self._state["active_switches"],
             "has_ai_checkpoint": False,
+            "forecast_horizon_seconds": None,
             "current_bandwidth": self._state["current_bandwidth"],
             "predicted_bandwidth": self._state["predicted_bandwidth"],
             "latency_ms": self._state["latency_ms"],
@@ -226,7 +272,16 @@ class TelemetryService:
             "port_events": list(self._state.get("port_events", [])),
             "active_probe_links": dict(self._state.get("active_probe_links", {})),
             "scaling_state": scaling_state_snap,
+            "telemetry_seq": self._telemetry_seq,
+            "snapshot_version": snapshot_version,
+            "measured_at": self._measured_at,
         }
+
+    def _build_atomic_snapshot_locked(self) -> None:
+        """Xây dựng và công bố bản chụp nguyên tử (Atomic Snapshot) từ _state hiện tại (đã khóa _state_lock)."""
+        self._snapshot_version += 1
+        self._latest_snapshot = self._compose_snapshot_locked(self._snapshot_version)
+        self._notify_waiters_locked()
 
     def refresh_snapshot(self) -> Dict[str, Any]:
         """Dựng lại bản chụp nguyên tử ngay lập tức sau khi cập nhật cấu hình nóng."""
@@ -241,11 +296,17 @@ class TelemetryService:
         """
         with self._state_lock:
             if self._latest_snapshot is not None and not force_refresh:
+                if self._in_poll_commit_pending:
+                    return dict(self._latest_snapshot)
                 try:
                     from backend_ai.decision.policy import policy_engine
                     curr_scaling_snap = policy_engine.get_scaling_state_snapshot()
-                except Exception:
-                    curr_scaling_snap = self._latest_snapshot.get("scaling_state")
+                except Exception as e:
+                    logger.error(
+                        f"[TelemetryService ERROR] Không thể đọc scaling_state từ policy_engine trong get_latest_snapshot(): {e}",
+                        exc_info=True,
+                    )
+                    raise
 
                 if (
                     self._latest_snapshot.get("is_controller_connected") == self._state.get("is_controller_connected")
@@ -276,6 +337,7 @@ class TelemetryService:
             return self.get_latest_snapshot()
 
         self._is_polling = True
+        t_poll_start = time.monotonic()
         try:
             telemetry = await asyncio.to_thread(self.monitor.get_network_telemetry)
             if telemetry.get("is_connected"):
@@ -291,15 +353,13 @@ class TelemetryService:
                         self._history.clear()
                         self._state["history"] = []
 
-                # Truy xuất động độ trễ danh định và liên kết thuộc tuyến hoạt động
+                # Truy xuất động độ trễ danh định và liên kết thuộc tuyến hoạt động chỉ với 1 lần đọc topology trên thread pool
                 # Lưu ý: "IDLE" là trạng thái rảnh rỗi của hệ thống, không phải path_id vật lý
                 curr_active_id = self._state.get("active_path_id")
                 query_path_id = None if curr_active_id in (None, "IDLE", "DEFAULT") else curr_active_id
-                base_latency, _ = topology_service.get_active_path_metrics(
-                    active_path_id=query_path_id
-                )
-                path_link_keys = topology_service.get_active_path_link_keys(
-                    active_path_id=query_path_id
+                base_latency, _, path_link_keys = await asyncio.to_thread(
+                    topology_service.get_active_path_summary,
+                    active_path_id=query_path_id,
                 )
 
                 # Principle VI: Scoped Bottleneck Measurement
@@ -315,9 +375,13 @@ class TelemetryService:
                     path_links=path_link_keys
                 )
 
-                probe_data = await asyncio.to_thread(self.monitor.get_active_probe_metrics)
+                # Chạy song song các lệnh đọc độc lập để giảm tổng thời gian chu kỳ polling
+                probe_data, port_events, transit_disc = await asyncio.gather(
+                    asyncio.to_thread(self.monitor.get_active_probe_metrics),
+                    asyncio.to_thread(self.monitor.get_port_events),
+                    asyncio.to_thread(topology_service.discover_transit_paths),
+                )
                 probe_links = probe_data.get("links", {})
-                port_events = await asyncio.to_thread(self.monitor.get_port_events)
 
                 if path_link_keys:
                     path_probe_losses = [
@@ -333,8 +397,6 @@ class TelemetryService:
                 packet_loss = max(active_path_loss, of_loss)
 
                 top_flows = telemetry.get("top_heavy_flows", [])
-
-                transit_disc = await asyncio.to_thread(topology_service.discover_transit_paths)
                 available_paths = transit_disc.get("sorted_paths", [])
                 default_path_id = str(transit_disc.get("default_path_id", ""))
 
@@ -364,23 +426,40 @@ class TelemetryService:
                             self._state["active_path_id"] = default_path_id
                             self._state["routing_state"] = "DEFAULT"
 
-                    self._build_atomic_snapshot_locked()
+                    # Giữ snapshot công bố ở chu kỳ hoàn tất trước đó trong lúc AI & Policy đánh giá,
+                    # tránh phát tán cặp (current_bandwidth mới + predicted_bandwidth cũ).
+                    self._in_poll_commit_pending = True
+                    hook_snapshot = self._compose_snapshot_locked(self._snapshot_version)
 
-                snapshot = self.get_latest_snapshot()
+                try:
+                    # Gọi hook nếu đã đăng ký (AI Predictor & Autonomous Policy Engine)
+                    if self._on_update_hook:
+                        try:
+                            res = self._on_update_hook(hook_snapshot)
+                            if asyncio.iscoroutine(res):
+                                await res
+                        except Exception as hook_err:
+                            logger.error(f"[TelemetryService Hook Error] {hook_err}", exc_info=hook_err)
+                finally:
+                    with self._state_lock:
+                        self._in_poll_commit_pending = False
+                        self._telemetry_seq += 1
+                        self._measured_at = time.time()
+                        self._build_atomic_snapshot_locked()
+                        committed_snapshot = dict(self._latest_snapshot)
 
-                # Gọi hook nếu đã đăng ký (AI Predictor & Autonomous Policy Engine)
-                if self._on_update_hook:
-                    try:
-                        res = self._on_update_hook(snapshot)
-                        if asyncio.iscoroutine(res):
-                            await res
-                    except Exception as hook_err:
-                        logger.error(f"[TelemetryService Hook Error] {hook_err}", exc_info=hook_err)
+                poll_elapsed = time.monotonic() - t_poll_start
+                if poll_elapsed > TELEMETRY_POLL_INTERVAL_SEC:
+                    logger.warning(
+                        f"[TelemetryService Latency] Chu kỳ poll_once() mất {poll_elapsed:.2f}s "
+                        f"(> {TELEMETRY_POLL_INTERVAL_SEC:.2f}s)."
+                    )
 
-                return snapshot
+                return committed_snapshot
             else:
                 # Ryu mất kết nối: Triệt tiêu hoàn toàn Stale Data (Zero Stale Data)
                 with self._state_lock:
+                    self._in_poll_commit_pending = False
                     self._state["status"] = "controller_disconnected"
                     self._state["is_controller_connected"] = False
                     self._state["active_switches"] = 0
@@ -395,11 +474,16 @@ class TelemetryService:
                     self._state["history"] = []
                     self._state["top_flows"] = []
                     self._state["steered_match"] = None
+                    self._telemetry_seq += 1
+                    self._measured_at = time.time()
                     self._build_atomic_snapshot_locked()
+                    disconnected_snapshot = dict(self._latest_snapshot)
 
-                return self.get_latest_snapshot()
+                return disconnected_snapshot
         except Exception as e:
             logger.error(f"[TelemetryService Error] Lỗi trong chu kỳ polling: {e}", exc_info=e)
+            with self._state_lock:
+                self._in_poll_commit_pending = False
             return self.get_latest_snapshot()
         finally:
             self._is_polling = False
@@ -455,6 +539,8 @@ class TelemetryService:
 
             # Đẩy vào deque lịch sử
             self._history.append(bw)
+            self._telemetry_seq += 1
+            self._measured_at = time.time()
             self._build_atomic_snapshot_locked()
 
         return self.get_latest_snapshot()
@@ -468,11 +554,13 @@ class TelemetryService:
         logger.info("[TelemetryService] Đã nhận tín hiệu dừng TelemetryService.")
 
     async def start_polling(self, shutdown_event: Optional[asyncio.Event] = None) -> None:
-        """Khởi chạy vòng lặp polling tuần tự có giám sát."""
+        """Khởi chạy vòng lặp polling tuần tự có điều chỉnh bù thời gian xử lý."""
         logger.info("[TelemetryService] Bắt đầu vòng lặp PULL tuần tự nhịp 0.5s...")
         while shutdown_event is None or not shutdown_event.is_set():
+            t_start = time.monotonic()
             await self.poll_once()
-            await asyncio.sleep(TELEMETRY_POLL_INTERVAL_SEC)
+            elapsed = time.monotonic() - t_start
+            await asyncio.sleep(max(0.05, TELEMETRY_POLL_INTERVAL_SEC - elapsed))
 
 
 # Singleton TelemetryService Instance

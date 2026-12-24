@@ -33,7 +33,7 @@ logger = logging.getLogger("backend_ai.ai.predictor")
 class TrafficPredictor:
     """Class quản lý dự đoán lưu lượng mạng thời gian thực dùng GRU thuần túy (PredictionService)."""
 
-    DEFAULT_CHECKPOINT_PATH = "data/checkpoints/gru_model.pt"
+    DEFAULT_CHECKPOINT_PATH = "data/checkpoints/gru_model_finetuned.pt"
 
     def __init__(self, checkpoint_path: Optional[str] = None):
         self.checkpoint_path = (

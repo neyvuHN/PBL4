@@ -230,4 +230,60 @@ describe('useNocTelemetry state helpers (T009)', () => {
     expect(scaledStatus.scaling_state?.effective_capacity_mbps).toBe(120);
     expect(scaledStatus.scaling_state?.scale_down_elapsed_sec).toBe(12.5);
   });
+
+  it('deduplicates repeated chart snapshots with identical telemetry_seq and updates threshold in place', () => {
+    let history = appendChartSample(
+      [],
+      createStatus({
+        telemetry_seq: 10,
+        current_bandwidth: 50,
+        predicted_bandwidth: 52,
+        surge_threshold_mbps: 42.5,
+      }),
+      1700000000000
+    );
+    expect(history).toHaveLength(1);
+
+    // Exact duplicate telemetry_seq (e.g. from refreshNow or unchanged poll): must NOT append a second flat point
+    const sameAgain = appendChartSample(
+      history,
+      createStatus({
+        telemetry_seq: 10,
+        current_bandwidth: 50,
+        predicted_bandwidth: 52,
+        surge_threshold_mbps: 42.5,
+      }),
+      1700000000500
+    );
+    expect(sameAgain).toBe(history);
+
+    // Same telemetry_seq after hot-reloading threshold in Settings: updates threshold in place without appending
+    history = appendChartSample(
+      history,
+      createStatus({
+        telemetry_seq: 10,
+        current_bandwidth: 50,
+        predicted_bandwidth: 52,
+        surge_threshold_mbps: 32.5,
+      }),
+      1700000000700
+    );
+    expect(history).toHaveLength(1);
+    expect(history[0].thresholdMbps).toBe(32.5);
+
+    // New telemetry_seq increments chart history normally
+    history = appendChartSample(
+      history,
+      createStatus({
+        telemetry_seq: 11,
+        current_bandwidth: 190,
+        predicted_bandwidth: 196.8,
+        surge_threshold_mbps: 32.5,
+      }),
+      1700000001000
+    );
+    expect(history).toHaveLength(2);
+    expect(history[1].telemetrySeq).toBe(11);
+    expect(history[1].actualBandwidth).toBe(190);
+  });
 });

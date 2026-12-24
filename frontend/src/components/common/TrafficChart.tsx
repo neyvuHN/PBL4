@@ -34,6 +34,7 @@ interface TrafficChartProps {
   connectionState: OperationalConnectionState;
   theme: ThemeMode;
   heightClass?: string;
+  forecastHorizonSeconds?: number | null;
 }
 
 export function TrafficChart({
@@ -41,7 +42,12 @@ export function TrafficChart({
   connectionState,
   theme,
   heightClass = 'h-[280px]',
+  forecastHorizonSeconds = null,
 }: TrafficChartProps) {
+  const forecastSeriesLabel =
+    typeof forecastHorizonSeconds === 'number' && forecastHorizonSeconds > 0
+      ? `AI Forecast T+${forecastHorizonSeconds}s (Mbps)`
+      : 'AI Forecast (Mbps)';
   const isLight = theme === 'light';
   const hasDisconnectMarker = history.some((pt) => pt.isDisconnectionMarker);
   const isFrozen =
@@ -74,7 +80,7 @@ export function TrafficChart({
           spanGaps: false,
         },
         {
-          label: 'AI Forecast T+5s (Mbps)',
+          label: forecastSeriesLabel,
           data: history.map((pt) => pt.predictedBandwidth),
           borderColor: isLight ? '#7c3aed' : '#a855f7',
           borderWidth: 2,
@@ -97,7 +103,7 @@ export function TrafficChart({
         },
       ],
     }),
-    [history, isLight, labels]
+    [forecastSeriesLabel, history, isLight, labels]
   );
 
   const options: ChartOptions<'line'> = useMemo(

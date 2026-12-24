@@ -62,7 +62,7 @@ describe('AiTrafficControlView (T021)', () => {
   it('disables manual REROUTE and RESTORE with explicit prompt when mode is AUTO_AI', () => {
     render(
       React.createElement(AiTrafficControlView, {
-        status: buildStatus({ mode: 'AUTO_AI' }),
+        status: buildStatus({ mode: 'AUTO_AI', forecast_horizon_seconds: 2 }),
         connectionState: 'LIVE_IDLE',
         chartHistory: [],
         theme: 'dark',
@@ -74,6 +74,7 @@ describe('AiTrafficControlView (T021)', () => {
       })
     );
 
+    expect(screen.getByText(/PyTorch GRU Active \(T\+2s\)/i)).toBeInTheDocument();
     expect(screen.getByText(AUTO_AI_LOCKOUT_PROMPT)).toBeInTheDocument();
     const rerouteBtn = screen.getByRole('button', { name: /REROUTE/i });
     const restoreBtn = screen.getByRole('button', { name: /RESTORE/i });

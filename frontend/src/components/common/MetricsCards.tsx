@@ -96,7 +96,13 @@ export function MetricsCards({ status, connectionState }: MetricsCardsProps) {
 
       <div className="noc-panel rounded-xl p-4 flex flex-col justify-between">
         <div className="flex items-center justify-between text-xs text-noc-muted">
-          <span className="font-semibold uppercase tracking-wider">AI Forecast (T+5s)</span>
+          <span className="font-semibold uppercase tracking-wider">
+            {!isDisconnected &&
+            typeof status.forecast_horizon_seconds === 'number' &&
+            status.forecast_horizon_seconds > 0
+              ? `AI Forecast (T+${status.forecast_horizon_seconds}s)`
+              : 'AI Forecast'}
+          </span>
           <BrainCircuit className="w-4 h-4 text-noc-steered" />
         </div>
         <div className="mt-2">

@@ -9,6 +9,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from fastapi import HTTPException
 
 from backend_ai.adapters.sdn.scaling_executor import HttpMininetScalingExecutor
@@ -175,6 +176,34 @@ class TestBackendScenarioApiRoutes(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(link_res["action"], "down")
             self.assertEqual(fake_net.link_status_calls[-1], ("s12", "s16", "down"))
         finally:
+            agent.stop()
+
+    @patch("backend_ai.api.routes.apply_path_steering")
+    async def test_03_stop_scenario_clears_steered_rule_when_controller_connected(self, mock_steer):
+        mock_steer.return_value = True
+        fake_net = _DummyNet()
+        agent = MininetScalingAgent(fake_net, host="127.0.0.1", port=0, dry_run_scenarios=True)
+        _, port = agent.start()
+        orig_connected = routes.system_state.get("is_controller_connected", False)
+        orig_path = routes.system_state.get("active_path_id")
+        orig_routing_state = routes.system_state.get("routing_state")
+        orig_match = routes.system_state.get("steered_match")
+        try:
+            routes.set_scaling_executor_instance(
+                HttpMininetScalingExecutor(control_url=f"http://127.0.0.1:{port}", timeout_sec=3.0)
+            )
+            saved_match = {"eth_type": 0x0800, "ipv4_src": "10.0.5.30", "ipv4_dst": "10.0.4.11"}
+            routes.system_state["is_controller_connected"] = True
+            routes.telemetry_service.update_routing_state("15", "STEERED", saved_match)
+
+            stopped = await routes.stop_scenario_on_mininet()
+            self.assertTrue(stopped["success"])
+            mock_steer.assert_called_once()
+            self.assertEqual(routes.system_state["routing_state"], "DEFAULT")
+            self.assertIsNone(routes.system_state["steered_match"])
+        finally:
+            routes.system_state["is_controller_connected"] = orig_connected
+            routes.telemetry_service.update_routing_state(orig_path, orig_routing_state, orig_match)
             agent.stop()
 
 

@@ -8,6 +8,7 @@ import {
   selectTopHeavyFlows,
   selectTopHotLinks,
 } from '@/components/common/NetworkOverviewPanels';
+import { MetricsCards } from '@/components/common/MetricsCards';
 import { NetworkStatusPayload, TopFlowInfo, TopologyData, TopologyLink } from '@/types/network';
 
 function makeLink(overrides: Partial<TopologyLink> = {}): TopologyLink {
@@ -207,5 +208,44 @@ describe('NetworkOverviewPanels (Dashboard Top-N & Health)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
     expect(screen.getByText('Hot Links (6 / 6)')).toBeInTheDocument();
     expect(screen.getByText('Heavy Flows (7 / 7)')).toBeInTheDocument();
+  });
+
+  it('renders dynamic forecast horizon label from status.forecast_horizon_seconds without hardcoded T+5s', () => {
+    const baseStatus: NetworkStatusPayload = {
+      status: 'online',
+      is_controller_connected: true,
+      active_switches: 2,
+      has_ai_checkpoint: true,
+      forecast_horizon_seconds: 2,
+      current_bandwidth: 35,
+      predicted_bandwidth: 40,
+      latency_ms: 12,
+      packet_loss: 0,
+      active_path_id: '16',
+      routing_state: 'DEFAULT',
+      available_paths: [],
+      active_path_capacity_mbps: 50,
+      mode: 'AUTO_AI',
+      surge_active: false,
+      surge_threshold_ratio: 0.85,
+      surge_threshold_mbps: 42.5,
+      top_flows: [],
+      port_events: [],
+      active_probe_links: {},
+    };
+
+    const { rerender } = render(
+      React.createElement(MetricsCards, { status: baseStatus, connectionState: 'LIVE_ACTIVE' })
+    );
+    expect(screen.getByText('AI Forecast (T+2s)')).toBeInTheDocument();
+
+    rerender(
+      React.createElement(MetricsCards, {
+        status: { ...baseStatus, forecast_horizon_seconds: null },
+        connectionState: 'LIVE_ACTIVE',
+      })
+    );
+    expect(screen.getByText('AI Forecast')).toBeInTheDocument();
+    expect(screen.queryByText(/T\+5s/)).not.toBeInTheDocument();
   });
 });

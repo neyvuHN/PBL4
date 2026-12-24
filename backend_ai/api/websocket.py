@@ -19,6 +19,7 @@ import logging
 import re
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from backend_ai.api.routes import get_latest_telemetry_snapshot
+from backend_ai.services.telemetry_service import telemetry_service
 from network.config import (
     TELEMETRY_POLL_INTERVAL_SEC,
     WS_HEARTBEAT_PING,
@@ -169,12 +170,22 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
 
     async def telemetry_streamer():
         """
-        Phát telemetry liên tục từ Atomic Snapshot (Producer-Consumer, Principle IX.1 & Performance).
-        Không tính toán lại đồ thị Dijkstra cho từng client riêng rẽ.
+        Phát telemetry đồng bộ theo sự kiện từ Atomic Snapshot (Producer-Consumer, Principle IX.1 & Performance).
+        Chỉ gửi frame khi snapshot_version thay đổi (có chu kỳ đo mới hoặc cấu hình đổi),
+        tránh nhân bản snapshot cũ khi poll_once() bị chậm.
         Đảm bảo an toàn tuần tự qua send_lock.
         """
+        last_sent_version: int | None = None
         try:
             while True:
+                if last_sent_version is not None:
+                    new_version = await telemetry_service.wait_for_snapshot_update(
+                        last_sent_version,
+                        timeout=TELEMETRY_POLL_INTERVAL_SEC,
+                    )
+                    if new_version == last_sent_version:
+                        continue
+
                 # 1. Tầng logic ứng dụng & snapshot:
                 try:
                     telemetry_payload = get_latest_telemetry_snapshot()
@@ -190,6 +201,16 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
                     )
                     raise
 
+                raw_ver = telemetry_payload.get("snapshot_version")
+                payload_version = raw_ver if isinstance(raw_ver, int) else None
+                if (
+                    last_sent_version is not None
+                    and payload_version is not None
+                    and payload_version == last_sent_version
+                ):
+                    await asyncio.sleep(TELEMETRY_POLL_INTERVAL_SEC)
+                    continue
+
                 # 2. Tầng truyền tải mạng (Socket layer): Đồng bộ gửi an toàn qua send_lock (Principle IX.1)
                 try:
                     async with send_lock:
@@ -198,7 +219,9 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
                     logger.info(f"[WebSocket] Client {client_info} đã đóng kết nối socket streamer: {net_err}")
                     break
 
-                await asyncio.sleep(TELEMETRY_POLL_INTERVAL_SEC)
+                last_sent_version = payload_version
+                if last_sent_version is None:
+                    await asyncio.sleep(TELEMETRY_POLL_INTERVAL_SEC)
         except asyncio.CancelledError as cancel_err:
             # WARNING: SILENT_EXCEPTION_ALLOWED - Coordinated cancellation of telemetry streamer
             logger.debug(f"[WebSocket Streamer] Task telemetry_streamer bị hủy theo chu trình điều phối: {cancel_err}")

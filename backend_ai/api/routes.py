@@ -27,7 +27,7 @@ from backend_ai.services.topology_service import topology_service
 from backend_ai.services.telemetry_service import telemetry_service
 from backend_ai.services.scenario_service import list_scenarios, resolve_scenario_file
 from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 from backend_ai.adapters.sdn.flow_manager import FlowManager, invert_match_fields
 from backend_ai.adapters.sdn.scaling_executor import BandwidthScalingExecutor, HttpMininetScalingExecutor
 from network.config import TELEMETRY_POLL_INTERVAL_SEC
@@ -340,34 +340,76 @@ system_state = telemetry_service.get_state()
 latest_telemetry_snapshot: Optional[Dict[str, Any]] = None
 
 
+def _sync_steering_state(
+    target_path_id: str,
+    default_path_id: str,
+    match_fields: Optional[Dict[str, Any]],
+) -> None:
+    """Đồng bộ trạng thái điều phối tuyến theo thực tế OpenFlow (Principle VIII & XI)."""
+    is_default_target = bool(default_path_id) and str(target_path_id) == str(default_path_id)
+    if is_default_target:
+        telemetry_service.update_routing_state(str(default_path_id), "DEFAULT", None)
+    else:
+        telemetry_service.update_routing_state(str(target_path_id), "STEERED", match_fields)
+
+
 async def _apply_auto_policy_action(action: str, decision_meta: Dict[str, Any], default_path_id: str) -> None:
     """Thực thi quyết định REROUTE/RESTORE từ AUTO_AI, yêu cầu elephant match tường minh (Principle VIII)."""
     if action == "REROUTE":
-        target_p = str(decision_meta.get("target_path_id", ""))
-        if target_p and target_p != system_state.get("active_path_id"):
-            elephant_match = extract_elephant_flow_match(
-                system_state.get("top_flows", []),
-                target_path_id=target_p
+        target_p = str(decision_meta.get("target_path_id", "")).strip()
+        if not target_p or target_p == str(system_state.get("active_path_id") or ""):
+            return
+
+        if default_path_id and target_p == str(default_path_id):
+            ok = await asyncio.to_thread(
+                apply_path_steering,
+                default_path_id,
+                match_fields=system_state.get("steered_match"),
             )
-            if elephant_match is None:
-                logger.warning(
-                    f"[Backend Path Steering] Chưa tìm thấy elephant flow phù hợp cho tuyến '{target_p}' trong top_flows; "
-                    f"hoãn nắn tuyến chu kỳ này để tránh fallback match={{}} (Principle VIII)."
-                )
-                return
-            ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=elephant_match)
             if ok:
-                telemetry_service.update_routing_state(target_p, "STEERED", elephant_match)
+                _sync_steering_state(default_path_id, default_path_id, None)
             else:
-                logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE (AUTO_AI) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
+                logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE/RESTORE (AUTO_AI) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
+            return
+
+        elephant_match = extract_elephant_flow_match(
+            system_state.get("top_flows", []),
+            target_path_id=target_p
+        )
+        if elephant_match is None:
+            logger.warning(
+                f"[Backend Path Steering] Chưa tìm thấy elephant flow phù hợp cho tuyến '{target_p}' trong top_flows; "
+                f"hoãn nắn tuyến chu kỳ này để tránh fallback match={{}} (Principle VIII)."
+            )
+            return
+        ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=elephant_match)
+        if ok:
+            _sync_steering_state(target_p, default_path_id, elephant_match)
+        else:
+            logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE (AUTO_AI) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
     elif action == "RESTORE":
-        if system_state.get("routing_state") == "STEERED" or system_state.get("active_path_id") != default_path_id:
+        if system_state.get("routing_state") == "STEERED" or str(system_state.get("active_path_id") or "") != str(default_path_id):
             steered_match = system_state.get("steered_match")
             ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
             if ok:
-                telemetry_service.update_routing_state(default_path_id, "DEFAULT", None)
+                _sync_steering_state(default_path_id, default_path_id, None)
             else:
                 logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE (AUTO_AI) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
+    elif (
+        system_state.get("routing_state") == "STEERED"
+        and default_path_id
+        and str(system_state.get("active_path_id") or "") == str(default_path_id)
+    ):
+        # Tự phục hồi nếu trạng thái bị lệch (đang ở default_path_id nhưng vẫn gắn nhãn STEERED)
+        ok = await asyncio.to_thread(
+            apply_path_steering,
+            default_path_id,
+            match_fields=system_state.get("steered_match"),
+        )
+        if ok:
+            _sync_steering_state(default_path_id, default_path_id, None)
+        else:
+            logger.error(f"[Backend Path Steering ERROR] Không thể tự phục hồi trạng thái DEFAULT cho tuyến {default_path_id}.")
 
 
 async def _apply_auto_scaling_action(
@@ -417,7 +459,7 @@ async def _apply_auto_scaling_action(
             steered_match = system_state.get("steered_match")
             st_ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
             if st_ok:
-                telemetry_service.update_routing_state(default_path_id, "DEFAULT", None)
+                _sync_steering_state(default_path_id, default_path_id, None)
         else:
             elephant_match = extract_elephant_flow_match(
                 system_state.get("top_flows", []),
@@ -426,7 +468,7 @@ async def _apply_auto_scaling_action(
             if elephant_match is not None:
                 st_ok = await asyncio.to_thread(apply_path_steering, target_path_id, match_fields=elephant_match)
                 if st_ok:
-                    telemetry_service.update_routing_state(target_path_id, "STEERED", elephant_match)
+                    _sync_steering_state(target_path_id, default_path_id, elephant_match)
     return True
 
 
@@ -509,13 +551,32 @@ async def ryu_polling_loop(shutdown_event: Optional[asyncio.Event] = None):
     await telemetry_service.start(shutdown_event=shutdown_event)
 
 
-def _has_gru_checkpoint() -> bool:
-    """Kiểm tra trạng thái checkpoint GRU sẵn sàng mà không dùng fallback giả lập."""
+def _get_gru_checkpoint_metadata() -> Tuple[bool, Optional[int]]:
+    """Đọc trạng thái sẵn sàng và horizon_seconds thực tế từ checkpoint GRU (không dùng fallback giả lập)."""
     try:
-        return bool(getattr(predictor_instance, "has_checkpoint", False))
+        has_ckpt = bool(getattr(predictor_instance, "has_checkpoint", False))
+        if not has_ckpt:
+            return False, None
+        raw_horizon = getattr(predictor_instance, "horizon_seconds", None)
+        horizon_sec = int(raw_horizon) if raw_horizon is not None and int(raw_horizon) > 0 else None
+        return True, horizon_sec
     except (FileNotFoundError, ValueError, KeyError) as e:
         logger.warning(f"[Backend AI] Checkpoint GRU chưa sẵn sàng: {e}")
-        return False
+        return False, None
+
+
+def _has_gru_checkpoint() -> bool:
+    """Kiểm tra trạng thái checkpoint GRU sẵn sàng mà không dùng fallback giả lập."""
+    has_ckpt, _ = _get_gru_checkpoint_metadata()
+    return has_ckpt
+
+
+def _attach_ai_checkpoint_fields(snapshot: Dict[str, Any]) -> Dict[str, Any]:
+    """Gắn trạng thái checkpoint GRU và horizon_seconds thực tế vào bản chụp."""
+    has_ckpt, horizon_sec = _get_gru_checkpoint_metadata()
+    snapshot["has_ai_checkpoint"] = has_ckpt
+    snapshot["forecast_horizon_seconds"] = horizon_sec
+    return snapshot
 
 
 @router.get("/status", response_model=NetworkStatusResponse)
@@ -525,7 +586,7 @@ async def get_network_status():
     Triệt tiêu việc tính toán lặp lại đồ thị Dijkstra (Bước 6).
     """
     snapshot = await asyncio.to_thread(telemetry_service.get_latest_snapshot, False)
-    snapshot["has_ai_checkpoint"] = _has_gru_checkpoint()
+    _attach_ai_checkpoint_fields(snapshot)
     return NetworkStatusResponse(**snapshot)
 
 
@@ -535,8 +596,7 @@ def get_latest_telemetry_snapshot(force_refresh: bool = False) -> Dict[str, Any]
     Triệt tiêu 100% việc tính toán lặp đồ thị Dijkstra cho từng client (Principle IX.1 & Performance).
     """
     snapshot = telemetry_service.get_latest_snapshot(force_refresh=force_refresh)
-    snapshot["has_ai_checkpoint"] = _has_gru_checkpoint()
-    return snapshot
+    return _attach_ai_checkpoint_fields(snapshot)
 
 
 @router.get("/top-flows", response_model=list[TopFlowInfo])
@@ -697,14 +757,7 @@ async def control_network(req: ControlRequest):
             )
         steering_ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
         if steering_ok:
-            system_state["active_path_id"] = target_p
-            system_state["routing_state"] = "STEERED" if target_p != default_path_id else "DEFAULT"
-            system_state["steered_match"] = match_to_use
-            telemetry_service.update_routing_state(
-                target_p,
-                "STEERED" if target_p != default_path_id else "DEFAULT",
-                match_to_use
-            )
+            _sync_steering_state(target_p, default_path_id, match_to_use)
         else:
             logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
 
@@ -712,10 +765,7 @@ async def control_network(req: ControlRequest):
         steered_match = system_state.get("steered_match")
         steering_ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
         if steering_ok:
-            system_state["active_path_id"] = default_path_id
-            system_state["routing_state"] = "DEFAULT"
-            system_state["steered_match"] = None
-            telemetry_service.update_routing_state(default_path_id, "DEFAULT", None)
+            _sync_steering_state(default_path_id, default_path_id, None)
         else:
             logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
 
@@ -829,6 +879,25 @@ async def stop_scenario_on_mininet():
     ok, body, err_msg, code = await asyncio.to_thread(executor.stop_scenario)
     if not ok or body is None:
         raise HTTPException(status_code=code if code >= 400 else 503, detail=err_msg or "Không thể dừng kịch bản.")
+
+    if system_state.get("routing_state") == "STEERED" and system_state.get("is_controller_connected"):
+        try:
+            transit_disc = await asyncio.to_thread(topology_service.discover_transit_paths)
+            default_path_id = str(transit_disc.get("default_path_id", ""))
+            if default_path_id:
+                restored = await asyncio.to_thread(
+                    apply_path_steering,
+                    default_path_id,
+                    match_fields=system_state.get("steered_match"),
+                )
+                if restored:
+                    _sync_steering_state(default_path_id, default_path_id, None)
+                else:
+                    logger.error(
+                        f"[Backend Path Steering ERROR] Không thể gỡ rule STEERED về tuyến mặc định {default_path_id} khi dừng kịch bản."
+                    )
+        except Exception as e:
+            logger.error(f"[Backend Scenario Stop Cleanup Error] Lỗi khi khôi phục định tuyến mặc định: {e}", exc_info=True)
 
     return {
         "success": True,

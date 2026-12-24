@@ -77,6 +77,7 @@ export interface NetworkStatusPayload {
   is_controller_connected: boolean;
   active_switches: number;
   has_ai_checkpoint: boolean;
+  forecast_horizon_seconds?: number | null;
   current_bandwidth: number;
   predicted_bandwidth: number;
   latency_ms: number | null;
@@ -93,6 +94,9 @@ export interface NetworkStatusPayload {
   port_events: PortStatusEvent[];
   active_probe_links: Record<string, LinkProbeMetric>;
   scaling_state?: ScalingStateInfo;
+  telemetry_seq?: number;
+  snapshot_version?: number;
+  measured_at?: number | null;
 }
 
 export interface TopologyZone {
@@ -194,6 +198,7 @@ export interface ChartSeriesPoint {
   predictedBandwidth: number | null;
   thresholdMbps: number | null;
   isDisconnectionMarker?: boolean;
+  telemetrySeq?: number;
 }
 
 export type EventCategory = 'CONTROL' | 'PORT' | 'WARNING' | 'ERROR';

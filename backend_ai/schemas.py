@@ -91,8 +91,9 @@ class NetworkStatusResponse(BaseModel):
     is_controller_connected: bool = Field(..., description="Trạng thái kết nối trực tiếp tới Ryu Controller")
     active_switches: int = Field(..., description="Số lượng switch OpenFlow đang hoạt động")
     has_ai_checkpoint: bool = Field(..., description="Cờ trạng thái đã nạp mô hình AI PyTorch thật hay chạy Heuristic")
+    forecast_horizon_seconds: Optional[int] = Field(default=None, description="Chân trời dự báo của mô hình AI đang nạp (giây)")
     current_bandwidth: float = Field(..., description="Băng thông tức thời hiện tại (Mbps)")
-    predicted_bandwidth: float = Field(..., description="Băng thông AI dự báo T+5s (Mbps)")
+    predicted_bandwidth: float = Field(..., description="Băng thông AI dự báo (Mbps)")
     latency_ms: Optional[float] = Field(default=None, description="Độ trễ RTT đường truyền (ms), None khi ngắt kết nối")
     packet_loss: Optional[float] = Field(default=None, description="Tỷ lệ rơi gói (0.0 - 100.0%), None khi ngắt kết nối")
     active_path_id: Optional[str] = Field(default=None, description="ID tuyến đường hoạt động động (vd: '16', '15', '17')")
@@ -107,6 +108,9 @@ class NetworkStatusResponse(BaseModel):
     port_events: List[Dict[str, Any]] = Field(default=[], description="Danh sách các sự kiện cổng OpenFlow gần nhất")
     active_probe_links: Dict[str, Any] = Field(default={}, description="Báo cáo trạng thái Active Probing trên các link")
     scaling_state: ScalingStateInfo = Field(default_factory=ScalingStateInfo, description="Trạng thái chỉ đọc của Dynamic Bandwidth Scaling (FR-009)")
+    telemetry_seq: int = Field(default=0, description="Bộ đếm chu kỳ đo telemetry thực tế tăng đơn điệu")
+    snapshot_version: int = Field(default=0, description="Phiên bản snapshot nguyên tử (tăng khi đo mới hoặc cấu hình đổi)")
+    measured_at: Optional[float] = Field(default=None, description="Thời điểm epoch (s) hoàn tất chu kỳ đo thực tế")
 
 
 # ==============================================================================

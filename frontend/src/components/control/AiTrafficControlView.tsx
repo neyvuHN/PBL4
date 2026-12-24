@@ -158,13 +158,13 @@ const ORCHESTRATION_MODE_OPTIONS: ReadonlyArray<{
   {
     value: 'AUTO_AI_STEER',
     label: 'Case 2 · AI Steer',
-    detail: 'Proactive GRU (T+5s) + Cost(p) reroute (Dynamic Scaling OFF)',
+    detail: 'Proactive GRU + Cost(p) reroute (Dynamic Scaling OFF)',
     activeClass: 'bg-purple-600 text-white border-purple-500',
   },
   {
     value: 'AUTO_AI_SCALE',
     label: 'Case 3 · AI + Scale',
-    detail: 'Proactive GRU (T+5s) + Cost(p) reroute + Dynamic Bandwidth Scaling ON',
+    detail: 'Proactive GRU + Cost(p) reroute + Dynamic Bandwidth Scaling ON',
     activeClass: 'bg-emerald-600 text-white border-emerald-500',
   },
   {
@@ -292,7 +292,11 @@ export function AiTrafficControlView({
               {isDisconnected
                 ? 'Backend offline — orchestration readiness unavailable.'
                 : status.has_ai_checkpoint
-                  ? `PyTorch GRU Active · Forecast ${status.predicted_bandwidth.toFixed(2)} Mbps vs Threshold ${status.surge_threshold_mbps.toFixed(1)} Mbps`
+                  ? `PyTorch GRU Active${
+                      typeof status.forecast_horizon_seconds === 'number' && status.forecast_horizon_seconds > 0
+                        ? ` (T+${status.forecast_horizon_seconds}s)`
+                        : ''
+                    } · Forecast ${status.predicted_bandwidth.toFixed(2)} Mbps vs Threshold ${status.surge_threshold_mbps.toFixed(1)} Mbps`
                   : `Heuristic Predictor Active (No AI checkpoint) · Threshold ${status.surge_threshold_mbps.toFixed(1)} Mbps`}
             </p>
             {activeModeOption && (
@@ -356,6 +360,7 @@ export function AiTrafficControlView({
         connectionState={connectionState}
         theme={theme}
         heightClass="h-[240px]"
+        forecastHorizonSeconds={status?.forecast_horizon_seconds ?? null}
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

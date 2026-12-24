@@ -15,7 +15,14 @@ import unittest
 from unittest.mock import patch, MagicMock
 from backend_ai.decision.policy import AutonomousPolicyEngine, get_policy_engine, policy_engine
 from backend_ai.schemas import ControlRequest, NetworkStatusResponse, PathInfo
-from backend_ai.api.routes import get_network_status, control_network, receive_telemetry, on_telemetry_cycle, system_state
+from backend_ai.api.routes import (
+    _apply_auto_policy_action,
+    get_network_status,
+    control_network,
+    receive_telemetry,
+    on_telemetry_cycle,
+    system_state,
+)
 from backend_ai.schemas import TelemetryData
 
 
@@ -748,6 +755,54 @@ class TestCase2VsCase3Orchestration(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException) as ctx:
             await control_network(ControlRequest(action="SET_MODE", mode="UNKNOWN_MODE"))
         self.assertEqual(ctx.exception.status_code, 400)
+
+    @patch("backend_ai.api.routes.apply_path_steering")
+    async def test_auto_reroute_back_to_default_path_resets_default_state(self, mock_steer):
+        """Khi AUTO_AI REROUTE từ tuyến phụ quay lại default_path_id, phải đặt routing_state='DEFAULT' và xóa steered_match."""
+        mock_steer.return_value = True
+        saved_match = {"eth_type": 0x0800, "ipv4_src": "10.0.5.30", "ipv4_dst": "10.0.4.11"}
+        system_state["active_path_id"] = "15"
+        system_state["routing_state"] = "STEERED"
+        system_state["steered_match"] = saved_match
+        system_state["top_flows"] = []
+
+        await _apply_auto_policy_action("REROUTE", {"target_path_id": "16"}, default_path_id="16")
+
+        mock_steer.assert_called_once_with("16", match_fields=saved_match)
+        self.assertEqual(system_state["active_path_id"], "16")
+        self.assertEqual(system_state["routing_state"], "DEFAULT")
+        self.assertIsNone(system_state["steered_match"])
+
+    @patch("backend_ai.api.routes.apply_path_steering")
+    async def test_auto_policy_none_recovers_steered_drift_on_default_path(self, mock_steer):
+        """Nếu bị lệch trạng thái (đang ở default_path_id nhưng vẫn gắn STEERED), chu kỳ NONE phải tự phục hồi về DEFAULT."""
+        mock_steer.return_value = True
+        saved_match = {"eth_type": 0x0800, "ipv4_src": "10.0.5.30", "ipv4_dst": "10.0.4.11"}
+        system_state["active_path_id"] = "16"
+        system_state["routing_state"] = "STEERED"
+        system_state["steered_match"] = saved_match
+
+        await _apply_auto_policy_action("NONE", {"target_path_id": "16"}, default_path_id="16")
+
+        mock_steer.assert_called_once_with("16", match_fields=saved_match)
+        self.assertEqual(system_state["active_path_id"], "16")
+        self.assertEqual(system_state["routing_state"], "DEFAULT")
+        self.assertIsNone(system_state["steered_match"])
+
+    @patch("backend_ai.api.routes.apply_path_steering")
+    async def test_manual_reroute_to_default_path_clears_steered_match(self, mock_steer):
+        """Manual REROUTE về chính default_path_id phải đồng bộ routing_state='DEFAULT' và steered_match=None."""
+        mock_steer.return_value = True
+        explicit_match = {"ipv4_src": "10.0.0.1", "ipv4_dst": "10.0.0.2", "ip_proto": 6, "tcp_dst": 5001}
+        system_state["active_path_id"] = "15"
+        system_state["routing_state"] = "STEERED"
+        system_state["steered_match"] = dict(explicit_match)
+
+        res = await control_network(ControlRequest(action="REROUTE", target_path_id="16", match_fields=explicit_match))
+        self.assertTrue(res["success"])
+        self.assertEqual(system_state["active_path_id"], "16")
+        self.assertEqual(system_state["routing_state"], "DEFAULT")
+        self.assertIsNone(system_state["steered_match"])
 
 
 if __name__ == "__main__":

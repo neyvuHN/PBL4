@@ -61,17 +61,51 @@ export function deriveConnectionState(params: {
 export function appendChartSample(
   history: ChartSeriesPoint[],
   snapshot: NetworkStatusPayload,
-  nowMs = Date.now()
+  nowMs?: number
 ): ChartSeriesPoint[] {
   const hasActiveThreshold =
     snapshot.routing_state !== 'IDLE' &&
     snapshot.active_path_id !== 'IDLE' &&
     snapshot.surge_threshold_mbps > 0;
+  const nextThreshold = hasActiveThreshold ? snapshot.surge_threshold_mbps : null;
+  const incomingSeq =
+    typeof snapshot.telemetry_seq === 'number' && Number.isFinite(snapshot.telemetry_seq)
+      ? snapshot.telemetry_seq
+      : undefined;
+
+  if (incomingSeq !== undefined && history.length > 0) {
+    const last = history[history.length - 1];
+    if (!last.isDisconnectionMarker && last.telemetrySeq === incomingSeq) {
+      if (
+        last.thresholdMbps === nextThreshold &&
+        last.predictedBandwidth === snapshot.predicted_bandwidth &&
+        last.actualBandwidth === snapshot.current_bandwidth
+      ) {
+        return history;
+      }
+      const updatedLast: ChartSeriesPoint = {
+        ...last,
+        actualBandwidth: snapshot.current_bandwidth,
+        predictedBandwidth: snapshot.predicted_bandwidth,
+        thresholdMbps: nextThreshold,
+      };
+      return [...history.slice(0, -1), updatedLast];
+    }
+  }
+
+  const resolvedTimeMs =
+    nowMs !== undefined
+      ? nowMs
+      : typeof snapshot.measured_at === 'number' && Number.isFinite(snapshot.measured_at)
+        ? snapshot.measured_at * 1000
+        : Date.now();
+
   const nextPoint: ChartSeriesPoint = {
-    timestamp: formatClock(nowMs),
+    timestamp: formatClock(resolvedTimeMs),
     actualBandwidth: snapshot.current_bandwidth,
     predictedBandwidth: snapshot.predicted_bandwidth,
-    thresholdMbps: hasActiveThreshold ? snapshot.surge_threshold_mbps : null,
+    thresholdMbps: nextThreshold,
+    ...(incomingSeq !== undefined ? { telemetrySeq: incomingSeq } : {}),
   };
   return [...history, nextPoint].slice(-MAX_CHART_POINTS);
 }
