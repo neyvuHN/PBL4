@@ -11,6 +11,8 @@ export interface PathInfo {
   capacity_mbps: number;
   base_delay_ms: number;
   ospf_cost: number;
+  scaling_cost_per_mbps?: number | null;
+  scaling_tiers_mbps?: number[];
 }
 
 export interface TopFlowInfo {

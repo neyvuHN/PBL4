@@ -215,7 +215,8 @@ export interface UseNocTelemetryResult {
   setMode: (mode: PolicyMode) => Promise<void>;
   rerouteFlow: (targetPathId: string, matchFields?: Record<string, unknown>) => Promise<void>;
   restoreDefault: () => Promise<void>;
-  setThresholdRatio: (ratio: number) => Promise<void>;
+  setThresholdRatio: (ratio: number, scalingCosts?: Record<string, number>) => Promise<void>;
+  setScalingCosts: (scalingCosts: Record<string, number>) => Promise<void>;
   appendEventLog: (
     category: EventCategory,
     source: EventSource,
@@ -487,10 +488,30 @@ export function useNocTelemetry(): UseNocTelemetryResult {
   }, [executeControl]);
 
   const setThresholdRatio = useCallback(
-    async (ratio: number) => {
+    async (ratio: number, scalingCosts?: Record<string, number>) => {
+      const hasScalingCosts = Boolean(scalingCosts && Object.keys(scalingCosts).length > 0);
       await executeControl(
-        { action: 'SET_THRESHOLD', surge_threshold_ratio: ratio },
-        `SET_THRESHOLD → ${Math.round(ratio * 100)}%`
+        {
+          action: 'SET_THRESHOLD',
+          surge_threshold_ratio: ratio,
+          ...(hasScalingCosts ? { scaling_costs: scalingCosts } : {}),
+        },
+        hasScalingCosts
+          ? `SET_POLICY → ${Math.round(ratio * 100)}% & Scaling Costs`
+          : `SET_THRESHOLD → ${Math.round(ratio * 100)}%`
+      );
+    },
+    [executeControl]
+  );
+
+  const setScalingCosts = useCallback(
+    async (scalingCosts: Record<string, number>) => {
+      await executeControl(
+        {
+          action: 'SET_SCALING_COSTS',
+          scaling_costs: scalingCosts,
+        },
+        'SET_SCALING_COSTS'
       );
     },
     [executeControl]
@@ -527,6 +548,7 @@ export function useNocTelemetry(): UseNocTelemetryResult {
     rerouteFlow,
     restoreDefault,
     setThresholdRatio,
+    setScalingCosts,
     appendEventLog,
   };
 }

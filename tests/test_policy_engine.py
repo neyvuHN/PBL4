@@ -606,6 +606,46 @@ class TestApiRoutesIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(system_state["routing_state"], "DEFAULT")
         mock_steer.assert_called_once()
 
+    async def test_04_control_network_updates_scaling_costs_and_status(self):
+        """POST /api/network/control cập nhật nóng scaling_cost_per_mbps và phản ánh ngay ở /status."""
+        status_before = await get_network_status()
+        scalable = [p for p in status_before.available_paths if p.scaling_cost_per_mbps is not None]
+        self.assertTrue(len(scalable) > 0)
+
+        target_path = scalable[0]
+        orig_cost = float(target_path.scaling_cost_per_mbps)
+        new_cost = round(orig_cost + 1.5, 4)
+
+        try:
+            res = await control_network(
+                ControlRequest(action="SET_SCALING_COSTS", scaling_costs={target_path.path_id: new_cost})
+            )
+            self.assertTrue(res["success"])
+
+            status_after = await get_network_status()
+            updated = next(p for p in status_after.available_paths if p.path_id == target_path.path_id)
+            self.assertEqual(updated.scaling_cost_per_mbps, new_cost)
+        finally:
+            await control_network(
+                ControlRequest(action="SET_SCALING_COSTS", scaling_costs={target_path.path_id: orig_cost})
+            )
+
+    async def test_05_control_network_rejects_invalid_scaling_costs(self):
+        """Từ chối HTTP 400 nếu scaling_costs <= 0, tuyến không tồn tại hoặc thiếu payload."""
+        from fastapi import HTTPException
+        status_before = await get_network_status()
+        scalable = [p for p in status_before.available_paths if p.scaling_cost_per_mbps is not None]
+        self.assertTrue(len(scalable) > 0)
+        pid = scalable[0].path_id
+
+        with self.assertRaises(HTTPException) as ctx_neg:
+            await control_network(ControlRequest(action="SET_SCALING_COSTS", scaling_costs={pid: 0.0}))
+        self.assertEqual(ctx_neg.exception.status_code, 400)
+
+        with self.assertRaises(HTTPException) as ctx_missing:
+            await control_network(ControlRequest(action="SET_SCALING_COSTS"))
+        self.assertEqual(ctx_missing.exception.status_code, 400)
+
 
 class TestCase2VsCase3Orchestration(unittest.IsolatedAsyncioTestCase):
     """Kiểm chứng tách biệt Case 0 / Case 1 / Case 2 (AUTO_AI_STEER) / Case 3 (AUTO_AI_SCALE)."""

@@ -154,17 +154,25 @@ class TelemetryService:
         else:
             active_cap = 0.0
 
-        paths_info = [
-            {
-                "path_id": str(p.get("path_id")),
-                "label": str(p.get("label", f"Tuyến {p.get('path_id')}")),
-                "sublabel": str(p.get("sublabel", "")),
-                "capacity_mbps": float(p.get("capacity_mbps", 0.0)),
-                "base_delay_ms": float(p.get("base_delay_ms", 0.0)),
-                "ospf_cost": float(p.get("ospf_cost", 0.0))
-            }
-            for p in available_paths
-        ]
+        paths_info = []
+        for p in available_paths:
+            try:
+                sc_cost, sc_tiers = topology_service.get_path_scaling_summary(p)
+            except (AttributeError, KeyError, ValueError, TypeError) as sc_err:
+                logger.warning(f"[TelemetryService] Không thể đọc thông tin scaling của tuyến '{p.get('path_id')}': {sc_err}")
+                sc_cost, sc_tiers = None, []
+            paths_info.append(
+                {
+                    "path_id": str(p.get("path_id")),
+                    "label": str(p.get("label", f"Tuyến {p.get('path_id')}")),
+                    "sublabel": str(p.get("sublabel", "")),
+                    "capacity_mbps": float(p.get("capacity_mbps", 0.0)),
+                    "base_delay_ms": float(p.get("base_delay_ms", 0.0)),
+                    "ospf_cost": float(p.get("ospf_cost", 0.0)),
+                    "scaling_cost_per_mbps": sc_cost,
+                    "scaling_tiers_mbps": sc_tiers,
+                }
+            )
 
         try:
             from backend_ai.decision.policy import policy_engine
@@ -219,6 +227,12 @@ class TelemetryService:
             "active_probe_links": dict(self._state.get("active_probe_links", {})),
             "scaling_state": scaling_state_snap,
         }
+
+    def refresh_snapshot(self) -> Dict[str, Any]:
+        """Dựng lại bản chụp nguyên tử ngay lập tức sau khi cập nhật cấu hình nóng."""
+        with self._state_lock:
+            self._build_atomic_snapshot_locked()
+            return dict(self._latest_snapshot)
 
     def get_latest_snapshot(self, force_refresh: bool = False) -> Dict[str, Any]:
         """

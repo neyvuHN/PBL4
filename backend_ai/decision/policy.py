@@ -634,7 +634,7 @@ class AutonomousPolicyEngine:
         reason = (
             f"Tải {demand:.1f} Mbps vượt tổng năng lực an toàn ({aggregate_safe_cap:.1f} Mbps); "
             f"mở rộng tuyến chi phí thấp nhất {plan['target_path_id']} lên {plan['target_tier_mbps']:.1f} Mbps "
-            f"(Cost={plan['total_scaling_cost']:.1f})."
+            f"(Cost={plan['total_scaling_cost']:,.0f} VNĐ)."
         )
         return "SCALE_UP", {"action": "SCALE_UP", "reason": reason, **plan}
 

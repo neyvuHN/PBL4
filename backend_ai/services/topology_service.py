@@ -6,6 +6,7 @@ Hợp nhất đồ thị vật lý thô từ Ryu Controller (LLDP, ARP) với c�
 
 import os
 import json
+import math
 import time
 import logging
 import threading
@@ -174,6 +175,109 @@ class TopologyService:
                 }
             )
         return constituents
+
+    def get_path_scaling_summary(
+        self,
+        path_info: Dict[str, Any],
+    ) -> Tuple[Optional[float], List[float]]:
+        """Trả về (scaling_cost_per_mbps, common_scaling_tiers_mbps) của tuyến nếu hỗ trợ mở rộng."""
+        constituents = self.get_path_constituent_links(path_info)
+        scalable = [
+            lk for lk in constituents
+            if lk.get("scaling_tiers_mbps")
+            and lk.get("scaling_cost_per_mbps") is not None
+            and float(lk["scaling_cost_per_mbps"]) > 0.0
+        ]
+        if not scalable:
+            return None, []
+
+        common_ceiling = min(max(float(t) for t in lk["scaling_tiers_mbps"]) for lk in scalable)
+        tier_sets = [
+            {float(t) for t in lk["scaling_tiers_mbps"] if float(t) <= common_ceiling}
+            for lk in scalable
+        ]
+        common_tiers = sorted(set.intersection(*tier_sets)) if tier_sets else []
+        if not common_tiers:
+            common_tiers = sorted(
+                {float(t) for lk in scalable for t in lk["scaling_tiers_mbps"] if float(t) <= common_ceiling}
+            )
+
+        costs = [float(lk["scaling_cost_per_mbps"]) for lk in scalable]
+        if all(math.isclose(c, costs[0], rel_tol=1e-6) for c in costs):
+            summary_cost = round(costs[0], 4)
+        else:
+            summary_cost = round(sum(costs) / len(costs), 4)
+        return summary_cost, common_tiers
+
+    def update_path_scaling_costs(self, costs_by_path: Dict[str, Any]) -> Dict[str, float]:
+        """Cập nhật nóng đơn giá scaling_cost_per_mbps cho các tuyến trong runtime metadata (Fail-Fast)."""
+        if not isinstance(costs_by_path, dict) or not costs_by_path:
+            raise ValueError("[TopologyService ERROR] scaling_costs phải là bản đồ {path_id: cost} khác rỗng.")
+
+        validated: Dict[str, float] = {}
+        for raw_pid, raw_cost in costs_by_path.items():
+            pid = str(raw_pid).strip()
+            if not pid:
+                raise ValueError("[TopologyService ERROR] path_id trong scaling_costs không được rỗng.")
+            if isinstance(raw_cost, bool):
+                raise ValueError(f"[TopologyService ERROR] scaling_cost_per_mbps cho tuyến '{pid}' không hợp lệ: {raw_cost}")
+            try:
+                cost_val = float(raw_cost)
+            except (TypeError, ValueError) as e:
+                raise ValueError(
+                    f"[TopologyService ERROR] scaling_cost_per_mbps cho tuyến '{pid}' phải là số thực: {e}"
+                ) from e
+            if not math.isfinite(cost_val) or cost_val <= 0.0:
+                raise ValueError(
+                    f"[TopologyService ERROR] scaling_cost_per_mbps cho tuyến '{pid}' phải > 0.0, nhận: {raw_cost}"
+                )
+            validated[pid] = round(cost_val, 4)
+
+        transit_disc = self.discover_transit_paths()
+        paths_map = transit_disc.get("paths", {}) or {}
+        if not paths_map:
+            for p in transit_disc.get("sorted_paths", []) or []:
+                p_id = str(p.get("path_id", "")).strip()
+                if p_id:
+                    paths_map[p_id] = p
+
+        pair_updates: Dict[str, float] = {}
+        for pid, cost_val in validated.items():
+            path_obj = paths_map.get(pid)
+            if not path_obj:
+                raise ValueError(f"[TopologyService ERROR] Không tìm thấy tuyến '{pid}' để cập nhật scaling_cost_per_mbps.")
+            constituents = self.get_path_constituent_links(path_obj)
+            scalable_pairs = [
+                str(lk["pair_key"])
+                for lk in constituents
+                if lk.get("scaling_tiers_mbps") and lk.get("scaling_cost_per_mbps") is not None
+            ]
+            if not scalable_pairs:
+                raise ValueError(f"[TopologyService ERROR] Tuyến '{pid}' không khai báo scaling_tiers_mbps/scaling_cost_per_mbps.")
+            for pk in scalable_pairs:
+                pair_updates[pk] = cost_val
+
+        with self._scaling_lock:
+            for lk in self.metadata.get("links", []):
+                src_s = str(lk.get("src", "")).strip()
+                dst_s = str(lk.get("dst", "")).strip()
+                if not src_s or not dst_s:
+                    continue
+                pk = self._canonical_pair_key(src_s, dst_s)
+                if pk in pair_updates:
+                    lk["scaling_cost_per_mbps"] = pair_updates[pk]
+
+            for lk_entry in self.links_by_pair.values():
+                src_s = str(lk_entry.get("src", "")).strip()
+                dst_s = str(lk_entry.get("dst", "")).strip()
+                if not src_s or not dst_s:
+                    continue
+                pk = self._canonical_pair_key(src_s, dst_s)
+                if pk in pair_updates:
+                    lk_entry["scaling_cost_per_mbps"] = pair_updates[pk]
+
+        logger.info(f"[TopologyService] Đã cập nhật nóng scaling_cost_per_mbps cho các tuyến: {validated}")
+        return validated
 
     def set_congestion_threshold(self, threshold: float) -> None:
         """Cập nhật tỷ lệ ngưỡng cảnh báo nghẽn mạng trong runtime (Hot-Reloading)."""
