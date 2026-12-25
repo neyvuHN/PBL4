@@ -50,7 +50,6 @@ Dự án được chuẩn hóa và phân chia thành **5 phân hệ chức năng
 │       └── app/                  # Next.js App Router (Dashboard trung tâm)
 │
 ├── requirements.txt              # Thư viện Python tổng hợp cho dự án
-├── docker-compose.yml            # Containerize Backend AI + Frontend Dashboard
 └── README.md                     # Hướng dẫn chi tiết vận hành từng phân hệ
 ```
 
@@ -128,18 +127,6 @@ sudo PYTHONPATH=. python3 topo_v1.py
 # 2. Sinh lưu lượng tải đột biến trong Mininet CLI
 mininet> h_traf_a iperf3 -c 10.0.4.11 -u -b 65M -t 60
 ```
-
----
-
-## 🐳 Khởi Chạy Nhanh Với Docker Compose
-
-```bash
-# Khởi chạy toàn bộ hệ thống Backend AI & Frontend Web NOC trong Container
-docker-compose up --build
-```
-
-- **Web Dashboard NOC**: `http://localhost:3000`
-- **Backend FastAPI Docs**: `http://localhost:8000/docs`
 
 ---
 
