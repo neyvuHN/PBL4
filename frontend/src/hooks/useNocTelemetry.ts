@@ -21,9 +21,9 @@ import {
   UnifiedEventLogEntry,
 } from '@/types/network';
 
-export const MAX_CHART_POINTS = 120;
+export const MAX_CHART_POINTS = 1000;
 export const MAX_EVENT_LOGS = 100;
-export const TOPOLOGY_POLL_INTERVAL_MS = 2000;
+export const TOPOLOGY_POLL_INTERVAL_MS = 1000;
 
 function formatClock(epochMs: number): string {
   const d = new Date(epochMs);
@@ -105,6 +105,9 @@ export function appendChartSample(
     actualBandwidth: snapshot.current_bandwidth,
     predictedBandwidth: snapshot.predicted_bandwidth,
     thresholdMbps: nextThreshold,
+    mode: snapshot.mode,
+    activePathId: snapshot.active_path_id,
+    routingState: snapshot.routing_state,
     ...(incomingSeq !== undefined ? { telemetrySeq: incomingSeq } : {}),
   };
   return [...history, nextPoint].slice(-MAX_CHART_POINTS);
@@ -245,6 +248,7 @@ export interface UseNocTelemetryResult {
   isMutating: boolean;
   clearControlError: () => void;
   clearEventLogs: () => void;
+  clearChartHistory: () => void;
   refreshNow: () => Promise<void>;
   setMode: (mode: PolicyMode) => Promise<void>;
   rerouteFlow: (targetPathId: string, matchFields?: Record<string, unknown>) => Promise<void>;
@@ -553,6 +557,7 @@ export function useNocTelemetry(): UseNocTelemetryResult {
 
   const clearControlError = useCallback(() => setControlError(null), []);
   const clearEventLogs = useCallback(() => setEventLogs([]), []);
+  const clearChartHistory = useCallback(() => setChartHistory([]), []);
 
   const connectionState = useMemo(
     () =>
@@ -577,6 +582,7 @@ export function useNocTelemetry(): UseNocTelemetryResult {
     isMutating,
     clearControlError,
     clearEventLogs,
+    clearChartHistory,
     refreshNow,
     setMode,
     rerouteFlow,

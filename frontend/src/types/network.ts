@@ -199,6 +199,9 @@ export interface ChartSeriesPoint {
   thresholdMbps: number | null;
   isDisconnectionMarker?: boolean;
   telemetrySeq?: number;
+  mode?: string;
+  activePathId?: string | null;
+  routingState?: string;
 }
 
 export type EventCategory = 'CONTROL' | 'PORT' | 'WARNING' | 'ERROR';

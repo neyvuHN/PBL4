@@ -128,6 +128,7 @@ interface AiTrafficControlViewProps {
   onReroute: (targetPathId: string, matchFields?: Record<string, unknown>) => Promise<void>;
   onRestore: () => Promise<void>;
   onRefreshTelemetry?: () => Promise<void>;
+  onClearChartHistory?: () => void;
   onAppendLog?: (
     category: EventCategory,
     source: EventSource,
@@ -187,6 +188,7 @@ export function AiTrafficControlView({
   onReroute,
   onRestore,
   onRefreshTelemetry,
+  onClearChartHistory,
   onAppendLog,
   initialScenarioCatalog = null,
 }: AiTrafficControlViewProps) {
@@ -361,6 +363,8 @@ export function AiTrafficControlView({
         theme={theme}
         heightClass="h-[240px]"
         forecastHorizonSeconds={status?.forecast_horizon_seconds ?? null}
+        status={status}
+        onClearHistory={onClearChartHistory}
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

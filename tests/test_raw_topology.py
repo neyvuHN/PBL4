@@ -161,6 +161,44 @@ class TestRawTopology(unittest.TestCase):
         self.assertEqual(host["attached_switch"], "s12")
         self.assertEqual(host["attached_port"], 1)
 
+    @patch("requests.Session.get")
+    def test_raw_topology_short_ttl_cache_and_invalidation(self, mock_get):
+        """get_raw_topology(force_refresh=False) tái sử dụng cache trong TTL 0.8s và làm mới khi invalidate hoặc force_refresh."""
+        mock_switches = [{"dpid": "000000000000000c", "ports": []}]
+        mock_links = []
+        mock_hosts = []
+
+        def side_effect(url, **kwargs):
+            resp = MagicMock()
+            resp.status_code = 200
+            if "/v1.0/topology/switches" in url:
+                resp.json.return_value = mock_switches
+            elif "/v1.0/topology/links" in url:
+                resp.json.return_value = mock_links
+            else:
+                resp.json.return_value = mock_hosts
+            return resp
+
+        mock_get.side_effect = side_effect
+
+        with patch("time.time", return_value=1000.0):
+            t1 = self.monitor.get_raw_topology(force_refresh=False)
+        calls_after_first = mock_get.call_count
+        self.assertTrue(t1["is_live_connected"])
+        self.assertGreater(calls_after_first, 0)
+
+        # Trong khoảng < 0.8s, gọi lại với force_refresh=False không gửi thêm HTTP request
+        with patch("time.time", return_value=1000.4):
+            t2 = self.monitor.get_raw_topology(force_refresh=False)
+        self.assertEqual(mock_get.call_count, calls_after_first)
+        self.assertEqual(t2["raw_switches_count"], 1)
+
+        # Khi invalidate_topology_cache(), lần gọi kế tiếp phải lấy dữ liệu mới từ Ryu
+        self.monitor.invalidate_topology_cache()
+        with patch("time.time", return_value=1000.5):
+            self.monitor.get_raw_topology(force_refresh=False)
+        self.assertGreater(mock_get.call_count, calls_after_first)
+
 
 if __name__ == "__main__":
     unittest.main()

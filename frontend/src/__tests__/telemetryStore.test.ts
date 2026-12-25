@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import React from 'react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MAX_CHART_POINTS,
   MAX_EVENT_LOGS,
@@ -10,7 +12,17 @@ import {
   normalizePortEventsToLogs,
   normalizeWarningsToLogs,
 } from '@/hooks/useNocTelemetry';
+import {
+  TrafficChart,
+  buildTelemetryCsv,
+  resolveSuggestedChartMax,
+} from '@/components/common/TrafficChart';
 import { ChartSeriesPoint, NetworkStatusPayload, TopologyData, UnifiedEventLogEntry } from '@/types/network';
+
+vi.mock('react-chartjs-2', () => ({
+  Line: ({ data }: { data: { labels: string[] } }) =>
+    React.createElement('div', { 'data-testid': 'mock-chartjs-line', 'data-count': String(data.labels.length) }),
+}));
 
 function createStatus(overrides: Partial<NetworkStatusPayload> = {}): NetworkStatusPayload {
   return {
@@ -51,6 +63,10 @@ function createEmptyTopology(overrides: Partial<TopologyData> = {}): TopologyDat
 }
 
 describe('useNocTelemetry state helpers (T009)', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
   it('derives all 5 operational connection states accurately', () => {
     expect(
       deriveConnectionState({
@@ -285,5 +301,81 @@ describe('useNocTelemetry state helpers (T009)', () => {
     expect(history).toHaveLength(2);
     expect(history[1].telemetrySeq).toBe(11);
     expect(history[1].actualBandwidth).toBe(190);
+    expect(history[1].mode).toBe('AUTO_AI');
+    expect(history[1].activePathId).toBe('path-a');
+  });
+
+  it('exports telemetry CSV, resolves topology-agnostic suggestedMax, and supports Pause/Resume on TrafficChart', () => {
+    const p1: ChartSeriesPoint = {
+      timestamp: '09:00:00',
+      telemetrySeq: 1,
+      actualBandwidth: 20,
+      predictedBandwidth: 23.5,
+      thresholdMbps: 42.5,
+      mode: 'AUTO_AI_STEER',
+      activePathId: '16',
+      routingState: 'DEFAULT',
+    };
+    const p2: ChartSeriesPoint = {
+      timestamp: '09:00:01',
+      telemetrySeq: 2,
+      actualBandwidth: 0,
+      predictedBandwidth: 3.7,
+      thresholdMbps: null,
+      mode: 'AUTO_AI_STEER',
+      activePathId: 'IDLE',
+      routingState: 'IDLE',
+    };
+
+    const csv = buildTelemetryCsv([p1, p2]);
+    expect(csv).toContain('timestamp,telemetry_seq,actual_mbps,predicted_mbps,threshold_mbps,mode,active_path_id,routing_state,disconnection_marker');
+    expect(csv).toContain('09:00:00,1,20,23.5,42.5,AUTO_AI_STEER,16,DEFAULT,false');
+    expect(csv).toContain('09:00:01,2,0,3.7,,AUTO_AI_STEER,IDLE,IDLE,false');
+
+    const idleArbitraryStatus = createStatus({
+      active_path_id: 'IDLE',
+      routing_state: 'IDLE',
+      active_path_capacity_mbps: 0,
+      available_paths: [
+        { path_id: 'p1', label: 'P1', capacity_mbps: 1000, base_delay_ms: 2, ospf_cost: 10 },
+      ],
+    });
+    expect(resolveSuggestedChartMax(idleArbitraryStatus, [p2])).toBe(1000);
+    expect(MAX_CHART_POINTS).toBe(1000);
+
+    const onClearHistory = vi.fn();
+    const { rerender } = render(
+      React.createElement(TrafficChart, {
+        history: [p1],
+        connectionState: 'LIVE_ACTIVE',
+        theme: 'dark',
+        forecastHorizonSeconds: 2,
+        status: idleArbitraryStatus,
+        onClearHistory,
+      })
+    );
+
+    expect(screen.getByTestId('mock-chartjs-line')).toHaveAttribute('data-count', '1');
+    fireEvent.click(screen.getByRole('button', { name: 'Pause chart updates' }));
+
+    // New live sample arrives while paused: displayed chart remains frozen at 1 point
+    rerender(
+      React.createElement(TrafficChart, {
+        history: [p1, p2],
+        connectionState: 'LIVE_IDLE',
+        theme: 'dark',
+        forecastHorizonSeconds: 2,
+        status: idleArbitraryStatus,
+        onClearHistory,
+      })
+    );
+    expect(screen.getByTestId('mock-chartjs-line')).toHaveAttribute('data-count', '1');
+
+    // Resume catches up immediately to all 2 live points
+    fireEvent.click(screen.getByRole('button', { name: 'Resume chart updates' }));
+    expect(screen.getByTestId('mock-chartjs-line')).toHaveAttribute('data-count', '2');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear chart history' }));
+    expect(onClearHistory).toHaveBeenCalledTimes(1);
   });
 });

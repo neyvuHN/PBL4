@@ -766,6 +766,9 @@ class TopologyService:
             warnings.append(warn_msg)
             logger.warning(f"[TopologyService WARNING] {warn_msg}")
 
+        # Đọc 1 lần báo cáo Active Probing RTT/Loss cho toàn bộ vòng lặp link (tránh lặp HTTP mỗi cạnh)
+        probe_report = self.monitor.get_active_probe_metrics() if (self.monitor and raw_links) else {}
+
         seen_pairs = set()
         for lk in raw_links:
             src_raw = lk.get("source", "")
@@ -849,8 +852,7 @@ class TopologyService:
                     logger.warning(f"[Topology Service Warning] Giá trị băng thông đo được không hợp lệ (src={port_bw_src}, dst={port_bw_dst}) cho link '{pair_key}': {e}. Gán tạm 0.0.")
                     measured_bw = 0.0
 
-            # Đọc chỉ số đo đạc thực tế RTT và Loss từ Active Probing Engine
-            probe_report = self.monitor.get_active_probe_metrics() if self.monitor else {}
+            # Tra cứu chỉ số đo đạc thực tế RTT và Loss từ Active Probing Engine đã đọc một lần
             link_probe = probe_report.get("links", {}).get(pair_key, {})
             probe_rtt = link_probe.get("avg_rtt_ms") or link_probe.get("last_rtt_ms")
             probe_loss = link_probe.get("loss_pct")

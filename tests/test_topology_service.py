@@ -596,6 +596,12 @@ class TestTopologyService(unittest.TestCase):
             self.assertIn(lk["source"], node_ids, f"Link source '{lk['source']}' not found in nodes")
             self.assertIn(lk["target"], node_ids, f"Link target '{lk['target']}' not found in nodes")
 
+    def test_get_unified_topology_fetches_probe_metrics_once_per_call(self):
+        """get_unified_topology() chỉ gọi get_active_probe_metrics() đúng 1 lần dù có nhiều links."""
+        self.service.monitor.get_active_probe_metrics.reset_mock()
+        self.service.get_unified_topology()
+        self.assertEqual(self.service.monitor.get_active_probe_metrics.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

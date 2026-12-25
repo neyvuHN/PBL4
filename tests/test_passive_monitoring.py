@@ -434,6 +434,77 @@ class TestPassiveMonitoring(unittest.TestCase):
                 self.assertIsNone(res2)
                 mock_http_get.assert_not_called()
 
+    def test_12_summary_skips_flow_scan_when_idle_and_filters_active_dpids(self):
+        """get_telemetry_summary() bỏ qua quét flow khi IDLE và chỉ quét các switch có lưu lượng > 0."""
+        # 1. Mạng IDLE (max_bandwidth_mbps == 0.0) -> không gọi get_top_heavy_flows
+        idle_resp = unittest.mock.MagicMock()
+        idle_resp.status_code = 200
+        idle_resp.json.return_value = {
+            "is_connected": True,
+            "active_switches": 17,
+            "max_bandwidth_mbps": 0.0,
+            "packet_loss": 0.0,
+            "port_bandwidth_map": {"1_1": 0.0, "12_3": 0.0},
+            "port_utilization_map": {},
+            "port_loss_map": {},
+            "top_heavy_flows": [],
+        }
+        with patch.object(self.monitor.session, "get", return_value=idle_resp), \
+             patch.object(self.monitor, "get_top_heavy_flows") as mock_top:
+            res_idle = self.monitor.get_telemetry_summary()
+            self.assertEqual(res_idle["top_heavy_flows"], [])
+            mock_top.assert_not_called()
+
+        # 2. Có lưu lượng trên switch 12 & 16 -> chỉ truyền ["12", "16"] thay vì cả switch 1 đang 0.0 Mbps
+        active_resp = unittest.mock.MagicMock()
+        active_resp.status_code = 200
+        active_resp.json.return_value = {
+            "is_connected": True,
+            "active_switches": 17,
+            "max_bandwidth_mbps": 25.0,
+            "packet_loss": 0.0,
+            "port_bandwidth_map": {"1_1": 0.0, "12_3": 25.0, "16_1": 25.0},
+            "port_utilization_map": {},
+            "port_loss_map": {},
+            "top_heavy_flows": [],
+        }
+        with patch.object(self.monitor.session, "get", return_value=active_resp), \
+             patch.object(self.monitor, "get_top_heavy_flows", return_value=[{"src_ip": "10.0.1.10"}]) as mock_top:
+            res_active = self.monitor.get_telemetry_summary()
+            mock_top.assert_called_once_with(top_n=5, dpids=["12", "16"])
+            self.assertEqual(len(res_active["top_heavy_flows"]), 1)
+
+    def test_13_get_top_heavy_flows_parallel_multi_dpid(self):
+        """get_top_heavy_flows() quét song song nhiều switch và giữ nguyên thứ tự xếp hạng chính xác."""
+        flow_12 = {
+            "priority": 100,
+            "byte_count": 5_000_000,
+            "packet_count": 4000,
+            "duration_sec": 1,
+            "match": {"ipv4_src": "10.0.1.10", "ipv4_dst": "10.0.4.11", "ip_proto": 6, "tcp_dst": 5201},
+            "actions": ["OUTPUT:3"],
+        }
+        flow_16 = {
+            "priority": 100,
+            "byte_count": 10_000_000,
+            "packet_count": 8000,
+            "duration_sec": 1,
+            "match": {"ipv4_src": "10.0.2.10", "ipv4_dst": "10.0.4.11", "ip_proto": 17, "udp_dst": 5202},
+            "actions": ["OUTPUT:2"],
+        }
+
+        def fake_flow_stats(dpid: str):
+            return [flow_12] if dpid == "12" else ([flow_16] if dpid == "16" else [])
+
+        with patch.object(self.monitor, "get_flow_stats", side_effect=fake_flow_stats) as mock_fs, \
+             patch("time.time", return_value=3000.0):
+            top = self.monitor.get_top_heavy_flows(top_n=5, dpids=["12", "16"])
+
+        self.assertEqual(mock_fs.call_count, 2)
+        self.assertEqual(len(top), 2)
+        self.assertEqual(top[0]["dpid"], "16")
+        self.assertGreater(top[0]["bandwidth_mbps"], top[1]["bandwidth_mbps"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -382,6 +382,8 @@ class TelemetryService:
                     asyncio.to_thread(topology_service.discover_transit_paths),
                 )
                 probe_links = probe_data.get("links", {})
+                if port_events != self._state.get("port_events") and hasattr(self.monitor, "invalidate_topology_cache"):
+                    self.monitor.invalidate_topology_cache()
 
                 if path_link_keys:
                     path_probe_losses = [

@@ -32,6 +32,7 @@ export default function NocDashboardPage() {
     isMutating,
     clearControlError,
     clearEventLogs,
+    clearChartHistory,
     refreshNow,
     setMode,
     rerouteFlow,
@@ -145,6 +146,8 @@ export default function NocDashboardPage() {
                   theme={theme}
                   heightClass="h-[320px]"
                   forecastHorizonSeconds={status?.forecast_horizon_seconds ?? null}
+                  status={status}
+                  onClearHistory={clearChartHistory}
                 />
                 <EventConsole logs={eventLogs} onClear={clearEventLogs} />
               </div>
@@ -174,6 +177,7 @@ export default function NocDashboardPage() {
                 onReroute={rerouteFlow}
                 onRestore={restoreDefault}
                 onRefreshTelemetry={refreshNow}
+                onClearChartHistory={clearChartHistory}
                 onAppendLog={appendEventLog}
               />
               <EventConsole logs={eventLogs} onClear={clearEventLogs} />

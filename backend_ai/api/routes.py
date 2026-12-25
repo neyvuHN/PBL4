@@ -922,6 +922,7 @@ async def control_mininet_link_status(req: LinkStatusControlRequest):
     if not ok or body is None:
         raise HTTPException(status_code=code if code >= 400 else 503, detail=err_msg or "Không thể cập nhật trạng thái liên kết.")
 
+    get_monitor_instance().invalidate_topology_cache()
     return {
         "success": True,
         "node1": body.get("node1", req.node1),

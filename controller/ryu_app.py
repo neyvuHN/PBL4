@@ -752,10 +752,10 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         Định kỳ gửi OFPPortStatsRequest tới các Switch đã kết nối để tự động tính toán
         chu kỳ delta d_bytes / dt trực tiếp tại Controller, loại bỏ việc Backend phải tự polling 17 lần.
         """
-        self.logger.info("[Telemetry Monitor] Luồng giám sát Port Throughput Control Plane đã khởi chạy (Chu kỳ: 1s)...")
+        self.logger.info("[Telemetry Monitor] Luồng giám sát Port Throughput Control Plane đã khởi chạy (Chu kỳ: 0.5s)...")
         while True:
             try:
-                hub.sleep(1.0)
+                hub.sleep(0.5)
                 if not self.datapaths:
                     continue
 

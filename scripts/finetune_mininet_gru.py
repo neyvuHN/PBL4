@@ -1,6 +1,6 @@
 """
 Finetune GRUForecaster từ checkpoint pretrained (`gru_model.pt`) trên 7 kịch bản Mininet
-(học 10s quá khứ = 20 bước -> dự đoán 5s tương lai = 10 bước, nhịp 0.5s) và đối chiếu
+(học 10s quá khứ = 20 bước -> dự đoán 2s tương lai = 4 bước, nhịp 0.5s) và đối chiếu
 song song Pretrained vs Finetuned trên tập Validation + 2 file Test độc lập (`mininet_case0.csv`, `mininet_eval.csv`).
 """
 
@@ -31,10 +31,10 @@ def _evaluate_horizon_on_series(
     pretrained: TrafficPredictor,
     finetuned: TrafficPredictor,
     lookback: int = 20,
-    horizon_steps: int = 10,
+    horizon_steps: int = 4,
     surge_threshold: float = 40.0,
 ) -> List[Dict[str, object]]:
-    """Đánh giá công bằng các mô hình trên cùng tập mục tiêu t + horizon_steps (5s)."""
+    """Đánh giá công bằng các mô hình trên cùng tập mục tiêu t + horizon_steps."""
     trues: List[float] = []
     naive_preds: List[float] = []
     ma5_preds: List[float] = []
@@ -101,8 +101,8 @@ def main() -> None:
     parser.add_argument("--pretrained-path", default="data/checkpoints/gru_model.pt")
     parser.add_argument("--save-path", default="data/checkpoints/gru_model_finetuned.pt")
     parser.add_argument("--lookback", type=int, default=20)
-    parser.add_argument("--horizon-steps", type=int, default=6)
-    parser.add_argument("--horizon-seconds", type=int, default=3)
+    parser.add_argument("--horizon-steps", type=int, default=4)
+    parser.add_argument("--horizon-seconds", type=int, default=2)
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-4)

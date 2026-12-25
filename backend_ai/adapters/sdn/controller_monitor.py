@@ -7,6 +7,7 @@ import os
 import json
 import time
 import logging
+import threading
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
@@ -51,9 +52,10 @@ class ControllerMonitor:
         self.last_top_flows_fetch: float = 0.0
 
         # Cache cho Topology Discovery
+        self._topology_lock = threading.Lock()
         self.cached_topology: Dict[str, Any] | None = None
         self.last_topology_fetch: float = 0.0
-        self.topology_cache_ttl: float = 2.0  # Giới hạn gọi REST 2 giây/lần tránh quá tải Controller
+        self.topology_cache_ttl: float = 0.8  # Cache ngắn hạn 0.8s tránh poll_once() và Frontend dội bom HTTP vào Ryu
 
         # Feature Detection & Circuit Breaker cho High-Level Telemetry API (/v1.0/telemetry/summary - Bước 7)
         self._has_summary_api: Optional[bool] = None  # None: Chưa kiểm tra | True: Hỗ trợ | False: Không hỗ trợ (Fallback)
@@ -156,15 +158,35 @@ class ControllerMonitor:
 
         return hosts
 
+    def invalidate_topology_cache(self) -> None:
+        """Xóa TTL cache topology để lần đọc kế tiếp lấy ngay cấu trúc mới nhất từ Ryu."""
+        with self._topology_lock:
+            self.last_topology_fetch = 0.0
+
     def get_raw_topology(self, force_refresh: bool = False) -> Dict[str, Any]:
         """
         Khám phá đồ thị mạng thô từ Ryu REST Topology API (/v1.0/topology/switches, /v1.0/topology/links).
-        Bổ sung Zero-Config Fallback & Cache Topology nếu Ryu Controller chưa sẵn sàng hoặc bị mất kết nối.
+        Chạy song song switches/links/hosts và dùng cache TTL ngắn hạn (0.8s) khi không force_refresh
+        để giảm tải cho Ryu WSGI đơn luồng.
         """
         now = time.time()
-        raw_switches = self.get_topology_switches()
-        raw_links = self.get_topology_links()
-        raw_hosts = self.get_topology_hosts()
+        if not force_refresh:
+            with self._topology_lock:
+                if (
+                    self.cached_topology is not None
+                    and self.cached_topology.get("is_live_connected")
+                    and not self.cached_topology.get("is_stale")
+                    and (now - self.last_topology_fetch) < self.topology_cache_ttl
+                ):
+                    return dict(self.cached_topology)
+
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            fut_sw = executor.submit(self.get_topology_switches)
+            fut_lk = executor.submit(self.get_topology_links)
+            fut_hs = executor.submit(self.get_topology_hosts)
+            raw_switches = fut_sw.result()
+            raw_links = fut_lk.result()
+            raw_hosts = fut_hs.result()
 
         if raw_switches:
             self.is_connected = True
@@ -259,21 +281,24 @@ class ControllerMonitor:
                 "raw_links_count": len(normalized_links),
                 "raw_hosts_count": len(normalized_hosts)
             }
-            self.cached_topology = topo_data
-            self.last_topology_fetch = now
+            with self._topology_lock:
+                self.cached_topology = topo_data
+                self.last_topology_fetch = now
             return topo_data
 
         # Khi Ryu Controller chưa kết nối hoặc đang khởi động lại
         self.is_connected = False
         self.cached_switches.clear()
         self.last_switches_fetch = 0.0
-        if self.cached_topology:
-            stale_topo = dict(self.cached_topology)
-            stale_topo["is_live_connected"] = False
-            stale_topo["is_stale"] = True
-            stale_topo["timestamp"] = now
-            self.cached_topology = stale_topo
-            return stale_topo
+        with self._topology_lock:
+            self.last_topology_fetch = 0.0
+            if self.cached_topology:
+                stale_topo = dict(self.cached_topology)
+                stale_topo["is_live_connected"] = False
+                stale_topo["is_stale"] = True
+                stale_topo["timestamp"] = now
+                self.cached_topology = stale_topo
+                return stale_topo
 
         logger.warning(
             "[Telemetry Warning] Ryu Controller chưa kết nối và không có dữ liệu topology trong cache. "
@@ -453,12 +478,13 @@ class ControllerMonitor:
                         self.port_loss_map.update(p_loss)
 
                     # Top heavy flows đã được Controller tính toán sẵn hoặc lấy từ data;
-                    # nếu /v1.0/telemetry/summary chưa trả về top_heavy_flows thì truy vấn trực tiếp flow stats thực tế
+                    # nếu /v1.0/telemetry/summary chưa trả về top_heavy_flows thì chỉ quét các switch đang thực sự có lưu lượng > 0 Mbps
                     top_flows = data.get("top_heavy_flows", [])
-                    if not top_flows and p_bw:
+                    max_bw_val = float(data.get("max_bandwidth_mbps", 0.0) or 0.0)
+                    if not top_flows and p_bw and max_bw_val > 0.0:
                         summary_dpids = sorted({
-                            k.split("_")[0] for k in p_bw.keys()
-                            if "_" in k and k.split("_")[0].isdigit()
+                            k.split("_")[0] for k, v in p_bw.items()
+                            if "_" in k and k.split("_")[0].isdigit() and float(v or 0.0) > 0.0
                         })
                         if summary_dpids:
                             top_flows = self.get_top_heavy_flows(top_n=5, dpids=summary_dpids)
@@ -700,9 +726,9 @@ class ControllerMonitor:
         else:
             calc_loss = 0.0
 
-        # Thu thập Top Heavy Flows định kỳ
+        # Thu thập Top Heavy Flows định kỳ (chỉ quét khi có lưu lượng > 0 Mbps)
         top_flows = []
-        if active_switch_count > 0:
+        if active_switch_count > 0 and max_bw > 0.0:
             target_flow_dpids = new_active_dpids or switches
             top_flows = self.get_top_heavy_flows(top_n=3, dpids=target_flow_dpids)
 
@@ -798,15 +824,32 @@ class ControllerMonitor:
         """
         now = time.time()
         target_dpids = dpids if dpids is not None else (self.active_dpids or self.get_switches())
-        active_flows = []
+        if not target_dpids:
+            return []
 
+        parsed_targets = []
         for dpid_raw in target_dpids:
             hex_dp, int_dp, sw_name = self._parse_dpid(dpid_raw)
+            parsed_targets.append((int_dp, sw_name))
+
+        def _fetch_entries(target: Tuple[int, str]) -> Tuple[int, str, List[Dict[str, Any]]]:
+            int_dp, sw_name = target
             try:
-                flow_entries = self.get_flow_stats(str(int_dp))
+                entries = self.get_flow_stats(str(int_dp))
             except Exception as e:
                 logger.error(f"[Telemetry Error] Lỗi trích xuất flow entries cho switch {int_dp}: {e}")
-                flow_entries = []
+                entries = []
+            return int_dp, sw_name, (entries or [])
+
+        if len(parsed_targets) == 1:
+            fetched_batches = [_fetch_entries(parsed_targets[0])]
+        else:
+            with ThreadPoolExecutor(max_workers=min(len(parsed_targets), 16)) as executor:
+                fetched_batches = list(executor.map(_fetch_entries, parsed_targets))
+
+        active_flows = []
+
+        for int_dp, sw_name, flow_entries in fetched_batches:
             if not flow_entries:
                 continue
 
