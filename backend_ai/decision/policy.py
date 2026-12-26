@@ -391,14 +391,36 @@ class AutonomousPolicyEngine:
             self.scaling_state.last_scaling_reason = f"Lỗi thực thi scaling tầng dữ liệu: {error_msg}"
 
     @staticmethod
+    def _is_path_down(
+        path_obj: Dict[str, Any],
+        live_metrics: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """Kiểm tra tuyến ứng viên có đang bị sự cố DOWN hay không."""
+        p_id = str(path_obj.get("path_id", "")).strip()
+        if bool(path_obj.get("is_down")) or str(path_obj.get("discovery_status", "")).upper() == "DOWN":
+            return True
+        if not live_metrics or not p_id:
+            return False
+        metric_entry = live_metrics.get(p_id)
+        if metric_entry is None and (p_id.isdigit() or (p_id.startswith("-") and p_id[1:].isdigit())):
+            metric_entry = live_metrics.get(int(p_id))
+        if not isinstance(metric_entry, dict):
+            return False
+        return bool(metric_entry.get("is_down")) or str(metric_entry.get("status", "")).lower() == "down"
+
+    @classmethod
     def _compute_distinct_aggregate_safe_capacity(
+        cls,
         candidate_paths: List[Dict[str, Any]],
         constituent_links_by_path: Dict[str, List[Dict[str, Any]]],
         congestion_ratio: float,
+        live_metrics: Optional[Dict[str, Any]] = None,
     ) -> float:
         """Tính tổng năng lực an toàn khử trùng lặp trên các nút thắt cổ chai riêng biệt (I1 & Principle XI)."""
         distinct_bottlenecks: Dict[str, float] = {}
         for p in candidate_paths:
+            if cls._is_path_down(p, live_metrics):
+                continue
             p_id = str(p.get("path_id", "")).strip()
             p_cap = float(p.get("capacity_mbps", 0.0))
             if not p_id or p_cap <= 0.0:
@@ -414,16 +436,111 @@ class AutonomousPolicyEngine:
         return sum(cap * congestion_ratio for cap in distinct_bottlenecks.values())
 
     @staticmethod
+    def _compute_distinct_aggregate_measured_bw(
+        candidate_paths: List[Dict[str, Any]],
+        constituent_links_by_path: Dict[str, List[Dict[str, Any]]],
+        path_bws: Optional[Dict[str, float]],
+    ) -> float:
+        """Tính tổng băng thông thực đo toàn mạng khử trùng lặp theo từng nút thắt cổ chai riêng biệt."""
+        if not path_bws:
+            return 0.0
+        distinct_loads: Dict[str, float] = {}
+        for p in candidate_paths:
+            p_id = str(p.get("path_id", "")).strip()
+            if not p_id:
+                continue
+            raw_bw = path_bws.get(p_id)
+            if raw_bw is None and (p_id.isdigit() or (p_id.startswith("-") and p_id[1:].isdigit())):
+                raw_bw = path_bws.get(int(p_id))
+            if raw_bw is None:
+                continue
+            bw_val = float(raw_bw)
+            if bw_val < 0.0:
+                raise ValueError(f"[PolicyEngine ERROR] path_bws['{p_id}'] không thể âm: {bw_val}")
+            c_links = constituent_links_by_path.get(p_id) or []
+            if c_links:
+                min_lk = min(c_links, key=lambda lk: float(lk.get("effective_capacity_mbps", lk.get("baseline_capacity_mbps", 0.0))))
+                bn_key = str(min_lk.get("pair_key") or f"path:{p_id}")
+            else:
+                bn_key = f"path:{p_id}"
+            distinct_loads[bn_key] = max(distinct_loads.get(bn_key, 0.0), bw_val)
+        return sum(distinct_loads.values())
+
+    @classmethod
+    def _detect_unrouteable_congestion(
+        cls,
+        candidate_paths: List[Dict[str, Any]],
+        path_bws: Optional[Dict[str, float]],
+        active_path_id: Optional[str],
+        default_path_id: Optional[str],
+        steered_flow_bw: Optional[float],
+        live_metrics: Optional[Dict[str, Any]],
+        congestion_ratio: float,
+    ) -> Optional[str]:
+        """Phát hiện bế tắc bẻ tuyến: có tuyến đang nghẽn nhưng mọi tuyến thay thế đều quá tải hoặc không đủ chỗ."""
+        if not path_bws:
+            return None
+
+        def _get_bw(pid: str) -> float:
+            val = path_bws.get(pid)
+            if val is None and (pid.isdigit() or (pid.startswith("-") and pid[1:].isdigit())):
+                val = path_bws.get(int(pid))
+            return float(val) if val is not None else 0.0
+
+        active_str = str(active_path_id or default_path_id or "").strip()
+        default_str = str(default_path_id or "").strip()
+        if not active_str:
+            return None
+
+        active_obj = next((p for p in candidate_paths if str(p.get("path_id", "")).strip() == active_str), None)
+        if active_obj is None or cls._is_path_down(active_obj, live_metrics):
+            return None
+
+        active_cap = float(active_obj.get("capacity_mbps", 0.0))
+        if active_cap <= 0.0:
+            return None
+        active_bw = _get_bw(active_str)
+        if active_bw < active_cap * congestion_ratio:
+            return None
+
+        if active_str == default_str:
+            if steered_flow_bw is None:
+                return None
+            offload_bw = float(steered_flow_bw)
+        else:
+            offload_bw = active_bw
+
+        for cand in candidate_paths:
+            c_id = str(cand.get("path_id", "")).strip()
+            if not c_id or c_id == active_str or cls._is_path_down(cand, live_metrics):
+                continue
+            c_cap = float(cand.get("capacity_mbps", 0.0))
+            if c_cap <= 0.0:
+                continue
+            c_bw = _get_bw(c_id)
+            if (c_bw + offload_bw) < (c_cap * congestion_ratio):
+                return None
+
+        return (
+            f"Tuyến {active_str} nghẽn ({active_bw:.1f}/{active_cap:.1f} Mbps) "
+            f"và không còn tuyến thay thế an toàn nào hấp thụ được {offload_bw:.1f} Mbps"
+        )
+
+    @classmethod
     def _select_scalable_path_and_tier(
+        cls,
         required_cap: float,
         candidate_paths: List[Dict[str, Any]],
         constituent_links_by_path: Dict[str, List[Dict[str, Any]]],
         default_path_id: Optional[str],
         min_effective_tier: Optional[float] = None,
+        live_metrics: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Chọn tuyến mở rộng có tổng chi phí gia tăng thấp nhất trên các liên kết < tier (FR-003, FR-004)."""
         scored: List[Tuple[Tuple[float, float, int, str], Dict[str, Any]]] = []
         for p in candidate_paths:
+            if cls._is_path_down(p, live_metrics):
+                continue
             p_id = str(p.get("path_id", "")).strip()
             c_links = constituent_links_by_path.get(p_id) or []
             if not c_links:
@@ -505,6 +622,10 @@ class AutonomousPolicyEngine:
         default_path_id: Optional[str] = None,
         mode: str = "AUTO_AI",
         now_monotonic: Optional[float] = None,
+        path_bws: Optional[Dict[str, float]] = None,
+        active_path_id: Optional[str] = None,
+        steered_flow_bw: Optional[float] = None,
+        live_metrics: Optional[Dict[str, Any]] = None,
     ) -> Tuple[str, Dict[str, Any]]:
         """
         Đánh giá điều phối mở rộng/thu hồi băng thông động (SCALE_UP / SCALE_DOWN / NONE).
@@ -516,7 +637,13 @@ class AutonomousPolicyEngine:
             )
 
         cfg = self.get_scaling_config()
-        demand = max(float(current_bw), float(predicted_bw))
+        aggregate_measured_bw = self._compute_distinct_aggregate_measured_bw(
+            candidate_paths=candidate_paths,
+            constituent_links_by_path=constituent_links_by_path,
+            path_bws=path_bws,
+        )
+        effective_current_bw = max(float(current_bw), aggregate_measured_bw)
+        demand = max(effective_current_bw, float(predicted_bw))
 
         if str(mode).strip().upper() != "AUTO_AI":
             self.pause_scaling_non_auto()
@@ -561,6 +688,7 @@ class AutonomousPolicyEngine:
                     constituent_links_by_path=constituent_links_by_path,
                     default_path_id=default_path_id,
                     min_effective_tier=float(eff_cap),
+                    live_metrics=live_metrics,
                 )
                 if plan is None:
                     logger.warning(
@@ -625,29 +753,43 @@ class AutonomousPolicyEngine:
                 "reason": f"Đang duy trì băng thông mở rộng {eff_cap:.1f} Mbps trên tuyến {scaled_pid}.",
             }
 
-        # Trường hợp 2: Chưa mở rộng -> chỉ SCALE_UP khi vượt tổng năng lực an toàn khử trùng lặp
+        # Trường hợp 2: Chưa mở rộng -> SCALE_UP khi vượt tổng năng lực an toàn hoặc bế tắc bẻ tuyến (nhiều nhánh nghẽn/bóp cổ chai)
         aggregate_safe_cap = self._compute_distinct_aggregate_safe_capacity(
             candidate_paths=candidate_paths,
             constituent_links_by_path=constituent_links_by_path,
             congestion_ratio=self.surge_threshold_ratio,
+            live_metrics=live_metrics,
         )
+        dead_end_reason = None
         if demand <= aggregate_safe_cap:
-            return "NONE", {
-                "action": "NONE",
-                "target_path_id": default_path_id,
-                "reason": (
-                    f"Lưu lượng ({demand:.1f} Mbps) chưa vượt tổng năng lực an toàn "
-                    f"({aggregate_safe_cap:.1f} Mbps); ưu tiên định tuyến miễn phí."
-                ),
-            }
+            dead_end_reason = self._detect_unrouteable_congestion(
+                candidate_paths=candidate_paths,
+                path_bws=path_bws,
+                active_path_id=active_path_id,
+                default_path_id=default_path_id,
+                steered_flow_bw=steered_flow_bw,
+                live_metrics=live_metrics,
+                congestion_ratio=self.surge_threshold_ratio,
+            )
+            if dead_end_reason is None:
+                return "NONE", {
+                    "action": "NONE",
+                    "target_path_id": default_path_id,
+                    "reason": (
+                        f"Lưu lượng ({demand:.1f} Mbps) chưa vượt tổng năng lực an toàn "
+                        f"({aggregate_safe_cap:.1f} Mbps); ưu tiên định tuyến miễn phí."
+                    ),
+                }
 
-        required_cap = demand * (1.0 + cfg.safety_margin_ratio)
+        effective_demand = max(demand, aggregate_safe_cap) if dead_end_reason else demand
+        required_cap = effective_demand * (1.0 + cfg.safety_margin_ratio)
         plan = self._select_scalable_path_and_tier(
             required_cap=required_cap,
             candidate_paths=candidate_paths,
             constituent_links_by_path=constituent_links_by_path,
             default_path_id=default_path_id,
             min_effective_tier=None,
+            live_metrics=live_metrics,
         )
         if plan is None:
             logger.warning(
@@ -666,8 +808,13 @@ class AutonomousPolicyEngine:
                 f"mở rộng tới bậc tối đa {plan['target_tier_mbps']:.1f} Mbps."
             )
 
+        trigger_prefix = (
+            dead_end_reason
+            if dead_end_reason
+            else f"Tải {demand:.1f} Mbps vượt tổng năng lực an toàn ({aggregate_safe_cap:.1f} Mbps)"
+        )
         reason = (
-            f"Tải {demand:.1f} Mbps vượt tổng năng lực an toàn ({aggregate_safe_cap:.1f} Mbps); "
+            f"{trigger_prefix}; "
             f"mở rộng tuyến chi phí thấp nhất {plan['target_path_id']} lên {plan['target_tier_mbps']:.1f} Mbps "
             f"(Cost={plan['total_scaling_cost']:,.0f} VNĐ)."
         )

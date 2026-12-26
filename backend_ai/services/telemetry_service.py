@@ -184,20 +184,113 @@ class TelemetryService:
             if not self._in_poll_commit_pending:
                 self._build_atomic_snapshot_locked()
 
-    def _compose_snapshot_locked(self, snapshot_version: int) -> Dict[str, Any]:
-        """Dựng dict snapshot từ _state hiện tại (đã giữ _state_lock, không ghi đè _latest_snapshot)."""
+    def reset_session_state(self) -> None:
+        """Reset trạng thái phiên điều phối/lịch sử khi chuyển hoặc dừng kịch bản (Clean State)."""
         try:
             transit_disc = topology_service.discover_transit_paths()
-            available_paths = transit_disc.get("sorted_paths", [])
-            default_path_id = str(transit_disc.get("default_path_id", ""))
+            default_path_id: Optional[str] = str(transit_disc.get("default_path_id", "")) or None
         except Exception as e:
-            logger.warning(f"[TelemetryService] Lỗi khi khám phá transit paths: {e}")
-            available_paths = []
-            default_path_id = ""
+            logger.warning(f"[TelemetryService Warning] Không thể đọc default_path_id khi reset phiên: {e}")
+            default_path_id = None
 
-        active_id = self._state.get("active_path_id") or default_path_id
-        routing_st = self._state.get("routing_state", "DEFAULT")
+        with self._state_lock:
+            self._history.clear()
+            self._state["history"] = []
+            self._state["predicted_bandwidth"] = 0.0
+            self._state["active_path_id"] = default_path_id
+            self._state["routing_state"] = "DEFAULT"
+            self._state["steered_match"] = None
+            self._state["surge_active"] = False
+            self._state["down_links"] = []
+            if not self._in_poll_commit_pending:
+                self._build_atomic_snapshot_locked()
 
+    def _derive_down_links(
+        self,
+        port_events: List[Dict[str, Any]],
+        probe_links: Dict[str, Any],
+    ) -> List[List[str]]:
+        """Suy diễn danh sách liên kết inter-switch đang DOWN từ port_events mới nhất và probe_links."""
+        latest_port_down: Dict[Tuple[str, int], bool] = {}
+        for ev in (port_events or []):
+            if not isinstance(ev, dict):
+                continue
+            dpid_raw = ev.get("dpid")
+            port_raw = ev.get("port_no")
+            if dpid_raw is None or port_raw is None:
+                continue
+            try:
+                port_no = int(port_raw)
+            except (TypeError, ValueError) as e:
+                logger.warning(f"[TelemetryService Warning] Bỏ qua port_no không hợp lệ trong port_events: {port_raw!r} ({e})")
+                continue
+            parsed_dpid = topology_service._extract_switch_dpid_num(dpid_raw)
+            dpid_norm = str(parsed_dpid) if parsed_dpid is not None else str(dpid_raw).strip()
+            is_down = bool(ev.get("link_down")) or str(ev.get("status", "")).upper() == "DOWN"
+            latest_port_down[(dpid_norm, port_no)] = is_down
+
+        down_ports = {k for k, is_down in latest_port_down.items() if is_down}
+        down_probe_pairs = {
+            str(pk)
+            for pk, p_info in (probe_links or {}).items()
+            if isinstance(p_info, dict)
+            and (bool(p_info.get("is_down")) or str(p_info.get("status", "")).upper() == "DOWN")
+        }
+
+        if not down_ports and not down_probe_pairs:
+            return []
+
+        devices = topology_service.metadata.get("devices", {})
+        raw_links = topology_service.metadata.get("links", [])
+        seen_pairs: Set[str] = set()
+        result: List[List[str]] = []
+
+        for lk in raw_links:
+            src_raw = str(lk.get("src", "")).strip()
+            dst_raw = str(lk.get("dst", "")).strip()
+            if not src_raw or not dst_raw:
+                continue
+            u_dev = devices.get(src_raw, {})
+            v_dev = devices.get(dst_raw, {})
+            if ("ip" in u_dev and "mac" in u_dev) or ("ip" in v_dev and "mac" in v_dev):
+                continue
+
+            pair_key = topology_service._canonical_pair_key(src_raw, dst_raw)
+            if pair_key in seen_pairs:
+                continue
+
+            u_num = topology_service._extract_switch_dpid_num(src_raw)
+            v_num = topology_service._extract_switch_dpid_num(dst_raw)
+            u_norm = str(u_num) if u_num is not None else src_raw
+            v_norm = str(v_num) if v_num is not None else dst_raw
+
+            src_port = lk.get("src_port")
+            dst_port = lk.get("dst_port")
+            try:
+                src_port_int = int(src_port) if src_port is not None else -1
+                dst_port_int = int(dst_port) if dst_port is not None else -1
+            except (TypeError, ValueError) as e:
+                logger.warning(f"[TelemetryService Warning] Cổng không hợp lệ trên link {src_raw}-{dst_raw}: {e}")
+                src_port_int, dst_port_int = -1, -1
+
+            is_link_down = (
+                pair_key in down_probe_pairs
+                or (u_norm, src_port_int) in down_ports
+                or (v_norm, dst_port_int) in down_ports
+            )
+            if is_link_down:
+                seen_pairs.add(pair_key)
+                result.append([src_raw, dst_raw])
+
+        return result
+
+    def _resolve_active_capacity_and_policy_locked(
+        self,
+        available_paths: List[Dict[str, Any]],
+        default_path_id: str,
+        active_id: str,
+    ) -> Tuple[float, float, Dict[str, Any]]:
+        """Tính active_cap hiệu lực (kể cả scaling override), surge_ratio và scaling_state (đã giữ _state_lock)."""
         active_obj = next((p for p in available_paths if str(p.get("path_id")) == str(active_id)), None)
         if active_obj and "capacity_mbps" in active_obj:
             active_cap = float(active_obj["capacity_mbps"])
@@ -215,6 +308,56 @@ class TelemetryService:
             active_cap = 0.0
         else:
             active_cap = 0.0
+
+        try:
+            from backend_ai.decision.policy import policy_engine
+            surge_ratio = float(policy_engine.surge_threshold_ratio)
+            scaling_state_snap = policy_engine.get_scaling_state_snapshot()
+        except Exception as e:
+            logger.error(
+                f"[TelemetryService ERROR] Không thể đọc trạng thái PolicyEngine khi dựng snapshot: {e}",
+                exc_info=True,
+            )
+            raise
+
+        if (
+            scaling_state_snap.get("is_scaled")
+            and scaling_state_snap.get("scaled_path_id") == str(active_id)
+            and scaling_state_snap.get("effective_capacity_mbps") is not None
+        ):
+            active_cap = max(active_cap, float(scaling_state_snap["effective_capacity_mbps"]))
+
+        return active_cap, surge_ratio, scaling_state_snap
+
+    def _update_surge_active_locked(
+        self,
+        available_paths: List[Dict[str, Any]],
+        default_path_id: str,
+    ) -> None:
+        """Đồng bộ cờ surge_active từ lưu lượng hiện tại so với ngưỡng tuyến hiệu lực (đã giữ _state_lock)."""
+        curr_bw = float(self._state.get("current_bandwidth") or 0.0)
+        if curr_bw <= 0.0:
+            self._state["surge_active"] = False
+            return
+        active_id = str(self._state.get("active_path_id") or default_path_id)
+        active_cap, surge_ratio, _ = self._resolve_active_capacity_and_policy_locked(
+            available_paths, default_path_id, active_id
+        )
+        self._state["surge_active"] = bool(active_cap > 0.0 and curr_bw >= active_cap * surge_ratio)
+
+    def _compose_snapshot_locked(self, snapshot_version: int) -> Dict[str, Any]:
+        """Dựng dict snapshot từ _state hiện tại (đã giữ _state_lock, không ghi đè _latest_snapshot)."""
+        try:
+            transit_disc = topology_service.discover_transit_paths()
+            available_paths = transit_disc.get("sorted_paths", [])
+            default_path_id = str(transit_disc.get("default_path_id", ""))
+        except Exception as e:
+            logger.warning(f"[TelemetryService] Lỗi khi khám phá transit paths: {e}")
+            available_paths = []
+            default_path_id = ""
+
+        active_id = self._state.get("active_path_id") or default_path_id
+        routing_st = self._state.get("routing_state", "DEFAULT")
 
         paths_info = []
         for p in available_paths:
@@ -236,23 +379,9 @@ class TelemetryService:
                 }
             )
 
-        try:
-            from backend_ai.decision.policy import policy_engine
-            surge_ratio = float(policy_engine.surge_threshold_ratio)
-            scaling_state_snap = policy_engine.get_scaling_state_snapshot()
-        except Exception as e:
-            logger.error(
-                f"[TelemetryService ERROR] Không thể đọc trạng thái PolicyEngine khi dựng snapshot: {e}",
-                exc_info=True,
-            )
-            raise
-
-        if (
-            scaling_state_snap.get("is_scaled")
-            and scaling_state_snap.get("scaled_path_id") == str(active_id)
-            and scaling_state_snap.get("effective_capacity_mbps") is not None
-        ):
-            active_cap = max(active_cap, float(scaling_state_snap["effective_capacity_mbps"]))
+        active_cap, surge_ratio, scaling_state_snap = self._resolve_active_capacity_and_policy_locked(
+            available_paths, default_path_id, str(active_id)
+        )
 
         surge_thresh_mbps = round(active_cap * surge_ratio, 2)
 
@@ -365,6 +494,8 @@ class TelemetryService:
                         self._state["active_path_id"] = None
                         self._state["routing_state"] = "DEFAULT"
                         self._state["steered_match"] = None
+                        self._state["surge_active"] = False
+                        self._state["down_links"] = []
                         self._history.clear()
                         self._state["history"] = []
 
@@ -416,6 +547,7 @@ class TelemetryService:
                 top_flows = telemetry.get("top_heavy_flows", [])
                 available_paths = transit_disc.get("sorted_paths", [])
                 default_path_id = str(transit_disc.get("default_path_id", ""))
+                down_links = self._derive_down_links(port_events, probe_links)
 
                 with self._state_lock:
                     self._state["status"] = "online"
@@ -427,6 +559,7 @@ class TelemetryService:
                     self._state["packet_loss"] = packet_loss
                     self._state["active_probe_links"] = probe_links
                     self._state["port_events"] = port_events
+                    self._state["down_links"] = down_links
                     self._state["top_flows"] = top_flows
                     self._state["available_paths"] = available_paths
 
@@ -442,6 +575,8 @@ class TelemetryService:
                         if self._state.get("active_path_id") in (None, "IDLE"):
                             self._state["active_path_id"] = default_path_id
                             self._state["routing_state"] = "DEFAULT"
+
+                    self._update_surge_active_locked(available_paths, default_path_id)
 
                     # Giữ snapshot công bố ở chu kỳ hoàn tất trước đó trong lúc AI & Policy đánh giá,
                     # tránh phát tán cặp (current_bandwidth mới + predicted_bandwidth cũ).
@@ -460,6 +595,7 @@ class TelemetryService:
                 finally:
                     with self._state_lock:
                         self._in_poll_commit_pending = False
+                        self._update_surge_active_locked(available_paths, default_path_id)
                         self._telemetry_seq += 1
                         self._measured_at = time.time()
                         self._build_atomic_snapshot_locked()
@@ -487,6 +623,7 @@ class TelemetryService:
                     self._state["bottleneck_dpid"] = None
                     self._state["active_flows"] = []
                     self._state["down_links"] = []
+                    self._state["surge_active"] = False
                     self._history.clear()
                     self._state["history"] = []
                     self._state["top_flows"] = []
@@ -553,6 +690,7 @@ class TelemetryService:
                 self._state["down_links"] = down_links
 
             self._state["available_paths"] = available_paths
+            self._update_surge_active_locked(available_paths, default_path_id)
 
             # Đẩy vào deque lịch sử
             self._history.append(bw)

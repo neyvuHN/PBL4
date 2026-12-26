@@ -130,7 +130,7 @@ class ScenarioEngine:
     def _normal_workload_worker(self, net: Any = None):
         """
         Luồng chạy ngầm phụ trách duy trì tải nền doanh nghiệp (normal_workload)
-        lặp đi lặp lại theo từng chu kỳ interval_sec.
+        xuyên suốt total_duration_sec (chỉ lặp chu kỳ nếu flow khai báo repeat: true).
         """
         if not self.normal_cfg.get("enabled", False):
             return
@@ -139,34 +139,69 @@ class ScenarioEngine:
         if not flows:
             return
 
-        # Lưu mốc thời gian lần cuối mỗi luồng được kích hoạt
-        last_triggered: Dict[str, float] = {f.get("name", str(i)): 0.0 for i, f in enumerate(flows)}
+        repeating_flows = []
+        for i, f in enumerate(flows):
+            flow_name = f.get("name", f"normal_flow_{i}")
+            if "base_rate_mbps" not in f:
+                raise KeyError(
+                    f"[Scenario Engine ERROR] Luồng normal_workload '{flow_name}' thiếu thuộc tính 'base_rate_mbps'! (Principle VIII & X)"
+                )
+
+            if bool(f.get("repeat", False)):
+                if "interval_sec" not in f:
+                    raise KeyError(
+                        f"[Scenario Engine ERROR] Luồng normal_workload '{flow_name}' bật 'repeat: true' nhưng thiếu 'interval_sec'! (Principle VIII & X)"
+                    )
+                repeating_flows.append((i, f, flow_name))
+                continue
+
+            base_rate = float(f["base_rate_mbps"])
+            jitter = float(f.get("jitter_mbps", 0.0))
+            actual_rate = self.traffic_gen.compute_rate(base_rate, jitter)
+            duration = int(f["duration_sec"]) if f.get("duration_sec") is not None else int(self.total_duration)
+            if duration <= 0:
+                raise ValueError(
+                    f"[Scenario Engine ERROR] Luồng normal_workload '{flow_name}' có duration <= 0: {duration}"
+                )
+
+            self.traffic_gen.start_flow(
+                src_name_or_obj=f.get("src"),
+                dst_ip=f.get("dst_ip"),
+                port=int(f.get("port", 5201)),
+                protocol=f.get("protocol", "tcp"),
+                rate_mbps=actual_rate,
+                duration_sec=duration,
+                flow_name=flow_name,
+                net=net
+            )
+
+        if not repeating_flows:
+            return
+
+        # Nhánh lặp theo chu kỳ chỉ dùng cho các luồng khai báo repeat: true
+        last_triggered: Dict[str, float] = {flow_name: 0.0 for _, _, flow_name in repeating_flows}
+        last_records: Dict[str, Any] = {}
 
         while self.running:
             now = time.time()
-            for i, f in enumerate(flows):
-                flow_name = f.get("name", f"normal_flow_{i}")
-                if "interval_sec" not in f:
-                    raise KeyError(
-                        f"[Scenario Engine ERROR] Luồng normal_workload '{flow_name}' thiếu thuộc tính 'interval_sec'! (Principle VIII & X)"
-                    )
+            for _, f, flow_name in repeating_flows:
                 raw_interval = int(f["interval_sec"])
                 interval = max(5, raw_interval)
                 effective_interval = max(0.1, interval * self.time_scale)
-                
-                # Nếu đã đến chu kỳ phát luồng mới (đồng bộ theo time_scale - Principle V)
+
+                prev_rec = last_records.get(flow_name)
+                prev_proc = getattr(prev_rec, "process_handle", None) if prev_rec is not None else None
+                if prev_proc is not None and prev_proc.poll() is None:
+                    continue
+
                 if now - last_triggered[flow_name] >= effective_interval:
                     last_triggered[flow_name] = now
-                    if "base_rate_mbps" not in f:
-                        raise KeyError(
-                            f"[Scenario Engine ERROR] Luồng normal_workload '{flow_name}' thiếu thuộc tính 'base_rate_mbps'! (Principle VIII & X)"
-                        )
                     base_rate = float(f["base_rate_mbps"])
                     jitter = float(f.get("jitter_mbps", 0.0))
                     actual_rate = self.traffic_gen.compute_rate(base_rate, jitter)
                     duration = min(interval, raw_interval)
-                    
-                    self.traffic_gen.start_flow(
+
+                    last_records[flow_name] = self.traffic_gen.start_flow(
                         src_name_or_obj=f.get("src"),
                         dst_ip=f.get("dst_ip"),
                         port=int(f.get("port", 5201)),
@@ -176,7 +211,7 @@ class ScenarioEngine:
                         flow_name=flow_name,
                         net=net
                     )
-            if self._stop_event.wait(timeout=1.0 * self.time_scale):
+            if self._stop_event.wait(timeout=0.5 * self.time_scale):
                 break
 
     def _dispatch_events_at_time(self, current_sec: int, net: Any = None):

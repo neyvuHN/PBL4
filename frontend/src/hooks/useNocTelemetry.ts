@@ -236,6 +236,93 @@ export function normalizeWarningsToLogs(
   return newLogs;
 }
 
+export function deriveSnapshotTransitionLogs(
+  prev: NetworkStatusPayload | null,
+  next: NetworkStatusPayload,
+  nowMs = Date.now()
+): UnifiedEventLogEntry[] {
+  if (!prev) {
+    return [];
+  }
+
+  const logs: UnifiedEventLogEntry[] = [];
+  const clock = formatClock(nowMs);
+  const modeUpper = String(next.mode || '').toUpperCase();
+
+  if (prev.is_controller_connected && next.is_controller_connected && modeUpper !== 'MANUAL') {
+    const prevRouting = String(prev.routing_state || '').toUpperCase();
+    const nextRouting = String(next.routing_state || '').toUpperCase();
+    const prevPath = prev.active_path_id ?? '';
+    const nextPath = next.active_path_id ?? '';
+
+    if (nextRouting === 'STEERED' && (prevRouting !== 'STEERED' || prevPath !== nextPath)) {
+      logs.push({
+        id: `auto-reroute-${nowMs}-${nextPath}`,
+        timestamp: clock,
+        category: 'CONTROL',
+        source: 'AUTONOMOUS_POLICY',
+        title: `Autonomous REROUTE → Path #${nextPath || '?'}`,
+        details: `Routing transitioned ${prevRouting || 'IDLE'}(#${prevPath || '?'}) → STEERED(#${nextPath || '?'}) in ${modeUpper} mode.`,
+      });
+    } else if (prevRouting === 'STEERED' && nextRouting === 'DEFAULT') {
+      logs.push({
+        id: `auto-restore-${nowMs}-${nextPath}`,
+        timestamp: clock,
+        category: 'CONTROL',
+        source: 'AUTONOMOUS_POLICY',
+        title: `Autonomous RESTORE → Path #${nextPath || '?'}`,
+        details: `Traffic restored from STEERED(#${prevPath || '?'}) to default path #${nextPath || '?'} in ${modeUpper} mode.`,
+      });
+    }
+  }
+
+  const prevScale = prev.scaling_state;
+  const nextScale = next.scaling_state;
+  if (nextScale) {
+    const nextAct = String(nextScale.last_scaling_action || 'NONE').toUpperCase();
+    const scaleSigChanged =
+      !prevScale ||
+      prevScale.last_scaling_action !== nextScale.last_scaling_action ||
+      prevScale.scaled_path_id !== nextScale.scaled_path_id ||
+      prevScale.effective_capacity_mbps !== nextScale.effective_capacity_mbps ||
+      prevScale.last_scaling_reason !== nextScale.last_scaling_reason ||
+      prevScale.last_scaling_error !== nextScale.last_scaling_error;
+
+    if (scaleSigChanged) {
+      if (nextAct === 'SCALE_UP' || nextAct === 'SCALE_DOWN') {
+        const capInfo =
+          nextScale.effective_capacity_mbps != null
+            ? `${nextScale.effective_capacity_mbps} Mbps`
+            : nextScale.baseline_capacity_mbps != null
+              ? `${nextScale.baseline_capacity_mbps} Mbps`
+              : 'dynamic tier';
+        logs.push({
+          id: `auto-scale-${nowMs}-${nextAct}-${nextScale.scaled_path_id ?? 'none'}`,
+          timestamp: clock,
+          category: 'CONTROL',
+          source: 'AUTONOMOUS_POLICY',
+          title: `Autonomous ${nextAct} (Path #${nextScale.scaled_path_id ?? next.active_path_id ?? '?'})`,
+          details: `${capInfo}${nextScale.last_scaling_reason ? ` — ${nextScale.last_scaling_reason}` : ''}`,
+        });
+      } else if (
+        nextAct === 'ERROR' ||
+        (nextScale.last_scaling_error && nextScale.last_scaling_error !== prevScale?.last_scaling_error)
+      ) {
+        logs.push({
+          id: `auto-scale-err-${nowMs}`,
+          timestamp: clock,
+          category: 'ERROR',
+          source: 'SYSTEM_ERROR',
+          title: 'Autonomous Scaling Failed',
+          details: nextScale.last_scaling_error || nextScale.last_scaling_reason || 'Scaling executor error',
+        });
+      }
+    }
+  }
+
+  return logs.reverse();
+}
+
 export interface UseNocTelemetryResult {
   connectionState: OperationalConnectionState;
   configError: string | null;
@@ -276,6 +363,7 @@ export function useNocTelemetry(): UseNocTelemetryResult {
 
   const seenPortKeysRef = useRef<Set<string>>(new Set());
   const seenWarningsRef = useRef<Set<string>>(new Set());
+  const prevStatusRef = useRef<NetworkStatusPayload | null>(null);
   const wasBackendOnlineRef = useRef<boolean | null>(null);
   const logSeqRef = useRef<number>(0);
 
@@ -301,6 +389,7 @@ export function useNocTelemetry(): UseNocTelemetryResult {
       setBackendError(reason);
       setStatus(null);
       setTopology(null);
+      prevStatusRef.current = null;
       setChartHistory((prev) => freezeChartOnDisconnect(prev));
 
       if (wasBackendOnlineRef.current !== false) {
@@ -315,8 +404,15 @@ export function useNocTelemetry(): UseNocTelemetryResult {
     setIsBackendOnline(true);
     setBackendError(null);
     wasBackendOnlineRef.current = true;
+    const prevSnapshot = prevStatusRef.current;
+    prevStatusRef.current = snapshot;
     setStatus(snapshot);
     setChartHistory((prev) => appendChartSample(prev, snapshot));
+
+    const transitionLogs = deriveSnapshotTransitionLogs(prevSnapshot, snapshot);
+    if (transitionLogs.length > 0) {
+      setEventLogs((prev) => appendLogEntries(prev, transitionLogs));
+    }
 
     if (Array.isArray(snapshot.port_events) && snapshot.port_events.length > 0) {
       const portLogs = normalizePortEventsToLogs(snapshot.port_events, seenPortKeysRef.current);

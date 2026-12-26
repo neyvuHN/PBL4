@@ -495,7 +495,9 @@ class TopologyService:
         current_bandwidth: float = 0.0,
         force_refresh: bool = False,
         active_flows: Optional[List[Dict[str, Any]]] = None,
-        down_links: Optional[List[List[str]]] = None
+        down_links: Optional[List[List[str]]] = None,
+        routing_state: Optional[str] = None,
+        steered_match: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Hợp nhất đồ thị mạng thô từ Controller với Metadata để tạo payload chuẩn cho API:
@@ -521,7 +523,7 @@ class TopologyService:
                 "name": zdata.get("display_name", zid),
                 "order": zdata.get("order", 99),
                 "color": zdata.get("color_theme", "gray"),
-                "color_hex": zdata.get("color_hex", "#3b82f6"),
+                "color_hex": zdata.get("color_hex"),
                 "description": zdata.get("description", "")
             })
         zones_list.sort(key=lambda z: z["order"])
@@ -888,6 +890,64 @@ class TopologyService:
                 "warning_message": link_warning_msg
             })
 
+        # Bảo toàn các liên kết inter-switch đang DOWN ngay cả khi Ryu rest_topology (LLDP) đã xóa khỏi raw_links
+        down_pair_keys = set()
+        down_pairs = set()
+        if down_links:
+            for d_pair in down_links:
+                if len(d_pair) >= 2:
+                    down_pairs.add(f"{d_pair[0]}-{d_pair[1]}")
+                    down_pairs.add(f"{d_pair[1]}-{d_pair[0]}")
+                    down_pair_keys.add(self._canonical_pair_key(d_pair[0], d_pair[1]))
+
+        if down_pair_keys:
+            devices_meta = self.metadata.get("devices", {})
+            for lk in self.metadata.get("links", []):
+                raw_u = str(lk.get("src", "")).strip()
+                raw_v = str(lk.get("dst", "")).strip()
+                if not raw_u or not raw_v:
+                    continue
+                u_dev_m = devices_meta.get(raw_u, {})
+                v_dev_m = devices_meta.get(raw_v, {})
+                if ("ip" in u_dev_m and "mac" in u_dev_m) or ("ip" in v_dev_m and "mac" in v_dev_m):
+                    continue
+                pk = self._canonical_pair_key(raw_u, raw_v)
+                if pk in seen_pairs or pk not in down_pair_keys:
+                    continue
+                u_num = parse_switch_dpid(raw_u, self.devices_by_id)
+                v_num = parse_switch_dpid(raw_v, self.devices_by_id)
+                src_node = sw_id_map.get(raw_u) or (sw_id_map.get(str(u_num)) if u_num is not None else None)
+                dst_node = sw_id_map.get(raw_v) or (sw_id_map.get(str(v_num)) if v_num is not None else None)
+                if not src_node or not dst_node or src_node not in processed_node_ids or dst_node not in processed_node_ids:
+                    continue
+                seen_pairs.add(pk)
+                with self._scaling_lock:
+                    scaled_cap = self._scaled_link_capacities.get(pk)
+                if scaled_cap is not None and scaled_cap > 0.0:
+                    cap_str = f"{int(scaled_cap) if float(scaled_cap).is_integer() else round(float(scaled_cap), 2)}M"
+                else:
+                    cap_str = str(lk.get("capacity") or lk.get("bandwidth") or "0M")
+                del_str = str(lk.get("delay") or "0ms")
+                links.append({
+                    "id": lk.get("id", f"link_{src_node}_{dst_node}"),
+                    "source": src_node,
+                    "target": dst_node,
+                    "src_port": lk.get("src_port"),
+                    "dst_port": lk.get("dst_port"),
+                    "capacity": cap_str,
+                    "delay": del_str,
+                    "current_traffic_mbps": 0.0,
+                    "rtt_ms": None,
+                    "loss_pct": None,
+                    "is_congested": False,
+                    "status": "down",
+                    "is_down": True,
+                    "is_bidirectional": lk.get("is_bidirectional", True),
+                    "discovery_status": "DOWN",
+                    "is_unconfigured": False,
+                    "warning_message": None,
+                })
+
         # Gộp cả host-to-switch links vào đồ thị tổng thể
         links.extend(host_to_switch_links)
 
@@ -940,11 +1000,8 @@ class TopologyService:
                 is_steered = any(wan_id != str(default_path_id) for wan_id in traversed_wan_nodes)
                 active_path_id = traversed_wan_nodes[0] if traversed_wan_nodes else str(default_path_id)
 
-                # Lấy mã màu chuẩn trực tiếp từ metadata zones (Không hardcode trong service)
-                src_zone = str(src_dev.get("zone", "")).upper() if src_dev else ""
-                zone_color = self.zones_dict.get(src_zone, {}).get("color_hex", "#3b82f6")
-                highlight_color = "#f97316" if is_steered else zone_color
-
+                # Nguyên tắc XIII (Presentation Decoupling): Backend chỉ trả ngữ nghĩa trạng thái tuyến,
+                # không hardcode mã màu UI (#f97316 / #3b82f6) hay trộn màu Zone lên đường luồng.
                 active_flow_paths.append({
                     "flow_id": f"flow_{src_id}_to_{dst_id}",
                     "source": src_id,
@@ -955,9 +1012,79 @@ class TopologyService:
                     "active_path_id": active_path_id,
                     "is_transit_flow": bool(traversed_wan_nodes),
                     "state": "STEERED_PATH" if is_steered else "DEFAULT_PATH",
-                    "highlight_color": highlight_color,
+                    "highlight_color": None,
                     "used_flow_rules": True
                 })
+
+            # Đồng bộ luồng đang STEERED (cookie=100, priority=200) từ Policy/Control vào active_flow_paths
+            is_steered_active = (
+                str(routing_state or "").upper() == "STEERED"
+                and str(active_path or "") not in ("", "IDLE", "DEFAULT")
+                and str(active_path) != str(default_path_id)
+            )
+            if is_steered_active:
+                sm_endpoints: Optional[Set[str]] = None
+                if isinstance(steered_match, dict):
+                    sm_src_raw = steered_match.get("ipv4_src") or steered_match.get("eth_src")
+                    sm_dst_raw = steered_match.get("ipv4_dst") or steered_match.get("eth_dst")
+                    sm_src_dev = (
+                        self.devices_by_ip.get(str(sm_src_raw))
+                        or self.devices_by_mac.get(str(sm_src_raw).lower())
+                    ) if sm_src_raw else None
+                    sm_dst_dev = (
+                        self.devices_by_ip.get(str(sm_dst_raw))
+                        or self.devices_by_mac.get(str(sm_dst_raw).lower())
+                    ) if sm_dst_raw else None
+                    if sm_src_dev and sm_dst_dev:
+                        sm_endpoints = {
+                            str(sm_src_dev.get("meta_id")),
+                            str(sm_dst_dev.get("meta_id")),
+                        }
+
+                target_steer_id = str(active_path).strip()
+                target_steer_dpid = parse_switch_dpid(target_steer_id, self.devices_by_id)
+                target_steer_norm = str(target_steer_dpid) if target_steer_dpid is not None else target_steer_id
+
+                for af in active_flow_paths:
+                    af_src = str(af.get("source", ""))
+                    af_dst = str(af.get("target", ""))
+                    if sm_endpoints is not None:
+                        if {af_src, af_dst} != sm_endpoints:
+                            continue
+                    elif not af.get("is_transit_flow"):
+                        continue
+
+                    try:
+                        flow_disc = self.discover_transit_paths(source_id=af_src, target_id=af_dst)
+                    except Exception as e:
+                        logger.warning(f"[TopologyService Warning] Lỗi discover_transit_paths khi overlay STEERED {af_src}->{af_dst}: {e}")
+                        continue
+                    f_paths = flow_disc.get("paths", {})
+                    chosen = f_paths.get(target_steer_id) or f_paths.get(target_steer_norm)
+                    raw_sw_nodes = chosen.get("path_nodes") if isinstance(chosen, dict) else None
+                    if not raw_sw_nodes:
+                        continue
+
+                    steered_sw_ids = [
+                        sw_id_map.get(str(sw), f"s{sw}" if str(sw).isdigit() else str(sw))
+                        for sw in raw_sw_nodes
+                    ]
+                    src_attach = self._resolve_switch_for_endpoint(af_src)
+                    src_attach_id = sw_id_map.get(str(src_attach), f"s{src_attach}" if str(src_attach).isdigit() else str(src_attach)) if src_attach else None
+                    if src_attach_id and len(steered_sw_ids) >= 2 and steered_sw_ids[-1] == src_attach_id:
+                        steered_sw_ids = list(reversed(steered_sw_ids))
+
+                    new_full_nodes = [af_src] + steered_sw_ids + [af_dst]
+                    new_steps = [
+                        {"from": new_full_nodes[idx], "to": new_full_nodes[idx + 1]}
+                        for idx in range(len(new_full_nodes) - 1)
+                    ]
+                    af["path_nodes"] = new_full_nodes
+                    af["links"] = new_steps
+                    af["routing_state"] = "STEERED"
+                    af["state"] = "STEERED_PATH"
+                    af["active_path_id"] = target_steer_norm
+                    af["is_transit_flow"] = True
         else:
             # Tuân thủ Principle VIII: Cấm tuyệt đối silent fallback sang path_tracer hay dữ liệu giả lập.
             # Báo cáo rõ ràng trạng thái: Nếu Controller không kết nối được -> Ghi nhận cảnh báo lỗi.
@@ -992,25 +1119,20 @@ class TopologyService:
                             flow_rate_map[f"{u_n}-{v_n}"] = flow_rate_map.get(f"{u_n}-{v_n}", 0.0) + rate
                             flow_rate_map[f"{v_n}-{u_n}"] = flow_rate_map.get(f"{v_n}-{u_n}", 0.0) + rate
 
-        down_pairs = set()
-        if down_links:
-            for d_pair in down_links:
-                if len(d_pair) >= 2:
-                    down_pairs.add(f"{d_pair[0]}-{d_pair[1]}")
-                    down_pairs.add(f"{d_pair[1]}-{d_pair[0]}")
-
         # Tính toán trạng thái nghẽn liên kết (is_congested) TUYỆT ĐỐI dựa trên dữ liệu đo đạc thực tế per-port
         # Triệt tiêu 100% việc gán đè băng thông ảo (Silent Fallback Overwrite) vào các link
         for lk_entry in links:
             s_name = lk_entry.get("source", "")
             t_name = lk_entry.get("target", "")
             pair = f"{s_name}-{t_name}"
+            canon_pk = self._canonical_pair_key(s_name, t_name)
             is_in_path = pair in active_pair_keys or f"{t_name}-{s_name}" in active_pair_keys
 
             # Xử lý sự cố đứt cáp vật lý (Link Down)
-            if pair in down_pairs or f"{t_name}-{s_name}" in down_pairs:
+            if pair in down_pairs or f"{t_name}-{s_name}" in down_pairs or canon_pk in down_pair_keys:
                 lk_entry["status"] = "down"
                 lk_entry["is_down"] = True
+                lk_entry["discovery_status"] = "DOWN"
                 lk_entry["current_traffic_mbps"] = 0.0
                 lk_entry["is_congested"] = False
                 continue
@@ -1032,7 +1154,7 @@ class TopologyService:
                     logger.warning(f"[Topology Service Warning] Giá trị current_traffic_mbps không hợp lệ ({raw_cur_traffic}) trên link '{pair}': {e}. Gán tạm 0.0.")
                     cur_traffic = 0.0
             is_bw_congested = (cur_traffic >= cap_numeric * self.congestion_threshold) if cap_numeric > 0 else False
-            lk_entry["is_congested"] = is_bw_congested or lk_entry.get("is_congested", False)
+            lk_entry["is_congested"] = is_bw_congested
 
         # 6. Tính toán tải thực tế (load_percent) động cho tất cả các Switch và Host
         # Tải của node phản ánh mức độ sử dụng cao nhất trong các cổng/liên kết kề: max(traffic_i / capacity_i) * 100%

@@ -107,21 +107,21 @@ function TrafficEdgeComponent({
   let strokeDasharray: string | undefined;
 
   if (isDown) {
-    strokeColor = '#ef4444';
+    strokeColor = 'var(--noc-offline)';
     strokeWidth = 2.5;
     strokeDasharray = '6 5';
   } else if (isUnconfigured) {
-    strokeColor = '#f59e0b';
+    strokeColor = 'var(--noc-warn)';
     strokeWidth = 2.2;
     strokeDasharray = '5 4';
   } else if (isCongested) {
-    strokeColor = '#ef4444';
+    strokeColor = 'var(--noc-offline)';
     strokeWidth = 3.5;
   } else if (shouldAnimate && highlightColor) {
     strokeColor = highlightColor;
     strokeWidth = 2.8;
   } else if (hasTraffic) {
-    strokeColor = '#3b82f6';
+    strokeColor = 'var(--noc-accent)';
     strokeWidth = 2.5;
   }
 
@@ -130,7 +130,7 @@ function TrafficEdgeComponent({
   }
 
   const animDuration = isCongested ? '1.1s' : hasTraffic ? '1.6s' : '2.1s';
-  const particleColor = isCongested ? '#fca5a5' : highlightColor ?? '#60a5fa';
+  const particleColor = isCongested ? 'var(--noc-offline)' : highlightColor ?? 'var(--noc-accent)';
   const showLabel = isDown || isCongested || hasTraffic || selected;
 
   return (
@@ -168,7 +168,7 @@ function TrafficEdgeComponent({
       {/* Directional packet flow particles active strictly while real traffic is flowing */}
       {shouldAnimate && (
         <g pointerEvents="none">
-          {(flowDirection === 'forward' || flowDirection === 'both' || flowDirection === 'none') && (
+          {(flowDirection === 'forward' || flowDirection === 'both') && (
             <circle r={3.6} fill={particleColor}>
               <animateMotion dur={animDuration} repeatCount="indefinite" path={path} />
             </circle>

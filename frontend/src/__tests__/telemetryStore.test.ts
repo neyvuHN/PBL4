@@ -8,6 +8,7 @@ import {
   appendLogEntries,
   buildMatchFieldsFrom5Tuple,
   deriveConnectionState,
+  deriveSnapshotTransitionLogs,
   freezeChartOnDisconnect,
   normalizePortEventsToLogs,
   normalizeWarningsToLogs,
@@ -377,5 +378,63 @@ describe('useNocTelemetry state helpers (T009)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear chart history' }));
     expect(onClearHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs autonomous REROUTE, RESTORE, SCALE_UP, SCALE_DOWN, and scaling errors from status snapshots', () => {
+    const base = createStatus({
+      mode: 'AUTO_AI',
+      routing_state: 'DEFAULT',
+      active_path_id: '16',
+    });
+
+    const steered = createStatus({
+      mode: 'AUTO_AI',
+      routing_state: 'STEERED',
+      active_path_id: '17',
+    });
+    const rerouteLogs = deriveSnapshotTransitionLogs(base, steered, 1700000001000);
+    expect(rerouteLogs).toHaveLength(1);
+    expect(rerouteLogs[0].category).toBe('CONTROL');
+    expect(rerouteLogs[0].title).toContain('REROUTE');
+
+    const scaledUp = createStatus({
+      mode: 'AUTO_AI',
+      routing_state: 'DEFAULT',
+      active_path_id: '16',
+      scaling_state: {
+        is_scaled: true,
+        scaled_path_id: '16',
+        baseline_capacity_mbps: 50,
+        effective_capacity_mbps: 75,
+        scale_down_hold_sec: 30,
+        scale_down_elapsed_sec: 0,
+        last_scaling_action: 'SCALE_UP',
+        last_scaling_reason: 'Predicted saturation on primary path',
+        last_scaling_error: null,
+      },
+    });
+    const scaleAndRestoreLogs = deriveSnapshotTransitionLogs(steered, scaledUp, 1700000002000);
+    expect(scaleAndRestoreLogs).toHaveLength(2);
+    expect(scaleAndRestoreLogs.some((e) => e.title.includes('SCALE_UP'))).toBe(true);
+    expect(scaleAndRestoreLogs.some((e) => e.title.includes('RESTORE'))).toBe(true);
+
+    const scaleErr = createStatus({
+      mode: 'AUTO_AI',
+      scaling_state: {
+        is_scaled: false,
+        scaled_path_id: null,
+        baseline_capacity_mbps: null,
+        effective_capacity_mbps: null,
+        scale_down_hold_sec: 30,
+        scale_down_elapsed_sec: 0,
+        last_scaling_action: 'ERROR',
+        last_scaling_reason: 'tc class change failed',
+        last_scaling_error: 'Timeout contacting Mininet scaling agent',
+      },
+    });
+    const errLogs = deriveSnapshotTransitionLogs(scaledUp, scaleErr, 1700000003000);
+    expect(errLogs).toHaveLength(1);
+    expect(errLogs[0].category).toBe('ERROR');
+    expect(errLogs[0].details).toContain('Mininet scaling agent');
   });
 });

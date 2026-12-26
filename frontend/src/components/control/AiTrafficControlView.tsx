@@ -22,12 +22,34 @@ import {
   ThemeMode,
   TopFlowInfo,
   TopologyData,
+  TopologyLink,
   TopologyNode,
 } from '@/types/network';
 import { TrafficChart } from '@/components/common/TrafficChart';
 import { ScenarioFaultLabPanel } from '@/components/control/ScenarioFaultLabPanel';
 
 export const AUTO_AI_LOCKOUT_PROMPT = 'Switch to MANUAL mode to perform manual steering.';
+
+export function isCandidatePathDown(
+  pathId: string,
+  links: TopologyLink[] | undefined
+): boolean {
+  if (!links || links.length === 0) {
+    return false;
+  }
+  const normTarget = pathId.trim().replace(/^s(?=\d+$)/i, '');
+  if (!normTarget) {
+    return false;
+  }
+  return links.some((lnk) => {
+    if (String(lnk.discovery_status || '').toUpperCase() !== 'DOWN') {
+      return false;
+    }
+    const srcNorm = lnk.source.trim().replace(/^s(?=\d+$)/i, '');
+    const dstNorm = lnk.target.trim().replace(/^s(?=\d+$)/i, '');
+    return srcNorm === normTarget || dstNorm === normTarget;
+  });
+}
 
 const IPV4_REGEX =
   /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
@@ -391,6 +413,7 @@ export function AiTrafficControlView({
               {availablePaths.map((p) => {
                 const isActive = status?.active_path_id === p.path_id;
                 const isChosen = selectedPathId === p.path_id;
+                const isDown = isCandidatePathDown(p.path_id, topology?.links);
 
                 return (
                   <button
@@ -400,18 +423,27 @@ export function AiTrafficControlView({
                     className={`text-left rounded-xl p-3 border transition-colors ${
                       isChosen
                         ? 'border-noc-accent bg-blue-500/10'
-                        : 'noc-card border-noc-border hover:border-noc-borderStrong'
+                        : isDown
+                          ? 'noc-card border-rose-500/40 opacity-85 hover:border-rose-500/60'
+                          : 'noc-card border-noc-border hover:border-noc-borderStrong'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-noc-text">
                         {p.label} <span className="font-mono text-noc-muted">(#{p.path_id})</span>
                       </span>
-                      {isActive && (
-                        <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/40">
-                          ACTIVE
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        {isDown && (
+                          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-rose-500/15 text-rose-400 border border-rose-500/40">
+                            DOWN
+                          </span>
+                        )}
+                        {isActive && (
+                          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/40">
+                            ACTIVE
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono text-noc-muted">
                       <span>Capacity: {p.capacity_mbps} Mbps</span>

@@ -1,13 +1,16 @@
 # ==============================================================================
 # PBL4 SDN-AI Orchestrator - Scenario 1: Normal Traffic Baseline
-# Mô phỏng hoạt động thường nhật: nhiều host gửi nhận dữ liệu đồng thời ở tải
-# thấp/trung bình (Internet/DMZ, Web, ERP, nội bộ LAN, Data Center, Cloud).
-# Tải WAN2 giữ quanh 18-23 Mbps (< 50%), không vượt ngưỡng (Zero False Reroute).
+# Mô phỏng hoạt động thường nhật qua WAN & Internet/Cloud (không gồm trao đổi nội bộ LAN/DC):
+# - Employee A1 (h_a1) truy cập Web Server 1 (~10 Mbps TCP qua WAN2)
+# - Employee B1 (h_b1) thao tác ERP Server (~10 Mbps TCP qua WAN2)
+# - External User (ext_usr) từ ngoài Internet/DMZ truy cập Web Server 1 (~12 Mbps TCP)
+# - IT Workstation (h_it) truy cập dịch vụ Cloud bên ngoài (~12 Mbps TCP)
+# Tải WAN2 giữ quanh ~20 Mbps (< 50%), không vượt ngưỡng (Zero False Reroute).
 # ==============================================================================
 
 version: "1.0"
 scenario_name: "scenario_1_normal_traffic"
-description: "Tải nền đa dạng trong điều kiện hoạt động bình thường của toàn doanh nghiệp"
+description: "Tải nền liên mạng bình thường qua WAN, DMZ và Cloud (đã lược bỏ các luồng nội bộ LAN/DC)"
 seed: 42
 total_duration_sec: 75
 
@@ -17,16 +20,10 @@ servers:
     ports: [5201, 5202]
   - host: "h_erp"
     ports: [5201]
-  - host: "h_db"
-    ports: [5201]
   - host: "h_cloud"
     ports: [5201]
-  - host: "h_a2"
-    ports: [5201]
-  - host: "h_sales"
-    ports: [5201]
 
-# 2. Tải nền doanh nghiệp duy trì liên tục (Normal Workload)
+# 2. Tải nền nghiệp vụ duy trì liên tục (Normal Workload)
 # Lưu ý: Không chỉ định switch path. Đường đi do SDN Controller tính toán động.
 normal_workload:
   enabled: true
@@ -51,7 +48,7 @@ normal_workload:
       jitter_mbps: 1.5           # Dao động [8.5 - 11.5] Mbps
       interval_sec: 25
 
-    # Luồng 3: Người dùng ngoài Internet (DMZ) truy cập Web Server 1 qua Firewall/LB
+    # Luồng 3: Người dùng ngoài Internet (DMZ) truy cập Web Server 1 qua Firewall/OVS Edge
     - name: "dmz_external_web"
       src: "ext_usr"
       dst_ip: "10.0.4.11"        # h_web1
@@ -61,37 +58,7 @@ normal_workload:
       jitter_mbps: 2.0           # Dao động [10.0 - 14.0] Mbps
       interval_sec: 25
 
-    # Luồng 4: Giao tiếp nội bộ Chi nhánh A (A1 chia sẻ file cho A2 qua Access SW A, không qua WAN)
-    - name: "branch_a_local_share"
-      src: "h_a1"
-      dst_ip: "10.0.5.20"        # h_a2
-      port: 5201
-      protocol: "tcp"
-      base_rate_mbps: 15.0
-      jitter_mbps: 2.0
-      interval_sec: 25
-
-    # Luồng 5: Giao tiếp nội bộ Trụ sở chính (HR gửi dữ liệu sang Sales qua Office Access SW)
-    - name: "hq_internal_transfer"
-      src: "h_hr"
-      dst_ip: "10.0.3.20"        # h_sales
-      port: 5201
-      protocol: "tcp"
-      base_rate_mbps: 25.0
-      jitter_mbps: 3.0
-      interval_sec: 25
-
-    # Luồng 6: Giao tiếp East-West nội bộ Data Center (Web Server 1 gọi Database Server)
-    - name: "dc_east_west_db"
-      src: "h_web1"
-      dst_ip: "10.0.4.21"        # h_db
-      port: 5201
-      protocol: "tcp"
-      base_rate_mbps: 30.0
-      jitter_mbps: 4.0
-      interval_sec: 25
-
-    # Luồng 7: Nhân viên IT truy cập dịch vụ Cloud bên ngoài (Outbound Traffic)
+    # Luồng 4: Nhân viên IT truy cập dịch vụ Cloud bên ngoài (Outbound Traffic)
     - name: "it_outbound_cloud"
       src: "h_it"
       dst_ip: "10.0.1.30"        # h_cloud

@@ -306,6 +306,36 @@ class TestTelemetryService(unittest.IsolatedAsyncioTestCase):
         self.service.update_routing_state("15", "STEERED", {"ipv4_src": "10.0.5.10", "ipv4_dst": "10.0.4.11"})
         self.assertEqual(self.service.get_history(), [15.5])
 
+    async def test_14_poll_once_populates_down_links_and_syncs_surge_active(self):
+        """poll_once() phải suy diễn down_links từ port_events/probe_links và tự đồng bộ surge_active."""
+        self.mock_monitor.get_network_telemetry.return_value = {
+            "is_connected": True,
+            "active_switches": 4,
+            "packet_loss": 0.0,
+            "top_heavy_flows": [],
+        }
+        self.mock_monitor.calculate_path_bandwidth.return_value = 95.0
+        self.mock_monitor.get_bottleneck_switch.return_value = "12"
+        self.mock_monitor.calculate_latency_ms.return_value = 4.0
+        self.mock_monitor.get_active_probe_metrics.return_value = {"links": {}}
+        self.mock_monitor.get_port_events.return_value = [
+            {"dpid": 12, "port_no": 3, "status": "DOWN", "link_down": True},
+        ]
+
+        snap_down = await self.service.poll_once()
+        self.assertTrue(snap_down["surge_active"])
+        self.assertEqual(self.service.get_state()["down_links"], [["12", "16"]])
+
+        # Khi cổng phục hồi UP và tải giảm về 10 Mbps, down_links rỗng và surge_active=False
+        self.mock_monitor.calculate_path_bandwidth.return_value = 10.0
+        self.mock_monitor.get_port_events.return_value = [
+            {"dpid": 12, "port_no": 3, "status": "DOWN", "link_down": True},
+            {"dpid": 12, "port_no": 3, "status": "UP", "link_down": False},
+        ]
+        snap_up = await self.service.poll_once()
+        self.assertFalse(snap_up["surge_active"])
+        self.assertEqual(self.service.get_state()["down_links"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

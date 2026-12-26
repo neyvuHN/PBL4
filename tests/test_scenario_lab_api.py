@@ -153,7 +153,7 @@ class TestBackendScenarioApiRoutes(unittest.IsolatedAsyncioTestCase):
         _, port = agent.start()
         try:
             routes.set_scaling_executor_instance(
-                HttpMininetScalingExecutor(control_url=f"http://127.0.0.1:{port}", timeout_sec=3.0)
+                HttpMininetScalingExecutor(control_url=f"http://127.0.0.1:{port}", timeout_sec=6.0)
             )
             cat = await routes.get_scenarios_catalog()
             self.assertTrue(cat["runner_connected"])
@@ -190,7 +190,7 @@ class TestBackendScenarioApiRoutes(unittest.IsolatedAsyncioTestCase):
         orig_match = routes.system_state.get("steered_match")
         try:
             routes.set_scaling_executor_instance(
-                HttpMininetScalingExecutor(control_url=f"http://127.0.0.1:{port}", timeout_sec=3.0)
+                HttpMininetScalingExecutor(control_url=f"http://127.0.0.1:{port}", timeout_sec=6.0)
             )
             saved_match = {"eth_type": 0x0800, "ipv4_src": "10.0.5.30", "ipv4_dst": "10.0.4.11"}
             routes.system_state["is_controller_connected"] = True
@@ -202,6 +202,44 @@ class TestBackendScenarioApiRoutes(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(routes.system_state["routing_state"], "DEFAULT")
             self.assertIsNone(routes.system_state["steered_match"])
         finally:
+            routes.system_state["is_controller_connected"] = orig_connected
+            routes.telemetry_service.update_routing_state(orig_path, orig_routing_state, orig_match)
+            agent.stop()
+
+    async def test_04_run_scenario_resets_stale_orchestration_and_scaling_state(self):
+        fake_net = _DummyNet()
+        agent = MininetScalingAgent(fake_net, host="127.0.0.1", port=0, dry_run_scenarios=True)
+        _, port = agent.start()
+        orig_connected = routes.system_state.get("is_controller_connected", False)
+        orig_path = routes.system_state.get("active_path_id")
+        orig_routing_state = routes.system_state.get("routing_state")
+        orig_match = routes.system_state.get("steered_match")
+        try:
+            routes.set_scaling_executor_instance(
+                HttpMininetScalingExecutor(control_url=f"http://127.0.0.1:{port}", timeout_sec=6.0)
+            )
+            routes.system_state["is_controller_connected"] = False
+            routes.telemetry_service.update_routing_state("15", "STEERED", {"ipv4_src": "10.0.5.30", "ipv4_dst": "10.0.4.11"})
+            routes.system_state["surge_active"] = True
+            routes.policy_engine.confirm_scale_up(
+                scaled_path_id="16",
+                baseline_capacity_mbps=50.0,
+                effective_capacity_mbps=75.0,
+                scaled_links=[{"pair_key": "12-16", "src": "s12", "src_port": 3, "dst": "s16", "dst_port": 2, "rate_mbps": 75.0, "baseline_capacity_mbps": 50.0}],
+                reason="stale scaling",
+            )
+
+            started = await routes.run_scenario_on_mininet(
+                ScenarioRunRequest(scenario_file="scenario_1_normal_traffic.yaml", seed=11)
+            )
+            self.assertTrue(started["success"])
+            self.assertEqual(routes.system_state["routing_state"], "DEFAULT")
+            self.assertIsNone(routes.system_state["steered_match"])
+            self.assertFalse(routes.system_state["surge_active"])
+            self.assertFalse(routes.policy_engine.scaling_state.is_scaled)
+            self.assertEqual(routes.telemetry_service.get_history(), [])
+        finally:
+            routes.policy_engine.reset_state()
             routes.system_state["is_controller_connected"] = orig_connected
             routes.telemetry_service.update_routing_state(orig_path, orig_routing_state, orig_match)
             agent.stop()

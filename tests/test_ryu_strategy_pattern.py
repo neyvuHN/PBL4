@@ -126,6 +126,107 @@ class TestRyuAppStrategyPattern(unittest.TestCase):
         with self.assertRaises(KeyError):
             BaseRoutingStrategy.get_port_metric(metric_tuple, 12, 99)
 
+    def test_07_port_capacities_used_and_idle_resets(self):
+        """port_stats_reply_handler phải dùng capacity đúng theo từng cổng và reset về 0.0 khi rảnh rỗi."""
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        # Link s12:3 <-> s16:2 có capacity 50M trong topology_metadata.json
+        self.assertEqual(self.controller.port_capacities.get((12, 3)), 50.0)
+        self.assertEqual(self.controller.port_capacities.get((16, 2)), 50.0)
+
+        handler = self.controller.port_stats_reply_handler
+        dp = SimpleNamespace(id=12)
+
+        def make_ev(rx_b, tx_b, rx_p=100, tx_p=100, rx_d=0, tx_d=0):
+            stat = SimpleNamespace(
+                port_no=3,
+                rx_bytes=rx_b,
+                tx_bytes=tx_b,
+                rx_packets=rx_p,
+                tx_packets=tx_p,
+                rx_dropped=rx_d,
+                tx_dropped=tx_d,
+                rx_errors=0,
+                tx_errors=0,
+            )
+            return SimpleNamespace(msg=SimpleNamespace(datapath=dp, body=[stat]))
+
+        import controller.ryu_app as ryu_mod
+        orig_time = ryu_mod.time.time
+        try:
+            ryu_mod.time.time = MagicMock(side_effect=[100.0, 102.0, 104.0])
+            handler(make_ev(0, 0, 0, 0, 0, 0))
+            # +2s với 6,250,000 bytes TX = 25.0 Mbps trên link 50M => 50.0% utilization, 50% drop
+            handler(make_ev(0, 6_250_000, 0, 100, 0, 100))
+            self.assertEqual(self.controller.telemetry_summary_cache["port_bandwidth_map"]["12_3"], 25.0)
+            self.assertEqual(self.controller.telemetry_summary_cache["port_utilization_map"]["12_3"], 50.0)
+            self.assertEqual(self.controller.telemetry_summary_cache["max_bandwidth_mbps"], 25.0)
+            self.assertEqual(self.controller.telemetry_summary_cache["packet_loss"], 50.0)
+
+            # +2s tiếp theo không có byte/packet mới => cả bandwidth lẫn packet_loss phải giảm về 0.0
+            handler(make_ev(0, 6_250_000, 0, 100, 0, 100))
+            self.assertEqual(self.controller.telemetry_summary_cache["max_bandwidth_mbps"], 0.0)
+            self.assertEqual(self.controller.telemetry_summary_cache["packet_loss"], 0.0)
+        finally:
+            ryu_mod.time.time = orig_time
+
+    def test_08_link_up_resets_probe_loss_and_flow_removed_cleans_routes(self):
+        """Link UP phải reset sliding window probe_stats và EventOFPFlowRemoved dọn tuyến hết hạn."""
+        from types import SimpleNamespace
+
+        self.controller.probe_stats["12-16"] = {
+            "src_dpid": 12,
+            "dst_dpid": 16,
+            "sent": 10,
+            "recv": 0,
+            "sent_times": [1.0, 2.0],
+            "recv_times": [],
+            "rtt_list": [5.0],
+            "last_rtt_ms": 5.0,
+            "avg_rtt_ms": 5.0,
+            "loss_pct": 100.0,
+            "last_update": 10.0,
+        }
+        self.controller._apply_link_up_recovery([(12, 16)])
+        self.assertEqual(self.controller.probe_stats["12-16"]["loss_pct"], 0.0)
+        self.assertEqual(self.controller.probe_stats["12-16"]["sent"], 0)
+        self.assertEqual(self.controller.probe_stats["12-16"]["sent_times"], [])
+
+        # Kiểm tra flow_removed_handler
+        key = ("00:00:00:00:05:10", "00:00:00:00:04:11")
+        self.controller.installed_routes[key] = {
+            "path": [11, 12, 16, 7],
+            "src_info": (11, 1),
+            "dst_info": (7, 1),
+        }
+        ofproto = SimpleNamespace(OFPRR_IDLE_TIMEOUT=0, OFPRR_HARD_TIMEOUT=1, OFPRR_DELETE=2)
+        dp = SimpleNamespace(id=12, ofproto=ofproto)
+
+        # DELETE không được xóa nhầm installed_routes mới cài đè
+        ev_del = SimpleNamespace(
+            msg=SimpleNamespace(
+                datapath=dp,
+                reason=ofproto.OFPRR_DELETE,
+                cookie=0,
+                match={"eth_src": key[0], "eth_dst": key[1]},
+            )
+        )
+        self.controller.flow_removed_handler(ev_del)
+        self.assertIn(key, self.controller.installed_routes)
+
+        # IDLE_TIMEOUT ở cookie=0 phải dọn sạch installed_routes
+        ev_idle = SimpleNamespace(
+            msg=SimpleNamespace(
+                datapath=dp,
+                reason=ofproto.OFPRR_IDLE_TIMEOUT,
+                cookie=0,
+                match={"eth_src": key[0], "eth_dst": key[1]},
+            )
+        )
+        self.controller.flow_removed_handler(ev_idle)
+        self.assertNotIn(key, self.controller.installed_routes)
+
 
 if __name__ == "__main__":
     unittest.main()

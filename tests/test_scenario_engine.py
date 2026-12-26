@@ -159,6 +159,19 @@ class TestScenarioEngineSuite(unittest.TestCase):
         mock_proc.kill.assert_called_once()
         self.assertEqual(len(gen.active_flows), 0)
 
+    def test_08_normal_workload_runs_continuously_for_total_duration(self):
+        """Tải nền mặc định phải chạy 1 mạch xuyên suốt total_duration_sec (ví dụ 75s ở KB1), tránh ngắt 25s gây server busy."""
+        scenario_path = os.path.join(self.scenarios_dir, "scenario_1_normal_traffic.yaml")
+        engine = ScenarioEngine(scenario_path=scenario_path, seed=42, dry_run=True, time_scale=0.001)
+        engine.running = True
+        engine._normal_workload_worker(net=None)
+
+        flows = engine.traffic_gen.active_flows
+        self.assertEqual(len(flows), 4)
+        self.assertEqual({fl.src for fl in flows}, {"h_a1", "h_b1", "ext_usr", "h_it"})
+        for fl in flows:
+            self.assertEqual(fl.duration_sec, 75)
+
 
 if __name__ == "__main__":
     unittest.main()

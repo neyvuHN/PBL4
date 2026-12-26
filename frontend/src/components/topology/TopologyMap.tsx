@@ -195,6 +195,7 @@ interface TopologyMapProps {
 interface DirectedFlowInfo {
   forward: boolean;
   reverse: boolean;
+  isSteered: boolean;
   color: string;
 }
 
@@ -250,9 +251,9 @@ interface DirectedFlowInfo {
   // Paint partial routes first so fully active routes overwrite shared links with authoritative color
   orderedFlows.sort((a, b) => Number(a.isFullyActive) - Number(b.isFullyActive));
 
-  for (const { flow, isFullyActive } of orderedFlows) {
+  for (const { flow } of orderedFlows) {
     const isSteered = flow.state === 'STEERED_PATH' || flow.routing_state === 'STEERED';
-    const color = flow.highlight_color || (isSteered ? '#a855f7' : '#3b82f6');
+    const routeColor = isSteered ? 'var(--noc-steered)' : 'var(--noc-accent)';
     const hops = Array.isArray(flow.links) ? flow.links : [];
 
     for (const hop of hops) {
@@ -265,7 +266,8 @@ interface DirectedFlowInfo {
       const existing = directedMap.get(pairKey) ?? {
         forward: false,
         reverse: false,
-        color,
+        isSteered: false,
+        color: routeColor,
       };
 
       if (isCanonicalForward) {
@@ -273,8 +275,11 @@ interface DirectedFlowInfo {
       } else {
         existing.reverse = true;
       }
-      if (isSteered || isFullyActive) {
-        existing.color = color;
+      if (isSteered) {
+        existing.isSteered = true;
+        existing.color = 'var(--noc-steered)';
+      } else if (!existing.isSteered) {
+        existing.color = 'var(--noc-accent)';
       }
       directedMap.set(pairKey, existing);
     }
@@ -1220,28 +1225,28 @@ interface DirectedFlowInfo {
 
           <div className="hidden xl:flex flex-wrap items-center gap-3 text-[11px] text-noc-secondary">
             <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
+              <span className="w-2.5 h-2.5 rounded-full bg-noc-online" />
               Online
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
+              <span className="w-2.5 h-2.5 rounded-full bg-noc-offline" />
               Offline
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full border border-dashed border-amber-400 bg-amber-400/20" />
+              <span className="w-2.5 h-2.5 rounded-full border border-dashed border-noc-warn bg-noc-warn/20" />
               Unconfigured
             </span>
             <span className="w-px h-3.5 bg-noc-border" />
             <span className="flex items-center gap-1.5">
-              <span className="w-3.5 h-0.5 bg-blue-500 inline-block" />
+              <span className="w-3.5 h-0.5 bg-noc-accent inline-block" />
               Default Flow
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="w-3.5 h-0.5 bg-purple-500 inline-block" />
+              <span className="w-3.5 h-0.5 bg-noc-steered inline-block" />
               Steered Flow
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="w-3.5 h-0.5 bg-red-500 inline-block" />
+              <span className="w-3.5 h-0.5 bg-noc-offline inline-block" />
               Congested Link
             </span>
           </div>

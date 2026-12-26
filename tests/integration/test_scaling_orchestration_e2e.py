@@ -226,6 +226,89 @@ class TestScalingRunnerContract(unittest.TestCase):
             reset_link_port_capacities()
             agent.stop()
 
+    def test_05_auto_ai_scales_up_when_steered_path15_and_default_path16_both_saturated(self):
+        """Tái hiện lỗi thực tế Kịch bản 3 Case 3: đang STEERED WAN1 (19.9M) + WAN2 (46.7M) phải tự SCALE_UP WAN2."""
+        import asyncio
+        from unittest.mock import patch
+        from backend_ai.api import routes
+        from backend_ai.decision.policy import policy_engine
+        from backend_ai.services.topology_service import topology_service
+        from network.dpid_utils import reset_link_port_capacities
+
+        fake_net = _FakeNet()
+        s14 = _FakeSwitch("s14")
+        s8 = _FakeSwitch("s8")
+        s16 = fake_net.nameToNode["s16"]
+        i14_3 = _FakeIntf("s14-eth3", bw=50.0)
+        i16_2 = _FakeIntf("s16-eth2", bw=50.0)
+        lk14 = SimpleNamespace(intf1=i14_3, intf2=i16_2)
+        i14_3.link = lk14
+        i16_2.link = lk14
+        s14.intfs[3] = i14_3
+        s16.intfs[2] = i16_2
+
+        i16_4 = _FakeIntf("s16-eth4", bw=50.0)
+        i8_5 = _FakeIntf("s8-eth5", bw=50.0)
+        lk8 = SimpleNamespace(intf1=i16_4, intf2=i8_5)
+        i16_4.link = lk8
+        i8_5.link = lk8
+        s16.intfs[4] = i16_4
+        s8.intfs[5] = i8_5
+        fake_net.nameToNode["s14"] = s14
+        fake_net.nameToNode["s8"] = s8
+
+        agent = MininetScalingAgent(fake_net, host="127.0.0.1", port=0)
+        _, port = agent.start()
+        executor = HttpMininetScalingExecutor(control_url=f"http://127.0.0.1:{port}", timeout_sec=2.0)
+
+        policy_engine.reset_state()
+        topology_service.clear_scaled_link_capacities()
+        reset_link_port_capacities()
+        routes.set_scaling_executor_instance(executor)
+
+        prev_mode = routes.system_state.get("mode")
+        prev_active = routes.system_state.get("active_path_id")
+        prev_routing = routes.system_state.get("routing_state")
+        prev_bw = routes.system_state.get("current_bandwidth")
+        prev_match = routes.system_state.get("steered_match")
+        try:
+            routes.system_state["mode"] = "AUTO_AI"
+            routes.system_state["active_path_id"] = "15"
+            routes.system_state["routing_state"] = "STEERED"
+            routes.system_state["steered_match"] = {"ipv4_src": "10.0.5.30", "ipv4_dst": "10.0.4.13"}
+            routes.system_state["current_bandwidth"] = 19.9
+
+            def _mock_path_bw(path_links=None):
+                keys = set(path_links or [])
+                if any(k.endswith("-15") or k.startswith("15-") for k in keys):
+                    return 19.9
+                if any(k.endswith("-16") or k.startswith("16-") for k in keys):
+                    return 46.7
+                return 0.0
+
+            with patch.object(routes.telemetry_service.monitor, "calculate_path_bandwidth", side_effect=_mock_path_bw), \
+                 patch.object(routes.predictor_instance, "predict", return_value=20.0), \
+                 patch.object(routes, "apply_path_steering", return_value=True) as mock_steer:
+                asyncio.run(routes.on_telemetry_cycle({}))
+
+            snap = policy_engine.get_scaling_state_snapshot()
+            self.assertTrue(snap["is_scaled"])
+            self.assertEqual(snap["scaled_path_id"], "16")
+            self.assertEqual(snap["effective_capacity_mbps"], 100.0)
+            self.assertEqual(fake_net.nameToNode["s12"].intfs[3].params["bw"], 100.0)
+            mock_steer.assert_called_once()
+        finally:
+            routes.system_state["mode"] = prev_mode
+            routes.system_state["active_path_id"] = prev_active
+            routes.system_state["routing_state"] = prev_routing
+            routes.system_state["steered_match"] = prev_match
+            routes.system_state["current_bandwidth"] = prev_bw
+            routes.set_scaling_executor_instance(None)
+            policy_engine.reset_state()
+            topology_service.clear_scaled_link_capacities()
+            reset_link_port_capacities()
+            agent.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

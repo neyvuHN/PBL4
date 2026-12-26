@@ -435,6 +435,35 @@ class TestDynamicBandwidthScalingUnit(unittest.TestCase):
             if os.path.exists(tmp_path):
                 os.unlink(tmp_path)
 
+    def test_10_steered_and_default_both_saturated_under_aggregate_cap_triggers_scale_up(self):
+        """Khi tuyến phụ 20M và tuyến chính 50M đều nghẽn (19.9M + 46.7M = 66.6M < 68M) và 10M không chứa nổi -> phải SCALE_UP."""
+        action, meta = self.engine.evaluate_scaling(
+            current_bw=19.9,
+            predicted_bw=20.0,
+            candidate_paths=self.candidates,
+            constituent_links_by_path=self.constituents_map,
+            default_path_id="16",
+            path_bws={"16": 46.7, "15": 19.9, "17": 0.0},
+            active_path_id="15",
+        )
+        self.assertEqual(action, "SCALE_UP")
+        self.assertEqual(meta["target_path_id"], "16")
+        self.assertEqual(meta["target_tier_mbps"], 100.0)
+
+    def test_11_scenario2_offloadable_peak_does_not_scale_up(self):
+        """Ở Kịch bản 2 (WAN2=47M, elephant flow=14M, WAN1 rảnh 20M), vẫn bẻ sang WAN1 được nên KHÔNG SCALE_UP."""
+        action, _ = self.engine.evaluate_scaling(
+            current_bw=47.0,
+            predicted_bw=47.0,
+            candidate_paths=self.candidates,
+            constituent_links_by_path=self.constituents_map,
+            default_path_id="16",
+            path_bws={"16": 47.0, "15": 0.0, "17": 0.0},
+            active_path_id="16",
+            steered_flow_bw=14.0,
+        )
+        self.assertEqual(action, "NONE")
+
 
 if __name__ == "__main__":
     unittest.main()

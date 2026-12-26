@@ -353,16 +353,14 @@ def _sync_steering_state(
         telemetry_service.update_routing_state(str(target_path_id), "STEERED", match_fields)
 
 
-def _compute_candidate_path_bws(
+def _compute_all_path_bws(
     available_paths: List[Dict[str, Any]],
-    active_path_id: Optional[str],
 ) -> Dict[str, float]:
-    """Đo băng thông hiện tại trên từng tuyến ứng viên khác active_path_id để đánh giá tải dự kiến."""
+    """Đo băng thông hiện tại trên toàn bộ các tuyến ứng viên từ telemetry thực tế."""
     bws: Dict[str, float] = {}
-    active_str = str(active_path_id or "").strip()
     for p in available_paths:
         pid = str(p.get("path_id", "")).strip()
-        if not pid or pid == active_str:
+        if not pid:
             continue
         c_links = topology_service.get_path_constituent_links(p)
         pair_keys = [lk["pair_key"] for lk in c_links if isinstance(lk, dict) and lk.get("pair_key")]
@@ -370,6 +368,17 @@ def _compute_candidate_path_bws(
             continue
         bws[pid] = float(telemetry_service.monitor.calculate_path_bandwidth(path_links=pair_keys))
     return bws
+
+
+def _compute_candidate_path_bws(
+    available_paths: List[Dict[str, Any]],
+    active_path_id: Optional[str],
+    all_path_bws: Optional[Dict[str, float]] = None,
+) -> Dict[str, float]:
+    """Đo băng thông hiện tại trên từng tuyến ứng viên khác active_path_id để đánh giá tải dự kiến."""
+    active_str = str(active_path_id or "").strip()
+    source_bws = all_path_bws if all_path_bws is not None else _compute_all_path_bws(available_paths)
+    return {pid: bw for pid, bw in source_bws.items() if pid != active_str}
 
 
 def _compute_default_path_bw(
@@ -681,6 +690,19 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
             available_paths = transit_disc.get("sorted_paths", [])
             default_path_id = str(transit_disc.get("default_path_id", ""))
 
+            eval_path_id = system_state.get("active_path_id")
+            if eval_path_id in (None, "IDLE"):
+                eval_path_id = default_path_id
+
+            all_path_bws = _compute_all_path_bws(available_paths)
+            down_live_metrics = _extract_down_path_live_metrics(available_paths)
+            steered_flow_bw = _estimate_steered_flow_bw(
+                system_state.get("top_flows", []),
+                available_paths,
+                eval_path_id,
+                default_path_id,
+            )
+
             scaled_handled = False
             if mode in ("AUTO_AI", "AUTO_AI_SCALE"):
                 constituents_by_path = {
@@ -695,6 +717,10 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
                         constituent_links_by_path=constituents_by_path,
                         default_path_id=default_path_id,
                         mode="AUTO_AI",
+                        path_bws=all_path_bws,
+                        active_path_id=eval_path_id,
+                        steered_flow_bw=steered_flow_bw,
+                        live_metrics=down_live_metrics,
                     )
                     if scale_action in ("SCALE_UP", "SCALE_DOWN"):
                         scaled_handled = await _apply_auto_scaling_action(scale_action, scale_meta, default_path_id)
@@ -704,26 +730,18 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
                 policy_engine.pause_scaling_non_auto()
 
             if not scaled_handled:
-                # Làm mới candidate_paths nếu capacity vừa thay đổi
-                eval_path_id = system_state.get("active_path_id")
-                if eval_path_id in (None, "IDLE"):
-                    eval_path_id = default_path_id
-
                 eval_predicted = curr_bw if mode == "BASELINE_1" else predicted
-                candidate_path_bws = _compute_candidate_path_bws(available_paths, eval_path_id)
+                candidate_path_bws = _compute_candidate_path_bws(
+                    available_paths,
+                    eval_path_id,
+                    all_path_bws=all_path_bws,
+                )
                 default_path_bw = _compute_default_path_bw(
                     available_paths,
                     default_path_id,
                     eval_path_id,
                     candidate_path_bws=candidate_path_bws,
                 )
-                steered_flow_bw = _estimate_steered_flow_bw(
-                    system_state.get("top_flows", []),
-                    available_paths,
-                    eval_path_id,
-                    default_path_id,
-                )
-                down_live_metrics = _extract_down_path_live_metrics(available_paths)
                 eval_kwargs: Dict[str, Any] = {
                     "current_bw": curr_bw,
                     "predicted_bw": eval_predicted,
@@ -822,7 +840,9 @@ async def get_network_topology(force_refresh: bool = False):
         current_bandwidth=system_state["current_bandwidth"],
         force_refresh=force_refresh,
         active_flows=system_state.get("active_flows"),
-        down_links=system_state.get("down_links")
+        down_links=system_state.get("down_links"),
+        routing_state=system_state.get("routing_state"),
+        steered_match=system_state.get("steered_match"),
     )
     return topo
 
@@ -1078,6 +1098,33 @@ async def get_scenarios_catalog():
     }
 
 
+async def _cleanup_orchestration_state(preserve_controller_restore: bool = False) -> None:
+    """Dọn dẹp sạch trạng thái AI/Policy/Scaling/Telemetry giữa các lần chạy hoặc dừng kịch bản."""
+    if system_state.get("is_controller_connected"):
+        try:
+            if preserve_controller_restore and system_state.get("routing_state") == "STEERED":
+                transit_disc = await asyncio.to_thread(topology_service.discover_transit_paths)
+                default_path_id = str(transit_disc.get("default_path_id", ""))
+                if default_path_id:
+                    restored = await asyncio.to_thread(
+                        apply_path_steering,
+                        default_path_id,
+                        match_fields=system_state.get("steered_match"),
+                    )
+                    if not restored:
+                        logger.error(
+                            f"[Backend Path Steering ERROR] Không thể gỡ rule STEERED về tuyến mặc định {default_path_id} khi dọn kịch bản."
+                        )
+            else:
+                await asyncio.to_thread(get_flow_manager_instance().clear_all_reroute_flows)
+        except Exception as e:
+            logger.error(f"[Backend Scenario Cleanup Error] Lỗi khi dọn rule OpenFlow trên Controller: {e}", exc_info=True)
+
+    await asyncio.to_thread(topology_service.clear_scaled_link_capacities)
+    policy_engine.reset_state()
+    telemetry_service.reset_session_state()
+
+
 @router.post("/scenarios/run")
 async def run_scenario_on_mininet(req: ScenarioRunRequest):
     """Khởi chạy một kịch bản YAML trên tiến trình Mininet đang sống (make topo)."""
@@ -1097,6 +1144,8 @@ async def run_scenario_on_mininet(req: ScenarioRunRequest):
     if not ok or body is None:
         raise HTTPException(status_code=code if code >= 400 else 503, detail=err_msg or "Không thể khởi chạy kịch bản.")
 
+    await _cleanup_orchestration_state(preserve_controller_restore=False)
+
     return {
         "success": True,
         "status": body.get("status"),
@@ -1111,24 +1160,7 @@ async def stop_scenario_on_mininet():
     if not ok or body is None:
         raise HTTPException(status_code=code if code >= 400 else 503, detail=err_msg or "Không thể dừng kịch bản.")
 
-    if system_state.get("routing_state") == "STEERED" and system_state.get("is_controller_connected"):
-        try:
-            transit_disc = await asyncio.to_thread(topology_service.discover_transit_paths)
-            default_path_id = str(transit_disc.get("default_path_id", ""))
-            if default_path_id:
-                restored = await asyncio.to_thread(
-                    apply_path_steering,
-                    default_path_id,
-                    match_fields=system_state.get("steered_match"),
-                )
-                if restored:
-                    _sync_steering_state(default_path_id, default_path_id, None)
-                else:
-                    logger.error(
-                        f"[Backend Path Steering ERROR] Không thể gỡ rule STEERED về tuyến mặc định {default_path_id} khi dừng kịch bản."
-                    )
-        except Exception as e:
-            logger.error(f"[Backend Scenario Stop Cleanup Error] Lỗi khi khôi phục định tuyến mặc định: {e}", exc_info=True)
+    await _cleanup_orchestration_state(preserve_controller_restore=True)
 
     return {
         "success": True,

@@ -222,8 +222,9 @@ class TestTopologyService(unittest.TestCase):
         ])
         topo_backup = self.service.get_unified_topology(active_path="17", force_refresh=True)
         flow_backup = topo_backup["active_flow_paths"][0]
+        self.assertEqual(flow_backup["routing_state"], "STEERED")
         self.assertEqual(flow_backup["state"], "STEERED_PATH")
-        self.assertEqual(flow_backup["highlight_color"], "#f97316")
+        self.assertIsNone(flow_backup["highlight_color"])
         path_switches = [step["to"] for step in flow_backup["links"]]
         self.assertIn("s17", path_switches)  # Qua WAN3
 
@@ -273,7 +274,9 @@ class TestTopologyService(unittest.TestCase):
         self.assertIn("flow_h_b1_to_h_web1", flow_ids)
 
         flow_b = next(f for f in topo["active_flow_paths"] if f["source"] == "h_b1")
-        self.assertEqual(flow_b["highlight_color"], "#a855f7")  # Màu tím của Remote Site B
+        self.assertEqual(flow_b["routing_state"], "DEFAULT")
+        self.assertEqual(flow_b["state"], "DEFAULT_PATH")
+        self.assertIsNone(flow_b["highlight_color"])  # Không trộn màu Zone REMOTE_B lên trạng thái đường đi
 
     def test_dynamic_transit_path_discovery(self):
         """Phase 2: Kiểm tra discover_transit_paths() tự động tìm ra 3 tuyến WAN và default_path_id từ đồ thị."""
@@ -612,6 +615,54 @@ class TestTopologyService(unittest.TestCase):
         ])
         keys = self.service.get_active_path_link_keys(active_path_id="16")
         self.assertEqual(set(keys), {"12-16", "7-16", "14-16", "8-16"})
+
+    def test_down_links_preserved_when_absent_from_lldp_and_steered_overlay(self):
+        """Bảo toàn link DOWN khi LLDP đã xóa, overlay STEERED path, và is_congested dùng scaled cap."""
+        # Xóa link 12-16 khỏi raw_topo để giả lập LLDP đã hết hạn giữ link đứt
+        raw_base = self.service.monitor.get_raw_topology.return_value
+        raw_without_12_16 = dict(raw_base)
+        raw_without_12_16["links"] = [
+            lk for lk in raw_base["links"]
+            if {str(lk.get("src_dpid_int")), str(lk.get("dst_dpid_int"))} != {"12", "16"}
+        ]
+        self.service.monitor.get_raw_topology.return_value = raw_without_12_16
+
+        # Áp dụng runtime scaled capacity 75M lên s12-s17 trong khi port_utilization bị stale > 85%
+        self.service.apply_scaled_link_capacities([
+            {"pair_key": "12-17", "src": "s12", "src_port": 5, "dst": "s17", "dst_port": 2, "rate_mbps": 75.0, "baseline_capacity_mbps": 35.0}
+        ])
+        self.service.monitor.get_port_bandwidth = MagicMock(
+            side_effect=lambda dpid, port: 48.0 if str(dpid).endswith("12") and int(port) == 5 else 0.0
+        )
+        self.service.monitor.get_port_utilization = MagicMock(
+            side_effect=lambda dpid, port: 96.0 if str(dpid).endswith("12") and int(port) == 5 else 0.0
+        )
+        try:
+            topo = self.service.get_unified_topology(
+                active_path="17",
+                routing_state="STEERED",
+                steered_match={"ipv4_src": "10.0.5.30", "ipv4_dst": "10.0.4.11"},
+                down_links=[["s12", "s16"]],
+            )
+            down_12_16 = [
+                lk for lk in topo["links"]
+                if {lk["source"], lk["target"]} == {"s12", "s16"}
+            ]
+            self.assertEqual(len(down_12_16), 1)
+            self.assertEqual(down_12_16[0]["discovery_status"], "DOWN")
+            self.assertEqual(down_12_16[0]["current_traffic_mbps"], 0.0)
+
+            link_12_17 = next(lk for lk in topo["links"] if {lk["source"], lk["target"]} == {"s12", "s17"})
+            self.assertEqual(link_12_17["capacity"], "75M")
+            self.assertFalse(link_12_17["is_congested"])
+
+            self.assertEqual(len(topo["active_flow_paths"]), 1)
+            steered_flow = topo["active_flow_paths"][0]
+            self.assertEqual(steered_flow["routing_state"], "STEERED")
+            self.assertEqual(steered_flow["active_path_id"], "17")
+            self.assertIn("s17", steered_flow["path_nodes"])
+        finally:
+            self.service.clear_scaled_link_capacities()
 
 
 if __name__ == "__main__":

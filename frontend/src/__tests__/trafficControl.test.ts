@@ -5,6 +5,7 @@ import {
   AUTO_AI_LOCKOUT_PROMPT,
   AiTrafficControlView,
   flowToMatchFields,
+  isCandidatePathDown,
 } from '@/components/control/AiTrafficControlView';
 import { ScenarioFaultLabPanel } from '@/components/control/ScenarioFaultLabPanel';
 import { networkService } from '@/services/networkService';
@@ -443,5 +444,54 @@ describe('ScenarioFaultLabPanel', () => {
     expect(screen.getByRole('button', { name: /Stop & Clean/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Set DOWN' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Set UP' })).toBeDisabled();
+  });
+
+  it('marks candidate paths whose constituent links are DOWN in topology.links', () => {
+    const topoWithDown: TopologyData = {
+      ...sampleTopology,
+      links: [
+        {
+          id: 'l-down',
+          source: 'leafA',
+          target: 'spineB',
+          capacity: '50M',
+          delay: '2ms',
+          current_traffic_mbps: 0,
+          is_congested: false,
+          is_bidirectional: true,
+          discovery_status: 'DOWN',
+          is_unconfigured: false,
+        },
+      ],
+    };
+
+    expect(isCandidatePathDown('spineB', topoWithDown.links)).toBe(true);
+    expect(isCandidatePathDown('path-20', topoWithDown.links)).toBe(false);
+
+    render(
+      React.createElement(AiTrafficControlView, {
+        status: buildStatus({
+          active_path_id: 'path-20',
+          available_paths: [
+            { path_id: 'spineB', label: 'Spine B', capacity_mbps: 50, base_delay_ms: 2, ospf_cost: 10 },
+            { path_id: 'path-20', label: 'Route Beta', capacity_mbps: 30, base_delay_ms: 5, ospf_cost: 20 },
+          ],
+        }),
+        topology: topoWithDown,
+        connectionState: 'LIVE_ACTIVE',
+        chartHistory: [],
+        theme: 'dark',
+        isMutating: false,
+        controlError: null,
+        onSetMode: vi.fn(),
+        onReroute: vi.fn(),
+        onRestore: vi.fn(),
+      })
+    );
+
+    const spineBtn = screen.getByRole('button', { name: /Spine B/i });
+    const betaBtn = screen.getByRole('button', { name: /Route Beta/i });
+    expect(spineBtn).toHaveTextContent('DOWN');
+    expect(betaBtn).toHaveTextContent('ACTIVE');
   });
 });

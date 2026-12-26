@@ -174,7 +174,9 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         self.links = {}
         self.link_costs = {}
         self.link_capacities = {}
+        self.port_capacities = {}
         self.link_delays = {}
+        self._warned_unknown_ports = set()
 
         # Strategy Pattern: Giao diện chiến lược định tuyến (Mặc định: DijkstraRoutingStrategy)
         self.routing_strategy = kwargs.get('routing_strategy', DijkstraRoutingStrategy())
@@ -241,6 +243,21 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         if hub:
             self.telemetry_thread = hub.spawn(self._telemetry_monitor_loop)
 
+    @staticmethod
+    def _parse_bandwidth_mbps(raw_bw):
+        """Parse bandwidth string/number from metadata to Mbps float, or return None if invalid."""
+        if isinstance(raw_bw, (int, float)):
+            val = float(raw_bw)
+            return val if val > 0 else None
+        if isinstance(raw_bw, str):
+            s = raw_bw.upper().replace("MBPS", "").replace("M", "").strip()
+            try:
+                val = float(s)
+                return val if val > 0 else None
+            except ValueError:
+                return None
+        return None
+
     def _load_topology_config(self):
         """
         Tự động nạp cấu hình mạng từ topology_metadata.json:
@@ -295,6 +312,13 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     try:
                         sw_num = _normalize_dpid(sw)
                         self.host_locations[mac.lower()] = (sw_num, port)
+                        raw_host_bw = dev_v.get("bandwidth")
+                        if raw_host_bw is not None:
+                            host_bw = self._parse_bandwidth_mbps(raw_host_bw)
+                            if host_bw is not None:
+                                self.port_capacities[(sw_num, port)] = host_bw
+                            else:
+                                self.logger.warning(f"[Ryu App Warning] Băng thông '{raw_host_bw}' của endpoint '{dev_k}' không hợp lệ.")
                     except ValueError as e:
                         self.logger.warning(f"[Ryu App Warning] Bỏ qua host location do DPID không hợp lệ: {e}")
             elif "dpid" in dev_v:
@@ -384,8 +408,19 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 continue
             u_dev = devices.get(raw_u, {})
             v_dev = devices.get(raw_v, {})
-            # Bỏ qua liên kết đầu cuối cắm vào Host
-            if ("ip" in u_dev and "mac" in u_dev) or ("ip" in v_dev and "mac" in v_dev):
+            is_u_host = ("ip" in u_dev and "mac" in u_dev)
+            is_v_host = ("ip" in v_dev and "mac" in v_dev)
+            # Nạp port_capacities cho cổng switch nối với host nếu link được khai báo trong metadata
+            if is_u_host or is_v_host:
+                link_bw = self._parse_bandwidth_mbps(lk.get("capacity") or lk.get("bandwidth"))
+                if link_bw is not None:
+                    try:
+                        if not is_u_host and "dpid" in u_dev:
+                            self.port_capacities[(_normalize_dpid(raw_u), int(u_port))] = link_bw
+                        if not is_v_host and "dpid" in v_dev:
+                            self.port_capacities[(_normalize_dpid(raw_v), int(v_port))] = link_bw
+                    except (ValueError, KeyError) as e:
+                        self.logger.warning(f"[Ryu App Warning] Không thể nạp port_capacities cho host link {raw_u}:{u_port} <-> {raw_v}:{v_port}: {e}")
                 continue
 
             try:
@@ -456,6 +491,8 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             self.link_costs[(v, u)] = cost
             self.link_capacities[(u, v)] = bw_val
             self.link_capacities[(v, u)] = bw_val
+            self.port_capacities[(u, int(u_port))] = bw_val
+            self.port_capacities[(v, int(v_port))] = bw_val
             self.link_delays[(u, v)] = delay_val
             self.link_delays[(v, u)] = delay_val
 
@@ -501,7 +538,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
         return self.routing_strategy.calculate_path(src_dpid, dst_dpid, context=self)
 
-    def add_flow(self, datapath, priority, match, actions, idle_timeout=0, hard_timeout=0, buffer_id=None):
+    def add_flow(self, datapath, priority, match, actions, idle_timeout=0, hard_timeout=0, buffer_id=None, flags=0):
         """Đẩy Flow Entry cứng xuống OpenFlow Switch."""
         ofproto = datapath.ofproto
         parser = datapath.ofproto_parser
@@ -511,13 +548,13 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             mod = parser.OFPFlowMod(
                 datapath=datapath, buffer_id=buffer_id, priority=priority,
                 idle_timeout=idle_timeout, hard_timeout=hard_timeout,
-                match=match, instructions=inst
+                flags=flags, match=match, instructions=inst
             )
         else:
             mod = parser.OFPFlowMod(
                 datapath=datapath, priority=priority,
                 idle_timeout=idle_timeout, hard_timeout=hard_timeout,
-                match=match, instructions=inst
+                flags=flags, match=match, instructions=inst
             )
         datapath.send_msg(mod)
 
@@ -545,7 +582,10 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             if out_port is not None:
                 match = parser.OFPMatch(eth_src=src_mac, eth_dst=dst_mac)
                 actions = [parser.OFPActionOutput(out_port)]
-                self.add_flow(dp, priority=100, match=match, actions=actions, idle_timeout=300)
+                self.add_flow(
+                    dp, priority=100, match=match, actions=actions,
+                    idle_timeout=300, flags=dp.ofproto.OFPFF_SEND_FLOW_REM
+                )
 
         # 2. Cài đặt đường về từ dst -> src
         rev_path = list(reversed(path))
@@ -565,7 +605,10 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             if out_port is not None:
                 match = parser.OFPMatch(eth_src=dst_mac, eth_dst=src_mac)
                 actions = [parser.OFPActionOutput(out_port)]
-                self.add_flow(dp, priority=100, match=match, actions=actions, idle_timeout=300)
+                self.add_flow(
+                    dp, priority=100, match=match, actions=actions,
+                    idle_timeout=300, flags=dp.ofproto.OFPFF_SEND_FLOW_REM
+                )
 
         # Lưu thông tin tuyến đường đã cài đặt để tự động định tuyến lại (Failover) khi xảy ra sự cố đứt cáp
         self.installed_routes[(src_mac, dst_mac)] = {
@@ -815,6 +858,19 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 self.link_delays[(u, v)] = self.original_link_delays[(u, v)]
             if (v, u) in self.original_link_delays:
                 self.link_delays[(v, u)] = self.original_link_delays[(v, u)]
+            # Reset sliding window Active Probe trên link vừa hồi phục để xóa loss giả từ lúc đứt cáp
+            link_key = f"{min(u, v)}-{max(u, v)}"
+            if link_key in self.probe_stats:
+                stat = self.probe_stats[link_key]
+                stat["sent_times"] = []
+                stat["recv_times"] = []
+                stat["sent"] = 0
+                stat["recv"] = 0
+                stat["loss_pct"] = 0.0
+                stat["rtt_list"] = []
+                stat["last_rtt_ms"] = 0.0
+                stat["avg_rtt_ms"] = 0.0
+                stat["last_update"] = time.time()
 
         # TỰ ĐỘNG KHÔI PHỤC TUYẾN CHÍNH (REVERTIVE FAILOVER)
         for (src_mac, dst_mac), info in list(self.installed_routes.items()):
@@ -1135,11 +1191,6 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             dpid = ev.msg.datapath.id
             now = time.time()
 
-            max_bw = self.telemetry_summary_cache.get("max_bandwidth_mbps", 0.0)
-            total_packets_delta = 0
-            total_dropped_delta = 0
-            max_active_loss = 0.0
-
             for stat in body:
                 raw_port_no = getattr(stat, 'port_no', None)
                 if raw_port_no is None:
@@ -1177,14 +1228,21 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                         self.telemetry_summary_cache["port_bandwidth_map"][port_key] = port_mbps
                         self.telemetry_summary_cache["port_bandwidth_map"][f"s{dpid}_{port_no}"] = port_mbps
 
-                        # Tính utilization nếu có capacity
-                        cap = self.link_capacities.get((dpid, port_no_int), 1000.0)
-                        port_util = round((port_mbps / max(0.1, cap)) * 100.0, 2)
-                        self.telemetry_summary_cache["port_utilization_map"][port_key] = min(100.0, port_util)
-                        self.telemetry_summary_cache["port_utilization_map"][f"s{dpid}_{port_no}"] = min(100.0, port_util)
-
-                        if port_mbps > max_bw:
-                            max_bw = port_mbps
+                        # Tính utilization dựa trên port_capacities từ topology_metadata.json (SSOT)
+                        cap = self.port_capacities.get((dpid, port_no_int))
+                        if cap is not None and cap > 0:
+                            port_util = round((port_mbps / cap) * 100.0, 2)
+                            self.telemetry_summary_cache["port_utilization_map"][port_key] = min(100.0, port_util)
+                            self.telemetry_summary_cache["port_utilization_map"][f"s{dpid}_{port_no}"] = min(100.0, port_util)
+                        else:
+                            if (dpid, port_no_int) not in self._warned_unknown_ports:
+                                self._warned_unknown_ports.add((dpid, port_no_int))
+                                self.logger.warning(
+                                    f"[Ryu Telemetry Warning] Cổng s{dpid}:{port_no_int} chưa có capacity trong "
+                                    f"topology_metadata.json (port_capacities={len(self.port_capacities)})."
+                                )
+                            self.telemetry_summary_cache["port_utilization_map"][port_key] = 0.0
+                            self.telemetry_summary_cache["port_utilization_map"][f"s{dpid}_{port_no}"] = 0.0
                     else:
                         self.telemetry_summary_cache["port_bandwidth_map"][port_key] = 0.0
                         self.telemetry_summary_cache["port_bandwidth_map"][f"s{dpid}_{port_no}"] = 0.0
@@ -1204,12 +1262,6 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
                             self.telemetry_summary_cache["port_loss_map"][port_key] = port_loss
                             self.telemetry_summary_cache["port_loss_map"][f"s{dpid}_{port_no}"] = port_loss
-
-                            if (p_delta + d_delta) > 0 and port_loss > max_active_loss:
-                                max_active_loss = port_loss
-
-                            total_packets_delta += max(0, p_delta)
-                            total_dropped_delta += max(0, d_delta)
                 else:
                     self.telemetry_summary_cache["port_bandwidth_map"][port_key] = 0.0
                     self.telemetry_summary_cache["port_bandwidth_map"][f"s{dpid}_{port_no}"] = 0.0
@@ -1220,9 +1272,31 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
                 self.prev_port_stats[port_key] = (rx_bytes, tx_bytes, now, rx_pkts, tx_pkts, rx_drop, tx_drop)
 
-            self.telemetry_summary_cache["max_bandwidth_mbps"] = max_bw
-            if (total_packets_delta + total_dropped_delta) > 0:
-                self.telemetry_summary_cache["packet_loss"] = round(max_active_loss, 2)
+            bw_vals = self.telemetry_summary_cache["port_bandwidth_map"].values()
+            self.telemetry_summary_cache["max_bandwidth_mbps"] = max(bw_vals) if bw_vals else 0.0
+            loss_vals = self.telemetry_summary_cache["port_loss_map"].values()
+            self.telemetry_summary_cache["packet_loss"] = round(max(loss_vals), 2) if loss_vals else 0.0
+
+        @set_ev_cls(ofp_event.EventOFPFlowRemoved, MAIN_DISPATCHER)
+        def flow_removed_handler(self, ev):
+            """Dọn các tuyến cookie=0 đã hết hạn (idle/hard timeout) khỏi installed_routes."""
+            msg = ev.msg
+            dp = msg.datapath
+            ofproto = dp.ofproto
+            if msg.reason not in (ofproto.OFPRR_IDLE_TIMEOUT, ofproto.OFPRR_HARD_TIMEOUT):
+                return
+            if getattr(msg, "cookie", 0) != 0:
+                return
+            match = msg.match
+            eth_src = match.get("eth_src") if hasattr(match, "get") else None
+            eth_dst = match.get("eth_dst") if hasattr(match, "get") else None
+            if not eth_src or not eth_dst:
+                return
+            key = (eth_src, eth_dst)
+            info = self.installed_routes.get(key)
+            if info and dp.id in info.get("path", []):
+                self.installed_routes.pop(key, None)
+                self.logger.info(f"[SDN Controller] Đã xóa tuyến hết hạn khỏi installed_routes: {eth_src} -> {eth_dst}")
 
 
 if __name__ == "__main__":

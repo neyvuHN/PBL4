@@ -188,10 +188,10 @@ describe('TopologyMap render check', () => {
             { from: '13', to: '16' },
             { from: '16', to: '7' },
           ],
-          routing_state: 'DEFAULT',
+          routing_state: 'STEERED',
           active_path_id: '16',
-          state: 'DEFAULT_PATH',
-          highlight_color: '#a855f7',
+          state: 'STEERED_PATH',
+          highlight_color: null,
         },
       ],
     };
@@ -216,11 +216,59 @@ describe('TopologyMap render check', () => {
     expect(staleEdge.data?.highlightColor).toBeNull();
     expect(staleEdge.data?.flowDirection).toBe('none');
 
-    // Active 8.5M flow lights up purple, and shared WAN2->Core edge inherits active purple (not stale green)
+    // Active 8.5M steered flow uses steered CSS token (not zone color), and shared edge inherits steered token
     expect(activeEdge.data?.isFlowActive).toBe(true);
-    expect(activeEdge.data?.highlightColor).toBe('#a855f7');
+    expect(activeEdge.data?.highlightColor).toBe('var(--noc-steered)');
     expect(activeEdge.data?.flowDirection).toBe('forward');
     expect(sharedEdge.data?.isFlowActive).toBe(true);
-    expect(sharedEdge.data?.highlightColor).toBe('#a855f7');
+    expect(sharedEdge.data?.highlightColor).toBe('var(--noc-steered)');
+  });
+
+  it('colors DEFAULT flows with var(--noc-accent) even when backend sends a zone highlight_color', () => {
+    const topo: TopologyData = {
+      timestamp: 3000,
+      is_live_connected: true,
+      zones: [{ id: 'REMOTE_B', name: 'Site B', order: 1, color: 'purple', color_hex: '#a855f7' }],
+      warnings: [],
+      nodes: [
+        { id: '14', label: 'Edge B', type: 'switch', zone: 'REMOTE_B', status: 'online', is_unconfigured: false },
+        { id: '16', label: 'WAN2', type: 'wan', zone: 'WAN', status: 'online', is_unconfigured: false },
+      ],
+      links: [
+        {
+          id: '14-16',
+          source: '14',
+          target: '16',
+          capacity: '50M',
+          current_traffic_mbps: 9.1,
+          is_congested: false,
+          is_bidirectional: true,
+          discovery_status: 'DISCOVERED',
+          is_unconfigured: false,
+        },
+      ],
+      active_flow_paths: [
+        {
+          flow_id: 'flow_h_b1_to_h_erp',
+          source: '14',
+          target: '16',
+          links: [{ from: '14', to: '16' }],
+          routing_state: 'DEFAULT',
+          active_path_id: '16',
+          state: 'DEFAULT_PATH',
+          highlight_color: '#a855f7',
+        },
+      ],
+    };
+
+    const edges = buildCanvasEdges({
+      topology: topo,
+      positions: { '14': { x: 0, y: 0 }, '16': { x: 200, y: 0 } },
+      selectedLinkId: null,
+    });
+
+    const edge = edges.find((e) => e.id === '14-16')!;
+    expect(edge.data?.isFlowActive).toBe(true);
+    expect(edge.data?.highlightColor).toBe('var(--noc-accent)');
   });
 });

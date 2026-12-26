@@ -207,6 +207,7 @@ export interface ChartSeriesPoint {
 export type EventCategory = 'CONTROL' | 'PORT' | 'WARNING' | 'ERROR';
 export type EventSource =
   | 'USER_ACTION'
+  | 'AUTONOMOUS_POLICY'
   | 'RYU_PORT_STATUS'
   | 'TOPOLOGY_WARNING'
   | 'SYSTEM_ERROR';
