@@ -76,6 +76,10 @@ function extractSnapshotChartFields(snapshot: NetworkStatusPayload) {
     isScaled: snapshot.scaling_state ? Boolean(snapshot.scaling_state.is_scaled) : null,
     effectiveCapacityMbps: snapshot.scaling_state?.effective_capacity_mbps ?? null,
     lastScalingAction: snapshot.scaling_state?.last_scaling_action ?? null,
+    surgeThresholdRatio: snapshot.surge_threshold_ratio ?? null,
+    scaledPaths: snapshot.scaling_state?.scaled_paths
+      ? snapshot.scaling_state.scaled_paths.map((sp) => ({ ...sp }))
+      : [],
   };
 }
 
@@ -89,10 +93,22 @@ export function appendChartSample(
     typeof snapshot.telemetry_seq === 'number' && Number.isFinite(snapshot.telemetry_seq)
       ? snapshot.telemetry_seq
       : undefined;
+  const resolvedTimeMs =
+    nowMs !== undefined
+      ? nowMs
+      : typeof snapshot.measured_at === 'number' && Number.isFinite(snapshot.measured_at)
+        ? snapshot.measured_at * 1000
+        : Date.now();
 
   if (incomingSeq !== undefined && history.length > 0) {
     const last = history[history.length - 1];
     if (!last.isDisconnectionMarker && last.telemetrySeq === incomingSeq) {
+      const prevPathsKey = (last.scaledPaths ?? [])
+        .map((sp) => `${sp.path_id}:${sp.effective_capacity_mbps}`)
+        .join(',');
+      const nextPathsKey = fields.scaledPaths
+        .map((sp) => `${sp.path_id}:${sp.effective_capacity_mbps}`)
+        .join(',');
       if (
         last.thresholdMbps === fields.thresholdMbps &&
         last.predictedBandwidth === fields.predictedBandwidth &&
@@ -102,7 +118,9 @@ export function appendChartSample(
         last.activePathCapacityMbps === fields.activePathCapacityMbps &&
         last.isScaled === fields.isScaled &&
         last.effectiveCapacityMbps === fields.effectiveCapacityMbps &&
-        last.lastScalingAction === fields.lastScalingAction
+        last.lastScalingAction === fields.lastScalingAction &&
+        last.surgeThresholdRatio === fields.surgeThresholdRatio &&
+        prevPathsKey === nextPathsKey
       ) {
         return history;
       }
@@ -114,15 +132,9 @@ export function appendChartSample(
     }
   }
 
-  const resolvedTimeMs =
-    nowMs !== undefined
-      ? nowMs
-      : typeof snapshot.measured_at === 'number' && Number.isFinite(snapshot.measured_at)
-        ? snapshot.measured_at * 1000
-        : Date.now();
-
   const nextPoint: ChartSeriesPoint = {
     timestamp: formatClock(resolvedTimeMs),
+    measuredAtMs: resolvedTimeMs,
     ...fields,
     ...(incomingSeq !== undefined ? { telemetrySeq: incomingSeq } : {}),
   };
@@ -142,6 +154,7 @@ export function freezeChartOnDisconnect(
   }
   const marker: ChartSeriesPoint = {
     timestamp: formatClock(nowMs),
+    measuredAtMs: nowMs,
     actualBandwidth: null,
     predictedBandwidth: null,
     thresholdMbps: null,
@@ -151,6 +164,8 @@ export function freezeChartOnDisconnect(
     isScaled: null,
     effectiveCapacityMbps: null,
     lastScalingAction: null,
+    surgeThresholdRatio: null,
+    scaledPaths: [],
     isDisconnectionMarker: true,
   };
   return [...history, marker].slice(-MAX_CHART_POINTS);

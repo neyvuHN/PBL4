@@ -8,6 +8,7 @@ import {
   TopNNetworkPanels,
 } from '@/components/common/NetworkOverviewPanels';
 import { SettingsModal } from '@/components/common/SettingsModal';
+import { SessionKpiSummary } from '@/components/common/SessionKpiSummary';
 import { TrafficChart } from '@/components/common/TrafficChart';
 import { AiTrafficControlView } from '@/components/control/AiTrafficControlView';
 import { DevicesDiagnosticsView } from '@/components/diagnostics/DevicesDiagnosticsView';
@@ -137,6 +138,13 @@ export default function NocDashboardPage() {
                 topology={topology}
                 status={status}
                 connectionState={connectionState}
+              />
+
+              <SessionKpiSummary
+                history={chartHistory}
+                status={status}
+                connectionState={connectionState}
+                onClearHistory={clearChartHistory}
               />
 
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">

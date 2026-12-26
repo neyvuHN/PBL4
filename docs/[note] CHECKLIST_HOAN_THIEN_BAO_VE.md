@@ -69,8 +69,13 @@
 - [ ] **Hoàn tất nghiệm thu live Spec-Kit còn mở:**
   - `specs/001-noc-frontend-rebuild/tasks.md` (`T033`): chạy 4 kịch bản A, B, C, D trong `quickstart.md` với FastAPI + Ryu + Mininet và kiểm tra độ mượt pan/zoom/drag trên topology `>= 35` nodes / `>= 50` links.
   - `specs/002-dynamic-bandwidth-scaling/tasks.md` (`T025`): xác thực live `SCALE_UP` ở Wave 2 và `SCALE_DOWN` tự động sau `30.0s` cooldown dưới `60%` baseline.
-- [ ] **Chuẩn bị kịch bản demo tính Topology-Agnostic (điểm cộng lớn khi bảo vệ):**
-  - Chuẩn bị sẵn 1 file metadata topology thay thế (ví dụ Leaf-Spine hoặc Mesh) để đổi `TOPOLOGY_METADATA_PATH` và chứng minh hệ thống tự thích nghi từ Mininet, Ryu, AI Policy đến Web NOC mà không sửa 1 dòng code nào.
+- [x] **Chuẩn bị kịch bản demo tính Topology-Agnostic (điểm cộng lớn khi bảo vệ):**
+  - Đã tạo sẵn cấu trúc mạng Data Center 3x3 Leaf-Spine (`backend_ai/config/topology_metadata_leaf_spine.json`, không chứa nhãn `wan`) kèm kịch bản `scenarios/scenario_leaf_spine_demo.yaml` và đồng bộ `TOPOLOGY_METADATA_PATH` xuyên suốt Ryu, `dpid_utils`, Backend, Mininet và `Makefile`.
+  - Lệnh demo nhanh (mỗi terminal thêm `TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_leaf_spine.json`):
+    - `make ryu TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_leaf_spine.json`
+    - `make backend TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_leaf_spine.json`
+    - `make topo TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_leaf_spine.json` (rồi chạy `scenario_leaf_spine_demo.yaml` từ UI hoặc `sudo TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_leaf_spine.json PYTHONPATH=. python3 network/topo_v1.py -c scenarios/scenario_leaf_spine_demo.yaml`)
+- [ ] **Chạy demo live chuyển đổi `TOPOLOGY_METADATA_PATH` trên Mininet + Ryu + Web NOC trước khi bảo vệ.**
 - [ ] **Kiểm tra trạng thái các lỗi tooling/test phụ (nếu cần chạy full CI):**
   - Cài `httpx` trong `.venv` nếu chạy nhóm `tests/e2e_layer2/` dùng `TestClient` (`test_e2e_01`, `test_e2e_02`, `test_e2e_06`, `test_layer2_independent_acceptance.py`).
   - Cài `eslint` + `eslint-config-next` trong `frontend/` nếu cần chạy `npm run lint` tự động.

@@ -1743,19 +1743,53 @@ class TopologyService:
             }
 
         # 2. Chế độ Fabric Topology Discovery (khi caller không truyền source_id/target_id):
-        # Khám phá cấu trúc danh định các tuyến trung chuyển WAN trên đồ thị mà KHÔNG đoán mò endpoints.
-        transit_candidates = {
-            dev_str: dev_info for dev_str, dev_info in devices.items()
-            if str(dev_info.get("type", "")).lower() in ("wan", "transit")
-        }
+        # Khám phá cấu trúc danh định các tuyến trung chuyển trên đồ thị thuần túy (Principle XI: Topology-Agnostic).
+        sw_canon_by_dev: Dict[str, str] = {}
+        dev_key_by_canon: Dict[str, str] = {}
+        for dev_str, dev_info in devices.items():
+            if "dpid" in dev_info and not ("ip" in dev_info and "mac" in dev_info):
+                parsed_sw = parse_switch_dpid(dev_str, self.devices_by_id)
+                canon = str(parsed_sw) if parsed_sw is not None else str(dev_str).strip()
+                sw_canon_by_dev[str(dev_str).strip()] = canon
+                dev_key_by_canon[canon] = str(dev_str).strip()
+
+        transit_candidates: Dict[str, Dict[str, Any]] = {}
+        for dev_str, dev_info in devices.items():
+            if str(dev_info.get("type", "")).lower() in ("wan", "transit"):
+                canon = sw_canon_by_dev.get(str(dev_str).strip(), str(dev_str).strip())
+                transit_candidates[canon] = dev_info
+
         if not transit_candidates:
-            # Nếu topology không gắn nhãn type wan, tìm các switch trung gian có degree >= 2 (Principle XI: Topology-Agnostic)
-            transit_candidates = {
-                dev_str: dev_info for dev_str, dev_info in devices.items()
-                if "dpid" in dev_info and dev_str in adj
-                and not ("ip" in dev_info and "mac" in dev_info)
-                and len(adj[dev_str]) >= 2
+            # Không phụ thuộc nhãn 'wan'/'transit' hay tên thiết bị (Principle XI.5 & XI.6):
+            # Ưu tiên các switch trung gian thuần túy (không gắn host trực tiếp) nằm trên đường đi giữa các edge switches.
+            edge_switches = {
+                sw for dev_k, dev_v in devices.items()
+                if "ip" in dev_v and "mac" in dev_v
+                for sw in [self._resolve_switch_for_endpoint(dev_k)]
+                if sw and sw in adj
             }
+            pure_intermediate = {
+                sw for sw in adj
+                if sw not in edge_switches and len(adj[sw]) >= 2
+            }
+            discovered_transit_canons: set = set()
+            if pure_intermediate and len(edge_switches) >= 2:
+                sorted_edges = sorted(edge_switches)
+                for idx_i in range(len(sorted_edges)):
+                    for idx_j in range(idx_i + 1, len(sorted_edges)):
+                        for p in self.find_all_simple_paths(sorted_edges[idx_i], sorted_edges[idx_j]):
+                            if len(p) >= 3:
+                                mid = p[len(p) // 2]
+                                if mid in pure_intermediate:
+                                    discovered_transit_canons.add(mid)
+            if not discovered_transit_canons:
+                discovered_transit_canons = pure_intermediate or {
+                    sw for sw in adj if len(adj[sw]) >= 2
+                }
+            for canon in sorted(discovered_transit_canons):
+                dev_k = dev_key_by_canon.get(canon, canon)
+                if dev_k in devices:
+                    transit_candidates[canon] = devices[dev_k]
 
         paths: Dict[str, Dict[str, Any]] = {}
 
@@ -1765,12 +1799,13 @@ class TopologyService:
 
             for lk in links:
                 src_str, dst_str = str(lk.get("src", "")), str(lk.get("dst", ""))
-                if transit_id not in (src_str, dst_str):
+                src_dev = devices.get(src_str, {})
+                dst_dev = devices.get(dst_str, {})
+                if ("ip" in src_dev and "mac" in src_dev) or ("ip" in dst_dev and "mac" in dst_dev):
                     continue
-
-                peer_str = src_str if dst_str == transit_id else dst_str
-                peer_dev = devices.get(peer_str, {})
-                if "dpid" not in peer_dev:
+                src_canon = sw_canon_by_dev.get(src_str, str(parse_switch_dpid(src_str, self.devices_by_id) or src_str))
+                dst_canon = sw_canon_by_dev.get(dst_str, str(parse_switch_dpid(dst_str, self.devices_by_id) or dst_str))
+                if transit_id not in (src_canon, dst_canon):
                     continue
 
                 cap_mbps = self._get_effective_link_capacity_mbps(lk)

@@ -1,4 +1,5 @@
 .PHONY: help ryu ryu-stp topo backend backend-manual client frontend \
+        ryu-leaf-spine backend-leaf-spine topo-leaf-spine scenario-leaf-spine \
         clean-mn clean-ryu clean-iperf clean-all \
         case-0 case-1 case-2 case-3 \
         scenario-1 scenario-2 scenario-3 scenario-4 scenario-5
@@ -6,6 +7,13 @@
 PYTHON = python3
 RYU_APPS = ryu.app.ofctl_rest ryu.app.rest_topology
 RECORD_RUN ?=
+TOPOLOGY_METADATA_PATH ?=
+
+ifneq ($(strip $(TOPOLOGY_METADATA_PATH)),)
+export TOPOLOGY_METADATA_PATH
+endif
+
+SUDO_TOPO_ENV = $(if $(strip $(TOPOLOGY_METADATA_PATH)),TOPOLOGY_METADATA_PATH="$(strip $(TOPOLOGY_METADATA_PATH))",)
 
 define RUN_RYU_WITH_OPT_LOG
 	@if [ -n "$(strip $(RECORD_RUN))" ]; then \
@@ -46,6 +54,13 @@ help:
 	@echo "4. Bật Tự Động Ghi CSV/Log Thực Nghiệm (Mặc định TẮT):"
 	@echo "   Thêm RECORD_RUN=<ten_phien> (vd: make backend RECORD_RUN=case3)"
 	@echo "   Output: logs/experiments/<ten_phien>/{telemetry.csv,backend.log,ryu.log,iperf/}"
+	@echo ""
+	@echo "5. Demo Topology-Agnostic (Leaf-Spine 3x3 - đổi JSON không sửa code):"
+	@echo "   make ryu-leaf-spine       : Terminal 1 - Ryu (TOPOLOGY_METADATA_PATH=...leaf_spine.json)"
+	@echo "   make backend-leaf-spine   : Terminal 2 - Backend AI"
+	@echo "   make topo-leaf-spine      : Terminal 3 - Mininet (rồi bấm Run từ Web NOC)"
+	@echo "   make scenario-leaf-spine  : Terminal 3 - Mininet + chạy thẳng scenario_leaf_spine_demo.yaml"
+	@echo "   make frontend             : Terminal 4 - Web NOC Dashboard"
 	@echo "=================================================================="
 
 # ==============================================================================
@@ -82,23 +97,23 @@ SEED_ARG = $(if $(strip $(SEED)),--seed $(strip $(SEED)),)
 
 # KB1: Tải nền bình thường (Normal Traffic Baseline)
 scenario-1:
-	sudo RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_1_normal_traffic.yaml $(SEED_ARG)
+	sudo $(SUDO_TOPO_ENV) RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_1_normal_traffic.yaml $(SEED_ARG)
 
 # KB2: Giờ cao điểm đa luồng & tải chiều về Downstream (Peak Hours)
 scenario-2:
-	sudo RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_2_peak_hours.yaml $(SEED_ARG)
+	sudo $(SUDO_TOPO_ENV) RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_2_peak_hours.yaml $(SEED_ARG)
 
 # KB3: Quá tải & nghẽn mạng WAN, xung Microburst (Network Congestion)
 scenario-3:
-	sudo RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_3_network_congestion.yaml $(SEED_ARG)
+	sudo $(SUDO_TOPO_ENV) RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_3_network_congestion.yaml $(SEED_ARG)
 
 # KB4: Sự cố đứt cáp quang tuyến chính s12-s16 & phục hồi (Link Failure & Failover)
 scenario-4:
-	sudo RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_4_link_failure.yaml $(SEED_ARG)
+	sudo $(SUDO_TOPO_ENV) RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_4_link_failure.yaml $(SEED_ARG)
 
 # KB5: Benchmark toàn diện 190s đối chứng cả 4 trường hợp (Golden Benchmark)
 scenario-5:
-	sudo RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_5_ai_rerouting_benchmark.yaml $(SEED_ARG)
+	sudo $(SUDO_TOPO_ENV) RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_5_ai_rerouting_benchmark.yaml $(SEED_ARG)
 
 # ==============================================================================
 # 3. CÁC TIỆN ÍCH HỆ THỐNG VÀ DỌN DẸP
@@ -111,7 +126,7 @@ ryu-stp:
 	$(call RUN_RYU_WITH_OPT_LOG,uv run ryu-manager controller/ryu_app.py ryu.app.simple_switch_stp_13 ryu.app.ofctl_rest)
 
 topo:
-	sudo RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py
+	sudo $(SUDO_TOPO_ENV) RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py
 
 backend:
 	RECORD_RUN="$(strip $(RECORD_RUN))" uv run $(PYTHON) -m backend_ai.main
@@ -121,6 +136,33 @@ backend-manual:
 
 frontend:
 	cd frontend && npm run dev
+
+# ==============================================================================
+# 4. DEMO TOPOLOGY-AGNOSTIC (LEAF-SPINE 3x3 - COPY/PASTE HOẶC CHẠY SHORTCUT)
+# ==============================================================================
+# Lệnh chuyển nhanh khi demo trước hội đồng (không sửa 1 dòng code):
+#   # Terminal 1 - Ryu Controller
+#   make ryu TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_leaf_spine.json
+#   # Terminal 2 - Backend AI
+#   make backend TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_leaf_spine.json
+#   # Terminal 3 - Mininet + Demo Scenario (hoặc make topo rồi bấm Run từ Web NOC)
+#   make topo TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_leaf_spine.json
+#   # Terminal 4 - Web NOC
+#   make frontend
+
+LEAF_SPINE_META = backend_ai/config/topology_metadata_leaf_spine.json
+
+ryu-leaf-spine:
+	TOPOLOGY_METADATA_PATH=$(LEAF_SPINE_META) $(MAKE) ryu TOPOLOGY_METADATA_PATH=$(LEAF_SPINE_META)
+
+backend-leaf-spine:
+	TOPOLOGY_METADATA_PATH=$(LEAF_SPINE_META) $(MAKE) backend TOPOLOGY_METADATA_PATH=$(LEAF_SPINE_META)
+
+topo-leaf-spine:
+	TOPOLOGY_METADATA_PATH=$(LEAF_SPINE_META) $(MAKE) topo TOPOLOGY_METADATA_PATH=$(LEAF_SPINE_META)
+
+scenario-leaf-spine:
+	sudo TOPOLOGY_METADATA_PATH=$(LEAF_SPINE_META) RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_leaf_spine_demo.yaml $(SEED_ARG)
 
 clean-mn:
 	sudo mn -c

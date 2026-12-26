@@ -245,8 +245,8 @@ export function TopNNetworkPanels({
   const isDisconnected =
     connectionState === 'BACKEND_CONFIG_ERROR' || connectionState === 'BACKEND_OFFLINE';
 
-  const allLinks = topology?.links ?? [];
-  const allFlows = status?.top_flows ?? [];
+  const allLinks = useMemo(() => topology?.links ?? [], [topology?.links]);
+  const allFlows = useMemo(() => status?.top_flows ?? [], [status?.top_flows]);
 
   const hotLinks = useMemo(() => selectTopHotLinks(allLinks, topN), [allLinks, topN]);
   const heavyFlows = useMemo(() => selectTopHeavyFlows(allFlows, topN), [allFlows, topN]);

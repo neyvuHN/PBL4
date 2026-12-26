@@ -218,6 +218,9 @@ export interface ChartSeriesPoint {
   isScaled?: boolean | null;
   effectiveCapacityMbps?: number | null;
   lastScalingAction?: string | null;
+  measuredAtMs?: number | null;
+  surgeThresholdRatio?: number | null;
+  scaledPaths?: ScaledPathDetail[];
 }
 
 export type EventCategory = 'CONTROL' | 'PORT' | 'WARNING' | 'ERROR';

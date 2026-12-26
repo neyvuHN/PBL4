@@ -251,13 +251,22 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
     @staticmethod
     def _parse_bandwidth_mbps(raw_bw):
         """Parse bandwidth string/number from metadata to Mbps float, or return None if invalid."""
+        if isinstance(raw_bw, bool):
+            return None
         if isinstance(raw_bw, (int, float)):
             val = float(raw_bw)
             return val if val > 0 else None
         if isinstance(raw_bw, str):
-            s = raw_bw.upper().replace("MBPS", "").replace("M", "").strip()
+            s = raw_bw.upper().strip()
             try:
-                val = float(s)
+                if s.endswith("GBPS") or s.endswith("G"):
+                    num = s.replace("GBPS", "").replace("G", "").strip()
+                    val = float(num) * 1000.0
+                elif s.endswith("MBPS") or s.endswith("M"):
+                    num = s.replace("MBPS", "").replace("M", "").strip()
+                    val = float(num)
+                else:
+                    val = float(s)
                 return val if val > 0 else None
             except ValueError:
                 return None
@@ -265,7 +274,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
     def _load_topology_config(self):
         """
-        Tự động nạp cấu hình mạng từ topology_metadata.json:
+        Tự động nạp cấu hình mạng từ TOPOLOGY_METADATA_PATH hoặc topology_metadata.json:
         - self.ip_to_mac: Bảng IP -> MAC cho ARP Proxy Engine
         - self.host_locations: Vị trí cắm Host (DPID, Port)
         - self.links: Ma trận liên kết giữa các Switch phục vụ BFS Routing
@@ -273,11 +282,15 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         Nếu không tìm thấy hoặc metadata lỗi, báo lỗi tường minh và dừng ngay lập tức.
         """
         metadata = None
-        candidates = [
-            os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "backend_ai", "config", "topology_metadata.json")),
-            os.path.normpath(os.path.join(os.getcwd(), "backend_ai", "config", "topology_metadata.json")),
-            os.path.normpath(os.path.join(os.path.dirname(__file__), "topology_metadata.json"))
-        ]
+        env_meta_path = os.getenv("TOPOLOGY_METADATA_PATH", "").strip()
+        if env_meta_path:
+            candidates = [os.path.abspath(env_meta_path)]
+        else:
+            candidates = [
+                os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "backend_ai", "config", "topology_metadata.json")),
+                os.path.normpath(os.path.join(os.getcwd(), "backend_ai", "config", "topology_metadata.json")),
+                os.path.normpath(os.path.join(os.path.dirname(__file__), "topology_metadata.json"))
+            ]
         loaded_path = None
         for p in candidates:
             if os.path.exists(p):
@@ -381,14 +394,11 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 self.logger.critical(err_msg)
                 raise KeyError(err_msg)
 
-            if isinstance(raw_bw, str):
-                s = raw_bw.upper().replace("MBPS", "").replace("M", "").strip()
-                try:
-                    discovered_bws.append(float(s))
-                except ValueError as e:
-                    self.logger.warning(f"[Ryu App Warning] Bỏ qua giá trị bandwidth không hợp lệ '{raw_bw}': {e}")
-            elif isinstance(raw_bw, (int, float)):
-                discovered_bws.append(float(raw_bw))
+            bw_parsed = self._parse_bandwidth_mbps(raw_bw)
+            if bw_parsed is not None:
+                discovered_bws.append(bw_parsed)
+            else:
+                self.logger.warning(f"[Ryu App Warning] Bỏ qua giá trị bandwidth không hợp lệ '{raw_bw}'")
 
         # Triệt tiêu 100% silent fallback: Nếu không quét được max bandwidth, báo lỗi tường minh và dừng ngay
         if not discovered_bws:
@@ -444,15 +454,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 self.logger.critical(err_msg)
                 raise ValueError(err_msg)
 
-            bw_val = None
-            if isinstance(bw_str, str):
-                s = bw_str.upper().replace("MBPS", "").replace("M", "").strip()
-                try:
-                    bw_val = float(s)
-                except ValueError as e:
-                    self.logger.warning(f"[Ryu App Warning] Lỗi parse bandwidth '{bw_str}' cho liên kết s{u}-s{v}: {e}")
-            elif isinstance(bw_str, (int, float)):
-                bw_val = float(bw_str)
+            bw_val = self._parse_bandwidth_mbps(bw_str)
 
             if bw_val is None or bw_val <= 0:
                 err_msg = (
