@@ -238,6 +238,10 @@ describe('useNocTelemetry state helpers (T009)', () => {
         effective_capacity_mbps: 120,
         scale_down_hold_sec: 30,
         scale_down_elapsed_sec: 12.5,
+        scaled_paths: [
+          { path_id: '16', baseline_capacity_mbps: 50, effective_capacity_mbps: 150, scale_down_elapsed_sec: 0 },
+          { path_id: '15', baseline_capacity_mbps: 20, effective_capacity_mbps: 100, scale_down_elapsed_sec: 12.5 },
+        ],
         last_scaling_action: 'SCALE_UP',
         last_scaling_reason: 'Scaled path 16 to 120 Mbps',
         last_scaling_error: null,
@@ -246,6 +250,7 @@ describe('useNocTelemetry state helpers (T009)', () => {
     expect(scaledStatus.scaling_state?.is_scaled).toBe(true);
     expect(scaledStatus.scaling_state?.effective_capacity_mbps).toBe(120);
     expect(scaledStatus.scaling_state?.scale_down_elapsed_sec).toBe(12.5);
+    expect(scaledStatus.scaling_state?.scaled_paths).toHaveLength(2);
   });
 
   it('deduplicates repeated chart snapshots with identical telemetry_seq and updates threshold in place', () => {

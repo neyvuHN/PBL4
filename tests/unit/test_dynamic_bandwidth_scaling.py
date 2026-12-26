@@ -464,6 +464,123 @@ class TestDynamicBandwidthScalingUnit(unittest.TestCase):
         )
         self.assertEqual(action, "NONE")
 
+    def test_12_multi_wan_cascading_scale_up_and_reverse_cost_scale_down(self):
+        """Sau khi WAN2 chạm trần 150M và bẻ sang WAN1 làm WAN1 nghẽn -> phải SCALE_UP tiếp WAN1 rồi thu hồi WAN1 trước."""
+        self.engine.confirm_scale_up(
+            scaled_path_id="16",
+            baseline_capacity_mbps=50.0,
+            effective_capacity_mbps=150.0,
+            scaled_links=self.constituents_map["16"][1:3],
+            reason="Scaled WAN2 to 150M",
+        )
+        cands_16_at_150 = [_make_path("16", 150.0, 10.0), self.candidates[1], self.candidates[2]]
+
+        # Pha 2a: WAN2 (150M) vừa chạm ngưỡng 150M nhưng WAN1 còn 0M -> nhường REROUTE sang WAN1 trước
+        act_offload, _ = self.engine.evaluate_scaling(
+            current_bw=150.0,
+            predicted_bw=150.0,
+            candidate_paths=cands_16_at_150,
+            constituent_links_by_path=self.constituents_map,
+            default_path_id="16",
+            path_bws={"16": 150.0, "15": 0.0, "17": 0.0},
+            active_path_id="16",
+            steered_flow_bw=50.0,
+        )
+        self.assertEqual(act_offload, "NONE")
+
+        # Pha 2b: Đã steer 50M sang WAN1 (kẹp 20M/20M RED), WAN2 còn 110M/150M GREEN (>= restore 90M) -> SCALE_UP WAN1
+        act_w1_1, meta_w1_1 = self.engine.evaluate_scaling(
+            current_bw=20.0,
+            predicted_bw=20.0,
+            candidate_paths=cands_16_at_150,
+            constituent_links_by_path=self.constituents_map,
+            default_path_id="16",
+            path_bws={"16": 110.0, "15": 20.0, "17": 0.0},
+            active_path_id="15",
+        )
+        self.assertEqual(act_w1_1, "SCALE_UP")
+        self.assertEqual(meta_w1_1["target_path_id"], "15")
+        self.assertEqual(meta_w1_1["target_tier_mbps"], 50.0)
+
+        self.engine.confirm_scale_up(
+            scaled_path_id="15",
+            baseline_capacity_mbps=20.0,
+            effective_capacity_mbps=50.0,
+            scaled_links=meta_w1_1["target_links"],
+            reason="Scaled WAN1 to 50M",
+        )
+        cands_both = [_make_path("16", 150.0, 10.0), _make_path("15", 50.0, 20.0), self.candidates[2]]
+
+        # Pha 2c: WAN1 ở 50M bị luồng 50M UDP lấp đầy 50M (>= 42.5M) -> nâng bậc tức thì WAN1 lên 100M
+        act_w1_2, meta_w1_2 = self.engine.evaluate_scaling(
+            current_bw=50.0,
+            predicted_bw=50.0,
+            candidate_paths=cands_both,
+            constituent_links_by_path=self.constituents_map,
+            default_path_id="16",
+            path_bws={"16": 110.0, "15": 50.0, "17": 0.0},
+            active_path_id="15",
+        )
+        self.assertEqual(act_w1_2, "SCALE_UP")
+        self.assertEqual(meta_w1_2["target_path_id"], "15")
+        self.assertEqual(meta_w1_2["target_tier_mbps"], 100.0)
+
+        self.engine.confirm_scale_up(
+            scaled_path_id="15",
+            baseline_capacity_mbps=20.0,
+            effective_capacity_mbps=100.0,
+            scaled_links=meta_w1_2["target_links"],
+            reason="Scaled WAN1 to 100M",
+        )
+        snap_both = self.engine.get_scaling_state_snapshot()
+        self.assertEqual({p["path_id"]: p["effective_capacity_mbps"] for p in snap_both["scaled_paths"]}, {"16": 150.0, "15": 100.0})
+
+        # Pha 3: Hạ tải nền về 20M trên WAN2, 0M trên WAN1 đủ 30s -> thu hồi tuyến đắt (WAN1) trước, rồi mới tới WAN2
+        cands_100 = [_make_path("16", 150.0, 10.0), _make_path("15", 100.0, 20.0), self.candidates[2]]
+        self.engine.evaluate_scaling(
+            current_bw=20.0,
+            predicted_bw=20.0,
+            candidate_paths=cands_100,
+            constituent_links_by_path=self.constituents_map,
+            default_path_id="16",
+            path_bws={"16": 20.0, "15": 0.0, "17": 0.0},
+            active_path_id="16",
+            now_monotonic=500.0,
+        )
+        act_sd1, meta_sd1 = self.engine.evaluate_scaling(
+            current_bw=20.0,
+            predicted_bw=20.0,
+            candidate_paths=cands_100,
+            constituent_links_by_path=self.constituents_map,
+            default_path_id="16",
+            path_bws={"16": 20.0, "15": 0.0, "17": 0.0},
+            active_path_id="16",
+            now_monotonic=531.0,
+        )
+        self.assertEqual(act_sd1, "SCALE_DOWN")
+        self.assertEqual(meta_sd1["target_path_id"], "15")
+        self.engine.confirm_scale_down(path_id="15", reason="Revert WAN1")
+        snap_after_w1 = self.engine.get_scaling_state_snapshot()
+        self.assertTrue(snap_after_w1["is_scaled"])
+        self.assertEqual(snap_after_w1["last_scaling_path_id"], "15")
+
+        act_sd2, meta_sd2 = self.engine.evaluate_scaling(
+            current_bw=20.0,
+            predicted_bw=20.0,
+            candidate_paths=cands_16_at_150,
+            constituent_links_by_path=self.constituents_map,
+            default_path_id="16",
+            path_bws={"16": 20.0, "15": 0.0, "17": 0.0},
+            active_path_id="16",
+            now_monotonic=531.5,
+        )
+        self.assertEqual(act_sd2, "SCALE_DOWN")
+        self.assertEqual(meta_sd2["target_path_id"], "16")
+        self.engine.confirm_scale_down(path_id="16", reason="Revert WAN2")
+        snap_after_w2 = self.engine.get_scaling_state_snapshot()
+        self.assertFalse(snap_after_w2["is_scaled"])
+        self.assertEqual(snap_after_w2["last_scaling_path_id"], "16")
+
 
 if __name__ == "__main__":
     unittest.main()

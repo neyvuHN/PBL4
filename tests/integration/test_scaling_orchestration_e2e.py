@@ -309,6 +309,136 @@ class TestScalingRunnerContract(unittest.TestCase):
             reset_link_port_capacities()
             agent.stop()
 
+    def test_06_multi_wan_cascading_wan2_150_then_steer_wan1_then_scale_wan1(self):
+        """E2E Kịch bản 3 mới: WAN2 150M nghẽn lại -> REROUTE sang WAN1 -> WAN1 nghẽn -> SCALE_UP WAN1 giữ nguyên phân tách."""
+        import asyncio
+        from unittest.mock import patch
+        from backend_ai.api import routes
+        from backend_ai.decision.policy import policy_engine
+        from backend_ai.services.topology_service import topology_service
+        from network.dpid_utils import _PORT_CAPACITY_MAP, reset_link_port_capacities
+
+        fake_net = _FakeNet()
+        s12 = fake_net.nameToNode["s12"]
+        s16 = fake_net.nameToNode["s16"]
+        s7 = fake_net.nameToNode["s7"]
+        s14 = _FakeSwitch("s14")
+        s8 = _FakeSwitch("s8")
+        s15 = _FakeSwitch("s15")
+
+        def _connect(sa, pa, sb, pb, bw):
+            ia = _FakeIntf(f"{sa.name}-eth{pa}", bw=bw)
+            ib = _FakeIntf(f"{sb.name}-eth{pb}", bw=bw)
+            lk = SimpleNamespace(intf1=ia, intf2=ib)
+            ia.link = lk
+            ib.link = lk
+            sa.intfs[pa] = ia
+            sb.intfs[pb] = ib
+
+        _connect(s14, 3, s16, 2, 50.0)
+        _connect(s16, 4, s8, 5, 50.0)
+        _connect(s12, 2, s15, 1, 20.0)
+        _connect(s14, 2, s15, 2, 20.0)
+        _connect(s15, 3, s7, 4, 20.0)
+        _connect(s15, 4, s8, 4, 20.0)
+        fake_net.nameToNode["s14"] = s14
+        fake_net.nameToNode["s8"] = s8
+        fake_net.nameToNode["s15"] = s15
+
+        agent = MininetScalingAgent(fake_net, host="127.0.0.1", port=0)
+        _, port = agent.start()
+        executor = HttpMininetScalingExecutor(control_url=f"http://127.0.0.1:{port}", timeout_sec=2.0)
+
+        policy_engine.reset_state()
+        topology_service.clear_scaled_link_capacities()
+        reset_link_port_capacities()
+        routes.set_scaling_executor_instance(executor)
+
+        prev_mode = routes.system_state.get("mode")
+        prev_active = routes.system_state.get("active_path_id")
+        prev_routing = routes.system_state.get("routing_state")
+        prev_bw = routes.system_state.get("current_bandwidth")
+        prev_match = routes.system_state.get("steered_match")
+        prev_flows = list(routes.system_state.get("top_flows") or [])
+        try:
+            routes.system_state["mode"] = "AUTO_AI"
+            routes.system_state["active_path_id"] = "16"
+            routes.system_state["routing_state"] = "DEFAULT"
+            routes.system_state["steered_match"] = None
+            routes.system_state["top_flows"] = [
+                {
+                    "src_ip": "10.0.5.30",
+                    "dst_ip": "10.0.4.13",
+                    "protocol": "UDP",
+                    "dst_port": 5201,
+                    "bandwidth_mbps": 50.0,
+                }
+            ]
+
+            # Chu kỳ 1: Tổng 115 Mbps -> SCALE_UP WAN2 trực tiếp lên 150M
+            routes.system_state["current_bandwidth"] = 115.0
+            with patch.object(routes.telemetry_service.monitor, "calculate_path_bandwidth", return_value=50.0), \
+                 patch.object(routes.predictor_instance, "predict", return_value=115.0), \
+                 patch.object(routes, "apply_path_steering", return_value=True):
+                asyncio.run(routes.on_telemetry_cycle({}))
+
+            self.assertEqual(policy_engine.get_scaling_state_snapshot()["scaled_path_id"], "16")
+            self.assertEqual(policy_engine.get_scaling_state_snapshot()["effective_capacity_mbps"], 150.0)
+
+            # Chu kỳ 2: WAN2 (150M) nghẽn lại (150M) trong khi WAN1 rảnh 0M -> REROUTE 50M sang WAN1
+            routes.system_state["current_bandwidth"] = 150.0
+
+            def _mock_overflow_bw(path_links=None):
+                keys = set(path_links or [])
+                if any("16" in k.split("-") for k in keys):
+                    return 150.0
+                return 0.0
+
+            with patch.object(routes.telemetry_service.monitor, "calculate_path_bandwidth", side_effect=_mock_overflow_bw), \
+                 patch.object(routes.predictor_instance, "predict", return_value=150.0), \
+                 patch.object(routes, "apply_path_steering", return_value=True) as mock_steer:
+                asyncio.run(routes.on_telemetry_cycle({}))
+
+            mock_steer.assert_called_once()
+            self.assertEqual(routes.system_state["active_path_id"], "15")
+            self.assertEqual(routes.system_state["routing_state"], "STEERED")
+
+            # Chu kỳ 3: Sau khi steer, WAN1 bị nghẽn 20M/20M còn WAN2 ở 110M/150M -> SCALE_UP tiếp WAN1 (giữ nguyên WAN2 150M)
+            routes.system_state["current_bandwidth"] = 20.0
+
+            def _mock_split_bw(path_links=None):
+                keys = set(path_links or [])
+                if any("15" in k.split("-") for k in keys):
+                    return 20.0
+                if any("16" in k.split("-") for k in keys):
+                    return 110.0
+                return 0.0
+
+            with patch.object(routes.telemetry_service.monitor, "calculate_path_bandwidth", side_effect=_mock_split_bw), \
+                 patch.object(routes.predictor_instance, "predict", return_value=20.0), \
+                 patch.object(routes, "apply_path_steering", return_value=True) as mock_steer2:
+                asyncio.run(routes.on_telemetry_cycle({}))
+
+            mock_steer2.assert_not_called()
+            snap_multi = policy_engine.get_scaling_state_snapshot()
+            self.assertTrue(snap_multi["is_scaled"])
+            by_id = {p["path_id"]: p["effective_capacity_mbps"] for p in snap_multi["scaled_paths"]}
+            self.assertEqual(by_id, {"16": 150.0, "15": 50.0})
+            self.assertEqual(_PORT_CAPACITY_MAP["12_3"], 150.0)
+            self.assertEqual(_PORT_CAPACITY_MAP["12_2"], 50.0)
+        finally:
+            routes.system_state["mode"] = prev_mode
+            routes.system_state["active_path_id"] = prev_active
+            routes.system_state["routing_state"] = prev_routing
+            routes.system_state["steered_match"] = prev_match
+            routes.system_state["current_bandwidth"] = prev_bw
+            routes.system_state["top_flows"] = prev_flows
+            routes.set_scaling_executor_instance(None)
+            policy_engine.reset_state()
+            topology_service.clear_scaled_link_capacities()
+            reset_link_port_capacities()
+            agent.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

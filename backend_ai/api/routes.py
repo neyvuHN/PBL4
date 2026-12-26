@@ -628,7 +628,7 @@ async def _apply_auto_scaling_action(
 
     if action == "SCALE_DOWN":
         await asyncio.to_thread(topology_service.clear_scaled_link_capacities, target_links)
-        policy_engine.confirm_scale_down(reason=reason)
+        policy_engine.confirm_scale_down(reason=reason, path_id=target_path_id)
         logger.info(f"[Backend Scaling] SCALE_DOWN thành công tuyến '{target_path_id}' về {target_tier:.1f} Mbps.")
         return True
 
@@ -641,9 +641,15 @@ async def _apply_auto_scaling_action(
         reason=reason,
     )
 
-    # FR-007: Nếu tuyến vừa mở rộng khác active_path_id hiện tại, đồng bộ chuyển/khôi phục luồng sang tuyến đó
+    # FR-007: Nếu tuyến vừa mở rộng khác active_path_id hiện tại và tuyến hiện tại chưa mở rộng,
+    # đồng bộ chuyển/khôi phục luồng sang tuyến vừa mở rộng; nếu đang dùng Multi-WAN thì giữ nguyên phân tách luồng.
     curr_active = str(system_state.get("active_path_id") or "")
-    if target_path_id and curr_active not in ("", "IDLE") and curr_active != target_path_id:
+    if (
+        target_path_id
+        and curr_active not in ("", "IDLE")
+        and curr_active != target_path_id
+        and not policy_engine.is_path_scaled(curr_active)
+    ):
         if default_path_id and target_path_id == str(default_path_id):
             steered_match = system_state.get("steered_match")
             st_ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)

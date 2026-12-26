@@ -280,28 +280,50 @@ export function deriveSnapshotTransitionLogs(
   const nextScale = next.scaling_state;
   if (nextScale) {
     const nextAct = String(nextScale.last_scaling_action || 'NONE').toUpperCase();
+    const prevPathsKey = (prevScale?.scaled_paths ?? [])
+      .map((sp) => `${sp.path_id}:${sp.effective_capacity_mbps}`)
+      .join(',');
+    const nextPathsKey = (nextScale.scaled_paths ?? [])
+      .map((sp) => `${sp.path_id}:${sp.effective_capacity_mbps}`)
+      .join(',');
     const scaleSigChanged =
       !prevScale ||
       prevScale.last_scaling_action !== nextScale.last_scaling_action ||
       prevScale.scaled_path_id !== nextScale.scaled_path_id ||
       prevScale.effective_capacity_mbps !== nextScale.effective_capacity_mbps ||
+      prevPathsKey !== nextPathsKey ||
       prevScale.last_scaling_reason !== nextScale.last_scaling_reason ||
       prevScale.last_scaling_error !== nextScale.last_scaling_error;
 
     if (scaleSigChanged) {
       if (nextAct === 'SCALE_UP' || nextAct === 'SCALE_DOWN') {
+        const eventPathId =
+          nextScale.last_scaling_path_id ??
+          (nextAct === 'SCALE_DOWN' ? prevScale?.scaled_path_id : nextScale.scaled_path_id) ??
+          next.active_path_id ??
+          '?';
+        const matchedNext = (nextScale.scaled_paths ?? []).find((sp) => sp.path_id === eventPathId);
+        const matchedPrev = (prevScale?.scaled_paths ?? []).find((sp) => sp.path_id === eventPathId);
         const capInfo =
-          nextScale.effective_capacity_mbps != null
-            ? `${nextScale.effective_capacity_mbps} Mbps`
-            : nextScale.baseline_capacity_mbps != null
-              ? `${nextScale.baseline_capacity_mbps} Mbps`
-              : 'dynamic tier';
+          nextAct === 'SCALE_DOWN'
+            ? matchedPrev?.baseline_capacity_mbps != null
+              ? `${matchedPrev.baseline_capacity_mbps} Mbps`
+              : nextScale.baseline_capacity_mbps != null && nextScale.scaled_path_id === eventPathId
+                ? `${nextScale.baseline_capacity_mbps} Mbps`
+                : 'baseline tier'
+            : matchedNext?.effective_capacity_mbps != null
+              ? `${matchedNext.effective_capacity_mbps} Mbps`
+              : nextScale.effective_capacity_mbps != null
+                ? `${nextScale.effective_capacity_mbps} Mbps`
+                : nextScale.baseline_capacity_mbps != null
+                  ? `${nextScale.baseline_capacity_mbps} Mbps`
+                  : 'dynamic tier';
         logs.push({
-          id: `auto-scale-${nowMs}-${nextAct}-${nextScale.scaled_path_id ?? 'none'}`,
+          id: `auto-scale-${nowMs}-${nextAct}-${eventPathId}`,
           timestamp: clock,
           category: 'CONTROL',
           source: 'AUTONOMOUS_POLICY',
-          title: `Autonomous ${nextAct} (Path #${nextScale.scaled_path_id ?? next.active_path_id ?? '?'})`,
+          title: `Autonomous ${nextAct} (Path #${eventPathId})`,
           details: `${capInfo}${nextScale.last_scaling_reason ? ` — ${nextScale.last_scaling_reason}` : ''}`,
         });
       } else if (

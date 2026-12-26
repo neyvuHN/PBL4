@@ -1,19 +1,23 @@
 # ==============================================================================
-# PBL4 SDN-AI Orchestrator - Scenario 3: Network Congestion & Dynamic Scaling
-# Mô phỏng tình trạng siêu cao điểm vượt tổng băng thông cả 3 đường WAN (80 Mbps):
-# - Tải nền (0-120s): ~20 Mbps TCP (Web & ERP) qua WAN2 (50M).
-# - Đợt 1 (25-65s): Cả 2 chi nhánh xả tải cực lớn đạt 115 Mbps (> 68M tổng an toàn),
-#   kích hoạt Mở Rộng Băng Thông Động (Case 3 SCALE_UP WAN2: 50M -> 120M).
-# - Hạ nhiệt (65-105s): Giữ tải thấp 40s (> 30s hold) để quan sát SCALE_DOWN về 50M.
-# - Đợt 2 (105s): Micro-burst 100 Mbps (1s, chia đều 50M+50M từ 2 chi nhánh) kiểm tra
-#   độ nhạy giám sát telemetry 0.5s.
+# PBL4 SDN-AI Orchestrator - Scenario 3: Multi-WAN Congestion & Cascading Scaling
+# Mô phỏng nghẽn nối tiếp đa tuyến WAN và thu hồi (SCALE_DOWN) tách bạch 2 nhịp:
+# - Tải nền (0-165s): ~20 Mbps TCP (Web & ERP) qua WAN2 (50M).
+# - Đợt 1 (25-75s): Xả tải đạt 115 Mbps -> SCALE_UP WAN2: 50M -> 150M.
+# - Đợt 2 (45-75s): Bổ sung thêm +45 Mbps -> Tổng 160 Mbps (> 127.5M ngưỡng WAN2 150M):
+#   WAN2 (150M) nghẽn lại -> REROUTE 50M sang WAN1 (20M) -> WAN1 nghẽn
+#   -> SCALE_UP tiếp WAN1 (20M -> 50M -> 100M) trong khi vẫn giữ WAN2 ở 150M.
+# - Hạ nhiệt nhịp 1 (75-115s): Tắt các luồng 50M/20M/25M, chỉ giữ luồng 45M + nền (~65M) trên WAN2:
+#   WAN1 về 0M (< 12M) đủ 30s -> tự động SCALE_DOWN riêng WAN1 (100M -> 20M) ở ~t=106s,
+#   trong khi WAN2 vẫn giữ 150M để gánh ~65M.
+# - Hạ nhiệt nhịp 2 (115-165s): Tắt nốt luồng 45M còn nền ~20M (< 30M) đủ 30s ->
+#   tự động SCALE_DOWN tiếp WAN2 (150M -> 50M) ở ~t=146s-150s.
 # ==============================================================================
 
 version: "1.0"
 scenario_name: "scenario_3_network_congestion"
-description: "Siêu cao điểm 115 Mbps kích hoạt Scale Up -> Scale Down (50M <-> 120M) và Micro-burst 100 Mbps"
+description: "Nghẽn nối tiếp 115M -> 160M: Scale Up WAN2 (150M) -> WAN1 (100M) rồi Scale Down tách bạch từng WAN"
 seed: 42
-total_duration_sec: 120
+total_duration_sec: 165
 
 # 1. Danh sách máy chủ đích lắng nghe iPerf3 (cấp phát port riêng tránh xung đột)
 servers:
@@ -22,9 +26,9 @@ servers:
   - host: "h_erp"
     ports: [5201]
   - host: "h_app"
-    ports: [5201]
+    ports: [5201, 5202]
   - host: "h_fileser"
-    ports: [5201]
+    ports: [5201, 5202]
 
 # 2. Tải nền duy trì liên tục (Normal Workload: ~20 Mbps)
 normal_workload:
@@ -48,53 +52,53 @@ normal_workload:
       jitter_mbps: 1.0
       interval_sec: 30
 
-# 3. Dòng thời gian sự kiện gây nghẽn (Timeline Events)
+# 3. Dòng thời gian sự kiện gây nghẽn và thu hồi 2 nhịp (Timeline Events)
 events:
   # ----------------------------------------------------------------------------
-  # ĐỢT 1: SIÊU CAO ĐIỂM CẢ 2 CHI NHÁNH (115 Mbps > 80 Mbps tổng 3 WAN)
-  # Kích hoạt Case 3: SCALE_UP WAN2 từ 50 Mbps -> 120 Mbps
+  # ĐỢT 1 (25s - 75s / 115s): TỔNG 115 Mbps -> SCALE_UP WAN2 LÊN 150 Mbps
   # ----------------------------------------------------------------------------
   - time_sec: 25
     type: "traffic_burst"
-    description: "Siêu cao điểm: TrafGen A bơm 50 Mbps UDP tới App Server"
+    description: "Đợt 1: TrafGen A bơm 50 Mbps UDP tới App Server (t=25s -> t=75s)"
     src: "h_traf_a"
     dst_ip: "10.0.4.13"        # h_app
     port: 5201
     protocol: "udp"
     rate_mbps: 50.0
-    duration_sec: 40            # Diễn ra từ t=25s đến t=65s
+    duration_sec: 50            # t=25s -> t=75s
 
   - time_sec: 28
     type: "traffic_burst"
-    description: "Siêu cao điểm: TrafGen B xả thêm 45 Mbps UDP tới File Server (Tổng WAN ~115 Mbps)"
+    description: "Đợt 1: TrafGen B bơm 45 Mbps UDP tới File Server (giữ dài tới t=115s để tách riêng nhịp SCALE_DOWN WAN1 và WAN2)"
     src: "h_traf_b"
     dst_ip: "10.0.4.23"        # h_fileser
     port: 5201
     protocol: "udp"
     rate_mbps: 45.0
-    duration_sec: 37            # Diễn ra từ t=28s đến t=65s
-    # Sau t=65s: Giữ tải nền ~20 Mbps liên tục 40s (> scale_down_hold_sec=30s)
-    # để quan sát tự động SCALE_DOWN thu hồi WAN2 về 50 Mbps.
+    duration_sec: 87            # t=28s -> t=115s
 
   # ----------------------------------------------------------------------------
-  # ĐỢT 2: MICRO-BURST 100 Mbps (chia đều 50M + 50M từ 2 chi nhánh)
+  # ĐỢT 2 (45s - 75s): ĐẨY TỔNG LÊN 160 Mbps (> 127.5M NGƯỠNG WAN2 150M)
+  # WAN2 (150M) nghẽn -> REROUTE 50M sang WAN1 (20M) -> WAN1 nghẽn -> SCALE_UP WAN1 (100M)
   # ----------------------------------------------------------------------------
-  - time_sec: 105
+  - time_sec: 45
     type: "traffic_burst"
-    description: "Micro-burst nhánh A: TrafGen A xả xung 50 Mbps UDP trong 1s"
-    src: "h_traf_a"
+    description: "Đợt 2: Employee A2 xả thêm 20 Mbps UDP tới App Server (Branch A tổng 80M)"
+    src: "h_a2"
     dst_ip: "10.0.4.13"        # h_app
-    port: 5201
+    port: 5202
     protocol: "udp"
-    rate_mbps: 50.0
-    duration_sec: 1
+    rate_mbps: 20.0
+    duration_sec: 30            # t=45s -> t=75s
 
-  - time_sec: 105
+  - time_sec: 45
     type: "traffic_burst"
-    description: "Micro-burst nhánh B: TrafGen B xả xung 50 Mbps UDP trong 1s (Tổng xung 100 Mbps)"
-    src: "h_traf_b"
+    description: "Đợt 2: Employee B2 xả thêm 25 Mbps UDP tới File Server (Branch B tổng 80M -> Tổng WAN 160M)"
+    src: "h_b2"
     dst_ip: "10.0.4.23"        # h_fileser
-    port: 5201
+    port: 5202
     protocol: "udp"
-    rate_mbps: 50.0
-    duration_sec: 1
+    rate_mbps: 25.0
+    duration_sec: 30            # t=45s -> t=75s
+  # t=75s -> t=115s: Còn ~65 Mbps (45M + nền 20M) trên WAN2, WAN1 = 0 Mbps -> SCALE_DOWN WAN1 ở ~t=106s.
+  # t=115s -> t=165s: Tắt nốt 45M còn nền ~20 Mbps -> SCALE_DOWN WAN2 (150M -> 50M) ở ~t=146s-150s.

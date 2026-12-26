@@ -116,14 +116,26 @@ export function StatusBanner({
           <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
           <div className="flex-1">
             <span className="font-bold text-amber-300">
-              Dynamic Bandwidth Scaling Active (Path #{scalingState.scaled_path_id}:{' '}
-              {scalingState.baseline_capacity_mbps ?? '?'} {'->'} {scalingState.effective_capacity_mbps ?? '?'} Mbps)
+              {scalingState.scaled_paths && scalingState.scaled_paths.length > 1
+                ? `Multi-WAN Bandwidth Scaling Active (${scalingState.scaled_paths
+                    .map(
+                      (sp) =>
+                        `Path #${sp.path_id}: ${sp.baseline_capacity_mbps} -> ${sp.effective_capacity_mbps} Mbps` +
+                        (sp.scale_down_elapsed_sec > 0
+                          ? ` [Hold ${sp.scale_down_elapsed_sec.toFixed(1)}/${scalingState.scale_down_hold_sec.toFixed(0)}s]`
+                          : '')
+                    )
+                    .join(' · ')})`
+                : `Dynamic Bandwidth Scaling Active (Path #${scalingState.scaled_path_id}: ${
+                    scalingState.baseline_capacity_mbps ?? '?'
+                  } -> ${scalingState.effective_capacity_mbps ?? '?'} Mbps)`}
             </span>
-            {scalingState.scale_down_elapsed_sec > 0 && (
-              <span className="ml-2 font-mono text-noc-secondary">
-                · Safe cooldown: {scalingState.scale_down_elapsed_sec.toFixed(1)}s / {scalingState.scale_down_hold_sec.toFixed(0)}s
-              </span>
-            )}
+            {(!scalingState.scaled_paths || scalingState.scaled_paths.length <= 1) &&
+              scalingState.scale_down_elapsed_sec > 0 && (
+                <span className="ml-2 font-mono text-noc-secondary">
+                  · Safe cooldown: {scalingState.scale_down_elapsed_sec.toFixed(1)}s / {scalingState.scale_down_hold_sec.toFixed(0)}s
+                </span>
+              )}
           </div>
         </div>
       )}
