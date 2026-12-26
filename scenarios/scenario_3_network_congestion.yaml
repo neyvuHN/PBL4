@@ -1,25 +1,32 @@
 # ==============================================================================
-# PBL4 SDN-AI Orchestrator - Scenario 3: Network Congestion & Multipath Balancing
-# Mô phỏng tình trạng quá tải nghiêm trọng trên đường truyền WAN:
-# - Đợt 1 (t=25s): Luồng tải nặng (Bandwidth-Hog) 45 Mbps chiếm dụng đường WAN2 (50M),
-#   kích hoạt chia tải thông minh sang WAN1 (20M) thay vì dồn vào Backup (10M).
-# - Đợt 2 (t=75s): Cả 2 chi nhánh xả tải cực lớn đạt 115 Mbps (vượt tổng cả 3 WAN = 80M),
-#   thử thách tính năng Mở Rộng Băng Thông Động (AI Dynamic Bandwidth Scaling).
-# - Đợt 3 (t=125s): Thử nghiệm Micro-Burst 100 Mbps trong 0.4 giây.
+# PBL4 SDN-AI Orchestrator - Scenario 3: Network Congestion & Dynamic Scaling
+# Mô phỏng tình trạng siêu cao điểm vượt tổng băng thông cả 3 đường WAN (80 Mbps):
+# - Tải nền (0-120s): ~20 Mbps TCP (Web & ERP) qua WAN2 (50M).
+# - Đợt 1 (25-65s): Cả 2 chi nhánh xả tải cực lớn đạt 115 Mbps (> 68M tổng an toàn),
+#   kích hoạt Mở Rộng Băng Thông Động (Case 3 SCALE_UP WAN2: 50M -> 120M).
+# - Hạ nhiệt (65-105s): Giữ tải thấp 40s (> 30s hold) để quan sát SCALE_DOWN về 50M.
+# - Đợt 2 (105s): Micro-burst 100 Mbps (1s, chia đều 50M+50M từ 2 chi nhánh) kiểm tra
+#   độ nhạy giám sát telemetry 0.5s.
 # ==============================================================================
 
 version: "1.0"
 scenario_name: "scenario_3_network_congestion"
-description: "Quá tải cạnh tranh WAN, điều phối đa tuyến (Multipath) và mở rộng băng thông động"
+description: "Siêu cao điểm 115 Mbps kích hoạt Scale Up -> Scale Down (50M <-> 120M) và Micro-burst 100 Mbps"
 seed: 42
-total_duration_sec: 140
+total_duration_sec: 120
 
-# 1. Danh sách máy chủ đích lắng nghe iPerf3
+# 1. Danh sách máy chủ đích lắng nghe iPerf3 (cấp phát port riêng tránh xung đột)
 servers:
   - host: "h_web1"
-    ports: [5201, 5202, 5203, 5204]
+    ports: [5201]
+  - host: "h_erp"
+    ports: [5201]
+  - host: "h_app"
+    ports: [5201]
+  - host: "h_fileser"
+    ports: [5201]
 
-# 2. Tải nền duy trì liên tục (Normal Workload)
+# 2. Tải nền duy trì liên tục (Normal Workload: ~20 Mbps)
 normal_workload:
   enabled: true
   flows:
@@ -30,68 +37,64 @@ normal_workload:
       protocol: "tcp"
       base_rate_mbps: 10.0
       jitter_mbps: 1.0
-      interval_sec: 25
+      interval_sec: 30
 
     - name: "branch_b_normal_flow"
       src: "h_b1"
-      dst_ip: "10.0.4.11"        # h_web1
-      port: 5202
+      dst_ip: "10.0.4.22"        # h_erp
+      port: 5201
       protocol: "tcp"
       base_rate_mbps: 10.0
       jitter_mbps: 1.0
-      interval_sec: 25
+      interval_sec: 30
 
 # 3. Dòng thời gian sự kiện gây nghẽn (Timeline Events)
 events:
   # ----------------------------------------------------------------------------
-  # ĐỢT 1: NGHẼN TUYẾN CHÍNH WAN2 & PHÂN LUỒNG SANG WAN1 (20 Mbps)
+  # ĐỢT 1: SIÊU CAO ĐIỂM CẢ 2 CHI NHÁNH (115 Mbps > 80 Mbps tổng 3 WAN)
+  # Kích hoạt Case 3: SCALE_UP WAN2 từ 50 Mbps -> 120 Mbps
   # ----------------------------------------------------------------------------
   - time_sec: 25
     type: "traffic_burst"
-    description: "Đợt 1: h_traf_a bơm luồng tải nặng 45 Mbps UDP -> Tuyến chính 50M chạm 65 Mbps (Quá tải)"
+    description: "Siêu cao điểm: TrafGen A bơm 50 Mbps UDP tới App Server"
     src: "h_traf_a"
-    dst_ip: "10.0.4.11"
-    port: 5203
-    protocol: "udp"
-    rate_mbps: 45.0
-    duration_sec: 40            # Diễn ra từ t=25s đến t=65s
-    # Kỳ vọng SDN: Tách luồng h_traf_a sang WAN1 (20M) hoặc áp QoS Meter, giữ h_a1 ở WAN2 (50M).
-
-  # ----------------------------------------------------------------------------
-  # ĐỢT 2: SIÊU CAO ĐIỂM CẢ 2 CHI NHÁNH - VƯỢT TỔNG 3 ĐƯỜNG WAN (115 Mbps > 80 Mbps)
-  # Phục vụ kiểm thử Trường Hợp Demo 3: AI Dynamic Bandwidth Scaling
-  # ----------------------------------------------------------------------------
-  - time_sec: 75
-    type: "traffic_burst"
-    description: "Đợt 2: Chi nhánh A đẩy mạnh 50 Mbps UDP"
-    src: "h_traf_a"
-    dst_ip: "10.0.4.11"
-    port: 5203
+    dst_ip: "10.0.4.13"        # h_app
+    port: 5201
     protocol: "udp"
     rate_mbps: 50.0
-    duration_sec: 45            # Diễn ra từ t=75s đến t=120s
+    duration_sec: 40            # Diễn ra từ t=25s đến t=65s
 
-  - time_sec: 80
+  - time_sec: 28
     type: "traffic_burst"
-    description: "Đợt 2: Chi nhánh B đồng thời xả thêm 45 Mbps UDP"
+    description: "Siêu cao điểm: TrafGen B xả thêm 45 Mbps UDP tới File Server (Tổng WAN ~115 Mbps)"
     src: "h_traf_b"
-    dst_ip: "10.0.4.11"
-    port: 5204
+    dst_ip: "10.0.4.23"        # h_fileser
+    port: 5201
     protocol: "udp"
     rate_mbps: 45.0
-    duration_sec: 40            # Diễn ra từ t=80s đến t=120s
-    # Tổng tải: 10M (A) + 10M (B) + 50M (Traf_A) + 45M (Traf_B) = 115 Mbps!
-    # Kỳ vọng Case 3: Kích hoạt co giãn băng thông (Scale Up) WAN2 từ 50 Mbps -> 120 Mbps!
+    duration_sec: 37            # Diễn ra từ t=28s đến t=65s
+    # Sau t=65s: Giữ tải nền ~20 Mbps liên tục 40s (> scale_down_hold_sec=30s)
+    # để quan sát tự động SCALE_DOWN thu hồi WAN2 về 50 Mbps.
 
   # ----------------------------------------------------------------------------
-  # ĐỢT 3: MICRO-BURST (Tình huống 28 - Điểm mù giám sát)
+  # ĐỢT 2: MICRO-BURST 100 Mbps (chia đều 50M + 50M từ 2 chi nhánh)
   # ----------------------------------------------------------------------------
-  - time_sec: 125
+  - time_sec: 105
     type: "traffic_burst"
-    description: "Đợt 3: Micro-burst 100 Mbps chỉ kéo dài 0.4s để kiểm tra độ nhạy của telemetry 0.5s"
+    description: "Micro-burst nhánh A: TrafGen A xả xung 50 Mbps UDP trong 1s"
     src: "h_traf_a"
-    dst_ip: "10.0.4.11"
-    port: 5203
+    dst_ip: "10.0.4.13"        # h_app
+    port: 5201
     protocol: "udp"
-    rate_mbps: 100.0
-    duration_sec: 1             # iPerf3 tối thiểu 1s; Controller ghi nhận đột biến đỉnh nhọn
+    rate_mbps: 50.0
+    duration_sec: 1
+
+  - time_sec: 105
+    type: "traffic_burst"
+    description: "Micro-burst nhánh B: TrafGen B xả xung 50 Mbps UDP trong 1s (Tổng xung 100 Mbps)"
+    src: "h_traf_b"
+    dst_ip: "10.0.4.23"        # h_fileser
+    port: 5201
+    protocol: "udp"
+    rate_mbps: 50.0
+    duration_sec: 1

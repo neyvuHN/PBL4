@@ -805,5 +805,265 @@ class TestCase2VsCase3Orchestration(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(system_state["steered_match"])
 
 
+class TestAntiFlappingRestoreGuardAndCooldown(unittest.TestCase):
+    """Kiểm chứng bộ bảo vệ chống Route Flapping: Predictive Restore Guard & Cooldown + Failover Bypass."""
+
+    def setUp(self):
+        self.candidate_paths = [
+            {"path_id": "16", "label": "WAN2", "capacity_mbps": 50.0, "base_delay_ms": 10.0, "ospf_cost": 30.0},
+            {"path_id": "15", "label": "WAN1", "capacity_mbps": 20.0, "base_delay_ms": 20.0, "ospf_cost": 70.0},
+            {"path_id": "17", "label": "WAN3", "capacity_mbps": 10.0, "base_delay_ms": 30.0, "ospf_cost": 130.0},
+        ]
+
+    def test_01_restore_blocked_when_default_plus_steered_exceeds_restore_threshold(self):
+        """Kịch bản 2: WAN1 gánh 14M, WAN2 còn 33M -> tổng 47M >= 30M => giữ STEERED trên WAN1, không RESTORE."""
+        eng = AutonomousPolicyEngine(
+            capacity_mbps=50.0,
+            surge_threshold_ratio=0.85,
+            restore_ratio=0.60,
+            consecutive_normal_count=1,
+            cooldown_sec=0.0,
+        )
+        action, meta = eng.evaluate(
+            current_bw=14.0,
+            predicted_bw=14.0,
+            active_path_id="15",
+            candidate_paths=self.candidate_paths,
+            default_path_id="16",
+            default_path_bw=33.0,
+        )
+        self.assertEqual(action, "NONE")
+        self.assertEqual(meta["target_path_id"], "15")
+
+    def test_02_restore_allowed_after_default_and_steered_cool_down(self):
+        """Sau khi cao điểm kết thúc (WAN2=22M, WAN1=0M -> 22M < 30M), tự động RESTORE về WAN2."""
+        eng = AutonomousPolicyEngine(
+            capacity_mbps=50.0,
+            surge_threshold_ratio=0.85,
+            restore_ratio=0.60,
+            consecutive_normal_count=3,
+            cooldown_sec=0.0,
+        )
+        for idx in range(2):
+            act, _ = eng.evaluate(
+                current_bw=0.0,
+                predicted_bw=0.0,
+                active_path_id="15",
+                candidate_paths=self.candidate_paths,
+                default_path_id="16",
+                default_path_bw=22.0,
+            )
+            self.assertEqual(act, "NONE", f"Cycle {idx + 1} must respect hysteresis")
+
+        act_final, meta_final = eng.evaluate(
+            current_bw=0.0,
+            predicted_bw=0.0,
+            active_path_id="15",
+            candidate_paths=self.candidate_paths,
+            default_path_id="16",
+            default_path_bw=22.0,
+        )
+        self.assertEqual(act_final, "RESTORE")
+        self.assertEqual(meta_final["target_path_id"], "16")
+
+    def test_03_cooldown_prevents_flapping_and_expires_after_cooldown_sec(self):
+        """Trong thời gian cooldown_sec, không cho chuyển tuyến lại; hết cooldown thì cho phép bình thường."""
+        eng = AutonomousPolicyEngine(
+            capacity_mbps=50.0,
+            surge_threshold_ratio=0.85,
+            restore_ratio=0.60,
+            consecutive_normal_count=1,
+            cooldown_sec=15.0,
+        )
+        eng.record_steering_transition(now_monotonic=100.0)
+
+        act_hold, meta_hold = eng.evaluate(
+            current_bw=10.0,
+            predicted_bw=10.0,
+            active_path_id="15",
+            candidate_paths=self.candidate_paths,
+            default_path_id="16",
+            default_path_bw=10.0,
+            now_monotonic=105.0,
+        )
+        self.assertEqual(act_hold, "NONE")
+        self.assertIn("cooldown_remaining_sec", meta_hold)
+
+        act_ready, meta_ready = eng.evaluate(
+            current_bw=10.0,
+            predicted_bw=10.0,
+            active_path_id="15",
+            candidate_paths=self.candidate_paths,
+            default_path_id="16",
+            default_path_bw=10.0,
+            now_monotonic=115.1,
+        )
+        self.assertEqual(act_ready, "RESTORE")
+        self.assertEqual(meta_ready["target_path_id"], "16")
+
+    def test_04_link_down_failover_bypasses_cooldown_immediately(self):
+        """Khi tuyến hiện tại bị đứt cáp (is_down=True), Failover phải bỏ qua cooldown và chuyển ngay lập tức."""
+        eng = AutonomousPolicyEngine(
+            capacity_mbps=50.0,
+            surge_threshold_ratio=0.85,
+            restore_ratio=0.60,
+            consecutive_normal_count=1,
+            cooldown_sec=15.0,
+        )
+        eng.record_steering_transition(now_monotonic=100.0)
+
+        act_failover, meta_failover = eng.evaluate(
+            current_bw=10.0,
+            predicted_bw=10.0,
+            active_path_id="16",
+            candidate_paths=self.candidate_paths,
+            default_path_id="16",
+            live_metrics={"16": {"is_down": True, "status": "down"}},
+            now_monotonic=101.0,
+        )
+        self.assertEqual(act_failover, "REROUTE")
+        self.assertEqual(meta_failover["target_path_id"], "15")
+
+    def test_05_reroute_blocked_back_to_default_when_steered_congests(self):
+        """Khi đang STEERED ở WAN1 (20M) bị nghẽn >= 17M và WAN2 còn gánh 35M, cấm Bước 5 quay về WAN2 hoặc sang WAN3 quá tải."""
+        eng = AutonomousPolicyEngine(
+            capacity_mbps=50.0,
+            surge_threshold_ratio=0.85,
+            restore_ratio=0.60,
+            consecutive_normal_count=1,
+            cooldown_sec=0.0,
+            cost_hysteresis_margin=0.05,
+        )
+        action, meta = eng.evaluate(
+            current_bw=20.0,
+            predicted_bw=20.0,
+            active_path_id="15",
+            candidate_paths=self.candidate_paths,
+            default_path_id="16",
+            default_path_bw=35.0,
+            candidate_path_bws={"16": 35.0, "17": 0.0},
+        )
+        self.assertEqual(action, "NONE")
+        self.assertEqual(meta["target_path_id"], "15")
+
+    def test_06_steered_reroute_switches_to_better_idle_subpath_when_margin_met(self):
+        """Khi tuyến phụ hiện tại nghẽn và có tuyến phụ khác đủ chỗ + cải thiện Cost vượt margin, cho phép chuyển."""
+        eng = AutonomousPolicyEngine(
+            capacity_mbps=50.0,
+            surge_threshold_ratio=0.85,
+            restore_ratio=0.60,
+            consecutive_normal_count=1,
+            cooldown_sec=0.0,
+            cost_hysteresis_margin=0.05,
+        )
+        cands = [
+            {"path_id": "16", "label": "WAN2", "capacity_mbps": 50.0, "base_delay_ms": 10.0, "ospf_cost": 30.0},
+            {"path_id": "15", "label": "WAN1", "capacity_mbps": 20.0, "base_delay_ms": 20.0, "ospf_cost": 70.0},
+            {"path_id": "17", "label": "WAN3", "capacity_mbps": 40.0, "base_delay_ms": 15.0, "ospf_cost": 40.0},
+        ]
+        action, meta = eng.evaluate(
+            current_bw=18.0,
+            predicted_bw=18.0,
+            active_path_id="15",
+            candidate_paths=cands,
+            default_path_id="16",
+            default_path_bw=35.0,
+            candidate_path_bws={"16": 35.0, "17": 0.0},
+        )
+        self.assertEqual(action, "REROUTE")
+        self.assertEqual(meta["target_path_id"], "17")
+
+    def test_07_steered_reroute_blocked_when_cost_margin_not_met(self):
+        """Nếu tuyến phụ ứng viên không cải thiện Cost đủ cost_hysteresis_margin, giữ nguyên tuyến hiện tại."""
+        eng = AutonomousPolicyEngine(
+            capacity_mbps=50.0,
+            surge_threshold_ratio=0.85,
+            restore_ratio=0.60,
+            consecutive_normal_count=1,
+            cooldown_sec=0.0,
+            cost_hysteresis_margin=0.10,
+        )
+        cands = [
+            {"path_id": "16", "label": "WAN2", "capacity_mbps": 50.0, "base_delay_ms": 10.0, "ospf_cost": 30.0},
+            {"path_id": "15", "label": "WAN1", "capacity_mbps": 25.0, "base_delay_ms": 20.0, "ospf_cost": 60.0},
+            {"path_id": "17", "label": "WAN3", "capacity_mbps": 25.0, "base_delay_ms": 15.0, "ospf_cost": 55.0},
+        ]
+        action, meta = eng.evaluate(
+            current_bw=22.0,
+            predicted_bw=22.0,
+            active_path_id="15",
+            candidate_paths=cands,
+            default_path_id="16",
+            default_path_bw=35.0,
+            candidate_path_bws={"16": 35.0, "17": 0.0},
+        )
+        self.assertEqual(action, "NONE")
+        self.assertEqual(meta["target_path_id"], "15")
+
+    def test_08_steered_flow_bw_enables_initial_offload_from_default(self):
+        """Trên default path (65M), dùng steered_flow_bw (15M) để đánh giá offload sang tuyến phụ 20M."""
+        eng = AutonomousPolicyEngine(
+            capacity_mbps=50.0,
+            surge_threshold_ratio=0.85,
+            restore_ratio=0.60,
+            consecutive_normal_count=1,
+            cooldown_sec=0.0,
+        )
+        action, meta = eng.evaluate(
+            current_bw=65.0,
+            predicted_bw=65.0,
+            active_path_id="16",
+            candidate_paths=self.candidate_paths,
+            default_path_id="16",
+            candidate_path_bws={"15": 0.0, "17": 0.0},
+            steered_flow_bw=15.0,
+        )
+        self.assertEqual(action, "REROUTE")
+        self.assertEqual(meta["target_path_id"], "15")
+
+
+class TestAntiFlappingExecutionIntegration(unittest.IsolatedAsyncioTestCase):
+    """Kiểm chứng đồng bộ cooldown và dọn rule cũ khi re-steer hoặc manual control."""
+
+    def setUp(self):
+        policy_engine.reset_state()
+        system_state["active_path_id"] = "16"
+        system_state["routing_state"] = "DEFAULT"
+        system_state["steered_match"] = None
+        system_state["top_flows"] = []
+
+    @patch("backend_ai.api.routes._cleanup_old_steered_rules")
+    @patch("backend_ai.api.routes.apply_path_steering")
+    async def test_01_resteer_between_alt_paths_cleans_old_rules_and_records_cooldown(self, mock_steer, mock_cleanup):
+        mock_steer.return_value = True
+        old_match = {"eth_type": 0x0800, "ipv4_src": "10.0.5.30", "ipv4_dst": "10.0.4.11"}
+        system_state["active_path_id"] = "15"
+        system_state["routing_state"] = "STEERED"
+        system_state["steered_match"] = old_match
+        system_state["top_flows"] = [
+            {"src_ip": "10.0.5.30", "dst_ip": "10.0.4.11", "protocol": "UDP", "dst_port": 5201, "bandwidth_mbps": 12.0}
+        ]
+
+        await _apply_auto_policy_action("REROUTE", {"target_path_id": "17"}, default_path_id="16")
+
+        mock_steer.assert_called_once()
+        mock_cleanup.assert_called_once()
+        self.assertEqual(system_state["active_path_id"], "17")
+        self.assertIsNotNone(policy_engine._get_instance()._last_steer_monotonic)
+
+    @patch("backend_ai.api.routes.apply_path_steering")
+    async def test_02_manual_control_records_steering_cooldown(self, mock_steer):
+        mock_steer.return_value = True
+        explicit_match = {"ipv4_src": "10.0.0.1", "ipv4_dst": "10.0.0.2", "ip_proto": 6, "tcp_dst": 5001}
+        res = await control_network(ControlRequest(action="REROUTE", target_path_id="15", match_fields=explicit_match))
+        self.assertTrue(res["success"])
+        self.assertIsNotNone(policy_engine._get_instance()._last_steer_monotonic)
+
+        policy_engine.reset_cooldown()
+        res_restore = await control_network(ControlRequest(action="RESTORE"))
+        self.assertTrue(res_restore["success"])
+        self.assertIsNotNone(policy_engine._get_instance()._last_steer_monotonic)
+
+
 if __name__ == "__main__":
     unittest.main()

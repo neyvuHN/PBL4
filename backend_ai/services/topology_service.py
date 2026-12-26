@@ -1166,23 +1166,72 @@ class TopologyService:
 
             total_delay_ms = 0.0
             bottleneck_cap_mbps = float("inf")
-            extracted_keys: List[str] = []
+            step_records: List[Tuple[str, Optional[float], Optional[int], Optional[int]]] = []
 
             for step in target_flow["links"]:
                 u, v = step.get("from", ""), step.get("to", "")
                 u_num = self._extract_switch_dpid_num(u)
                 v_num = self._extract_switch_dpid_num(v)
-                if u_num is not None and v_num is not None:
-                    extracted_keys.append(f"{min(u_num, v_num)}-{max(u_num, v_num)}")
+                pair_key = f"{min(u_num, v_num)}-{max(u_num, v_num)}" if (u_num is not None and v_num is not None) else None
 
+                cap_val: Optional[float] = None
                 lk = link_map.get((u, v))
                 if lk:
                     total_delay_ms += self.parse_delay_ms(lk.get("delay"))
-                    cap_val = self.parse_capacity_mbps(lk.get("capacity"))
-                    if cap_val > 0 and cap_val < bottleneck_cap_mbps:
-                        bottleneck_cap_mbps = cap_val
+                    parsed_cap = self.parse_capacity_mbps(lk.get("capacity"))
+                    if parsed_cap > 0:
+                        cap_val = parsed_cap
+                        if parsed_cap < bottleneck_cap_mbps:
+                            bottleneck_cap_mbps = parsed_cap
 
-            live_keys = extracted_keys
+                if pair_key is not None:
+                    step_records.append((pair_key, cap_val, u_num, v_num))
+
+            req_transit_num = (
+                self._extract_switch_dpid_num(req_path_id)
+                if (req_path_id and req_path_id not in ("DEFAULT", "IDLE", "STEERED"))
+                else None
+            )
+            if req_transit_num is not None:
+                if src is None and tgt is None:
+                    # Gom toàn bộ liên kết của nút trung chuyển từ mọi luồng đang đi qua tuyến này
+                    # để không bỏ sót lưu lượng ở các nhánh biên khác (multi-branch transit measurement).
+                    transit_keys = []
+                    seen_pk = set()
+                    for flow in active_flows:
+                        if not flow.get("is_transit_flow", False):
+                            continue
+                        f_dpid = parse_switch_dpid(flow.get("active_path_id"), self.devices_by_id)
+                        f_norm = str(f_dpid) if f_dpid is not None else str(flow.get("active_path_id", "")).strip()
+                        if f_norm != req_path_id:
+                            continue
+                        for f_step in flow.get("links", []):
+                            fu_num = self._extract_switch_dpid_num(f_step.get("from", ""))
+                            fv_num = self._extract_switch_dpid_num(f_step.get("to", ""))
+                            if fu_num is not None and fv_num is not None and (fu_num == req_transit_num or fv_num == req_transit_num):
+                                f_pk = f"{min(fu_num, fv_num)}-{max(fu_num, fv_num)}"
+                                if f_pk not in seen_pk:
+                                    seen_pk.add(f_pk)
+                                    transit_keys.append(f_pk)
+                else:
+                    transit_keys = [
+                        pk for pk, _, u_n, v_n in step_records
+                        if u_n == req_transit_num or v_n == req_transit_num
+                    ]
+            else:
+                transit_keys = []
+
+            if transit_keys:
+                live_keys = transit_keys
+            elif bottleneck_cap_mbps < float("inf"):
+                bottleneck_keys = [
+                    pk for pk, cap_v, _, _ in step_records
+                    if cap_v is not None and cap_v <= bottleneck_cap_mbps + 1e-6
+                ]
+                live_keys = bottleneck_keys if bottleneck_keys else [pk for pk, _, _, _ in step_records]
+            else:
+                live_keys = [pk for pk, _, _, _ in step_records]
+
             if bottleneck_cap_mbps < float("inf"):
                 live_metrics = (round(total_delay_ms, 1), round(bottleneck_cap_mbps, 1))
 

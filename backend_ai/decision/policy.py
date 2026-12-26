@@ -151,6 +151,8 @@ class AutonomousPolicyEngine:
         beta: float = 0.3,
         gamma: float = 0.2,
         consecutive_normal_count: Optional[int] = None,
+        cooldown_sec: Optional[float] = None,
+        cost_hysteresis_margin: Optional[float] = None,
         policy_thresholds: Optional[Dict[str, Any]] = None,
     ):
         policy_cfg = (
@@ -242,7 +244,28 @@ class AutonomousPolicyEngine:
             raise ValueError(
                 f"[PolicyEngine ERROR] consecutive_normal_count phải >= 1, nhận: {self.consecutive_normal_threshold}"
             )
+        raw_cooldown = cooldown_sec if cooldown_sec is not None else policy_cfg.get("cooldown_sec", 0.0)
+        if isinstance(raw_cooldown, bool):
+            raise ValueError(f"[PolicyEngine ERROR] cooldown_sec không thể là kiểu boolean: {raw_cooldown!r}")
+        self.cooldown_sec = float(raw_cooldown)
+        if self.cooldown_sec < 0.0:
+            raise ValueError(f"[PolicyEngine ERROR] cooldown_sec phải >= 0.0, nhận: {self.cooldown_sec}")
+
+        raw_margin = (
+            cost_hysteresis_margin
+            if cost_hysteresis_margin is not None
+            else policy_cfg.get("cost_hysteresis_margin", 0.05)
+        )
+        if isinstance(raw_margin, bool):
+            raise ValueError(f"[PolicyEngine ERROR] cost_hysteresis_margin không thể là kiểu boolean: {raw_margin!r}")
+        self.cost_hysteresis_margin = float(raw_margin)
+        if self.cost_hysteresis_margin < 0.0:
+            raise ValueError(
+                f"[PolicyEngine ERROR] cost_hysteresis_margin phải >= 0.0, nhận: {self.cost_hysteresis_margin}"
+            )
+
         self._consecutive_normal_count = 0
+        self._last_steer_monotonic: Optional[float] = None
         self._state_lock = threading.Lock()
 
         # Nạp cấu hình Dynamic Bandwidth Scaling (fail-fast nếu khai báo sai; nếu metadata thiếu key thì fail-fast khi evaluate_scaling)
@@ -277,8 +300,20 @@ class AutonomousPolicyEngine:
         """Reset bộ đếm trạng thái nội bộ của PolicyEngine (Clean State)."""
         with self._state_lock:
             self._consecutive_normal_count = 0
+            self._last_steer_monotonic = None
             hold_sec = self._scaling_config.scale_down_hold_sec if self._scaling_config else 0.0
             self.scaling_state = ScalingState(scale_down_hold_sec=hold_sec)
+
+    def record_steering_transition(self, now_monotonic: Optional[float] = None) -> None:
+        """Ghi nhận mốc thời gian chuyển tuyến (REROUTE / RESTORE) để áp dụng cooldown chống Route Flapping."""
+        now_val = time.monotonic() if now_monotonic is None else float(now_monotonic)
+        with self._state_lock:
+            self._last_steer_monotonic = now_val
+
+    def reset_cooldown(self) -> None:
+        """Xóa mốc cooldown chuyển tuyến khi chuyển chế độ vận hành hoặc reset phiên."""
+        with self._state_lock:
+            self._last_steer_monotonic = None
 
     def pause_scaling_non_auto(self) -> None:
         """Tạm dừng auto scaling khi hệ thống rời chế độ AUTO_AI (giữ nguyên băng thông đang scale)."""
@@ -687,6 +722,13 @@ class AutonomousPolicyEngine:
             if metric_entry is None and (path_id.isdigit() or (path_id.startswith("-") and path_id[1:].isdigit())):
                 metric_entry = live_metrics.get(int(path_id))
 
+        if (
+            bool(candidate.get("is_down"))
+            or str(candidate.get("discovery_status", "")).upper() == "DOWN"
+            or (metric_entry and (bool(metric_entry.get("is_down")) or str(metric_entry.get("status", "")).lower() == "down"))
+        ):
+            return float("inf")
+
         if "base_delay_ms" not in candidate:
             raise KeyError(
                 f"[PolicyEngine ERROR] Candidate path '{path_id}' thiếu trường bắt buộc 'base_delay_ms'! (Principle VIII.2 & VIII.8)"
@@ -721,7 +763,11 @@ class AutonomousPolicyEngine:
         active_path_id: Optional[str] = None,
         candidate_paths: Optional[List[Dict[str, Any]]] = None,
         default_path_id: Optional[str] = None,
-        live_metrics: Optional[Dict[str, Any]] = None
+        live_metrics: Optional[Dict[str, Any]] = None,
+        default_path_bw: Optional[float] = None,
+        candidate_path_bws: Optional[Dict[str, float]] = None,
+        steered_flow_bw: Optional[float] = None,
+        now_monotonic: Optional[float] = None,
     ) -> Tuple[str, Dict[str, Any]]:
         """
         Đánh giá ngưỡng tải và chọn tuyến điều khiển tối ưu:
@@ -736,6 +782,20 @@ class AutonomousPolicyEngine:
             raise ValueError(
                 f"[PolicyEngine ERROR] Băng thông không thể âm! (current_bw={current_bw}, predicted_bw={predicted_bw})"
             )
+        if default_path_bw is not None and default_path_bw < 0:
+            raise ValueError(
+                f"[PolicyEngine ERROR] default_path_bw không thể âm! (default_path_bw={default_path_bw})"
+            )
+        if steered_flow_bw is not None and steered_flow_bw < 0:
+            raise ValueError(
+                f"[PolicyEngine ERROR] steered_flow_bw không thể âm! (steered_flow_bw={steered_flow_bw})"
+            )
+        if candidate_path_bws is not None:
+            for k_bw, v_bw in candidate_path_bws.items():
+                if v_bw is not None and float(v_bw) < 0:
+                    raise ValueError(
+                        f"[PolicyEngine ERROR] candidate_path_bws['{k_bw}'] không thể âm! (giá trị={v_bw})"
+                    )
 
         # 1. Khám phá danh sách các tuyến khả dụng từ TopologyService nếu chưa được truyền vào
         if candidate_paths is None or default_path_id is None:
@@ -785,11 +845,48 @@ class AutonomousPolicyEngine:
 
         max_bw = max(current_bw, predicted_bw)
 
+        curr_metric_entry = None
+        if live_metrics:
+            curr_metric_entry = live_metrics.get(curr_path)
+            if curr_metric_entry is None and (curr_path.isdigit() or (curr_path.startswith("-") and curr_path[1:].isdigit())):
+                curr_metric_entry = live_metrics.get(int(curr_path))
+
+        is_active_path_down = (
+            bool(curr_obj.get("is_down"))
+            or str(curr_obj.get("discovery_status", "")).upper() == "DOWN"
+            or (
+                curr_metric_entry is not None
+                and (bool(curr_metric_entry.get("is_down")) or str(curr_metric_entry.get("status", "")).lower() == "down")
+            )
+        )
+
+        # 3b. Bộ bảo vệ Cooldown chống Route Flapping (bỏ qua nếu tuyến đang dùng bị sự cố DOWN để Failover tức thì)
+        if not is_active_path_down and self.cooldown_sec > 0.0:
+            now_val = time.monotonic() if now_monotonic is None else float(now_monotonic)
+            with self._state_lock:
+                last_steer = self._last_steer_monotonic
+            if last_steer is not None:
+                elapsed = max(0.0, now_val - last_steer)
+                if elapsed < self.cooldown_sec:
+                    with self._state_lock:
+                        self._consecutive_normal_count = 0
+                    return "NONE", {
+                        "action": "NONE",
+                        "target_path_id": curr_path,
+                        "target_capacity_mbps": active_capacity,
+                        "cooldown_remaining_sec": round(self.cooldown_sec - elapsed, 2),
+                        "reason": (
+                            f"Đang trong thời gian cooldown chống nhảy tuyến "
+                            f"({elapsed:.1f}s / {self.cooldown_sec:.1f}s) trên tuyến {curr_path}."
+                        ),
+                    }
+
         # 4. KỊCH BẢN RESTORE: Lưu lượng hạ nhiệt an toàn và đang ở tuyến bị bẻ (khác default_path_id)
         # Yêu cầu bộ đếm chu kỳ trễ Hysteresis (ít nhất consecutive_normal_threshold chu kỳ liên tiếp)
-        # để chống Route Flapping (khắc phục Case 5, Principle VII & VIII).
+        # và tải dự kiến sau khi gộp về tuyến mặc định vẫn < restore_trigger_bw để chống Route Flapping.
         if default_path_id and curr_path != str(default_path_id):
-            if max_bw < restore_trigger_bw:
+            effective_restore_bw = max_bw if default_path_bw is None else (max_bw + float(default_path_bw))
+            if effective_restore_bw < restore_trigger_bw:
                 with self._state_lock:
                     self._consecutive_normal_count += 1
                     current_count = self._consecutive_normal_count
@@ -797,6 +894,11 @@ class AutonomousPolicyEngine:
                 if current_count >= self.consecutive_normal_threshold:
                     with self._state_lock:
                         self._consecutive_normal_count = 0  # Đã kích hoạt RESTORE, reset bộ đếm
+                    restore_bw_desc = (
+                        f"tải tuyến mặc định + luồng bẻ = {effective_restore_bw:.1f} Mbps"
+                        if default_path_bw is not None
+                        else f"{max_bw:.1f} Mbps"
+                    )
                     return "RESTORE", {
                         "action": "RESTORE",
                         "target_path_id": str(default_path_id),
@@ -804,7 +906,7 @@ class AutonomousPolicyEngine:
                         "consecutive_normal_cycles": current_count,
                         "reason": (
                             f"Lưu lượng mạng đã hạ nhiệt an toàn liên tục {current_count} chu kỳ "
-                            f"({max_bw:.1f} Mbps < {restore_trigger_bw:.1f} Mbps của tuyến mặc định {default_path_id}). "
+                            f"({restore_bw_desc} < {restore_trigger_bw:.1f} Mbps của tuyến mặc định {default_path_id}). "
                             f"Tự động khôi phục về tuyến mặc định {default_path_id} (Dijkstra Shortest Path)."
                         )
                     }
@@ -815,7 +917,7 @@ class AutonomousPolicyEngine:
                         "target_capacity_mbps": active_capacity,
                         "consecutive_normal_cycles": current_count,
                         "reason": (
-                            f"Lưu lượng hạ nhiệt ({max_bw:.1f} Mbps < {restore_trigger_bw:.1f} Mbps) "
+                            f"Lưu lượng hạ nhiệt ({effective_restore_bw:.1f} Mbps < {restore_trigger_bw:.1f} Mbps) "
                             f"nhưng đang trong vùng đệm trễ Hysteresis: {current_count}/{self.consecutive_normal_threshold} "
                             f"chu kỳ liên tiếp. Chưa đủ điều kiện an toàn để RESTORE."
                         )
@@ -828,8 +930,8 @@ class AutonomousPolicyEngine:
             with self._state_lock:
                 self._consecutive_normal_count = 0
 
-        # 5. KỊCH BẢN REROUTE: Tải vượt ngưỡng kích hoạt
-        if max_bw >= surge_trigger_bw:
+        # 5. KỊCH BẢN REROUTE: Tải vượt ngưỡng kích hoạt (hoặc tuyến đang dùng bị sự cố DOWN)
+        if is_active_path_down or max_bw >= surge_trigger_bw:
             # Lọc bỏ tuyến đang nghẽn ra khỏi tập ứng viên (khắc phục Mục 6.15: không dùng .get("capacity_mbps", 0))
             alt_candidates = []
             for p in candidate_paths:
@@ -853,21 +955,64 @@ class AutonomousPolicyEngine:
                     )
                 }
 
-            # Chấm điểm toàn bộ các tuyến thay thế theo hàm Cost đa mục tiêu
+            def _lookup_existing_bw(pid: str) -> Optional[float]:
+                if candidate_path_bws:
+                    val = candidate_path_bws.get(pid)
+                    if val is None and (pid.isdigit() or (pid.startswith("-") and pid[1:].isdigit())):
+                        val = candidate_path_bws.get(int(pid))
+                    if val is not None:
+                        return float(val)
+                if default_path_id and pid == str(default_path_id) and default_path_bw is not None:
+                    return float(default_path_bw)
+                return None
+
+            is_steered_on_alt = bool(default_path_id and curr_path != str(default_path_id))
+            moved_bw = float(steered_flow_bw) if steered_flow_bw is not None else max_bw
+            curr_cost = self.calculate_path_cost(curr_obj, max_bw, live_metrics)
+
+            # Chấm điểm toàn bộ các tuyến thay thế trên tải dự kiến (existing_bw + moved_bw)
             scored_candidates = []
             for cand in alt_candidates:
-                cost_val = self.calculate_path_cost(cand, max_bw, live_metrics)
+                p_id = str(cand["path_id"]).strip()
+                cand_cap = float(cand["capacity_mbps"])
+                existing_bw = _lookup_existing_bw(p_id)
+                projected_bw = (existing_bw + moved_bw) if existing_bw is not None else moved_bw
+
+                if not is_active_path_down and is_steered_on_alt:
+                    # Khóa cửa quay về default_path_id qua Bước 5 nếu chưa thỏa ngưỡng RESTORE
+                    if default_path_id and p_id == str(default_path_id) and existing_bw is not None:
+                        if projected_bw >= restore_trigger_bw:
+                            continue
+                    # Chặn nhảy sang tuyến phụ khác nếu tuyến đó cũng sẽ vượt ngưỡng nghẽn
+                    if (existing_bw is not None or steered_flow_bw is not None) and cand_cap > 0:
+                        if projected_bw >= cand_cap * self.surge_threshold_ratio:
+                            continue
+
+                cost_val = self.calculate_path_cost(cand, projected_bw, live_metrics)
                 scored_candidates.append({
                     "candidate": cand,
                     "cost": cost_val,
-                    "capacity_mbps": float(cand["capacity_mbps"]),
-                    "path_id": str(cand["path_id"]).strip()
+                    "capacity_mbps": cand_cap,
+                    "path_id": p_id,
+                    "projected_bw": projected_bw,
                 })
+
+            if not scored_candidates:
+                return "NONE", {
+                    "action": "NONE",
+                    "target_path_id": curr_path,
+                    "target_capacity_mbps": active_capacity,
+                    "reason": (
+                        f"Tải trên tuyến phụ {curr_path} cao ({max_bw:.1f} Mbps >= {surge_trigger_bw:.1f} Mbps) "
+                        f"nhưng mọi tuyến thay thế đều vượt ngưỡng an toàn nếu dồn thêm {moved_bw:.1f} Mbps; "
+                        f"giữ nguyên tuyến để chống Route Flapping."
+                    )
+                }
 
             # Sắp xếp theo: 1. Cost nhỏ nhất -> 2. Capacity lớn nhất -> 3. Path ID tất định
             scored_candidates.sort(key=lambda x: (x["cost"], -x["capacity_mbps"], x["path_id"]))
             best_candidate = scored_candidates[0]["candidate"]
-            best_path_id = str(best_candidate["path_id"]).strip()
+            best_path_id = scored_candidates[0]["path_id"]
             best_cost = scored_candidates[0]["cost"]
 
             # Nếu mọi tuyến ứng viên thay thế đều hỏng/không khả dụng (best_cost == inf), không REROUTE (khắc phục Mục 6.24 & 6.28)
@@ -879,6 +1024,19 @@ class AutonomousPolicyEngine:
                     "reason": (
                         f"Tải cao ({max_bw:.1f} Mbps >= {surge_trigger_bw:.1f} Mbps) nhưng "
                         f"mọi tuyến ứng viên thay thế đều không khả dụng (Cost = inf)."
+                    )
+                }
+
+            # Khi đang ở tuyến phụ và tuyến chưa bị DOWN, chỉ chuyển sang tuyến phụ khác nếu cải thiện Cost rõ rệt
+            if not is_active_path_down and is_steered_on_alt and (best_cost + self.cost_hysteresis_margin) >= curr_cost:
+                return "NONE", {
+                    "action": "NONE",
+                    "target_path_id": curr_path,
+                    "target_capacity_mbps": active_capacity,
+                    "reason": (
+                        f"Tuyến ứng viên tốt nhất {best_path_id} (Cost={best_cost:.3f}) không cải thiện đủ "
+                        f"biên Hysteresis ({self.cost_hysteresis_margin:.3f}) so với tuyến hiện tại "
+                        f"{curr_path} (Cost={curr_cost:.3f}); giữ nguyên tuyến chống Route Flapping."
                     )
                 }
 

@@ -353,6 +353,165 @@ def _sync_steering_state(
         telemetry_service.update_routing_state(str(target_path_id), "STEERED", match_fields)
 
 
+def _compute_candidate_path_bws(
+    available_paths: List[Dict[str, Any]],
+    active_path_id: Optional[str],
+) -> Dict[str, float]:
+    """Đo băng thông hiện tại trên từng tuyến ứng viên khác active_path_id để đánh giá tải dự kiến."""
+    bws: Dict[str, float] = {}
+    active_str = str(active_path_id or "").strip()
+    for p in available_paths:
+        pid = str(p.get("path_id", "")).strip()
+        if not pid or pid == active_str:
+            continue
+        c_links = topology_service.get_path_constituent_links(p)
+        pair_keys = [lk["pair_key"] for lk in c_links if isinstance(lk, dict) and lk.get("pair_key")]
+        if not pair_keys:
+            continue
+        bws[pid] = float(telemetry_service.monitor.calculate_path_bandwidth(path_links=pair_keys))
+    return bws
+
+
+def _compute_default_path_bw(
+    available_paths: List[Dict[str, Any]],
+    default_path_id: str,
+    active_path_id: Optional[str],
+    candidate_path_bws: Optional[Dict[str, float]] = None,
+) -> Optional[float]:
+    """Đo băng thông hiện tại trên các liên kết cấu thành default_path_id khi đang ở tuyến phụ."""
+    if not default_path_id or not active_path_id or str(active_path_id) == str(default_path_id):
+        return None
+    if candidate_path_bws is not None and str(default_path_id) in candidate_path_bws:
+        return candidate_path_bws[str(default_path_id)]
+    default_obj = next(
+        (p for p in available_paths if str(p.get("path_id", "")) == str(default_path_id)),
+        None,
+    )
+    if default_obj is None:
+        return None
+    def_links = topology_service.get_path_constituent_links(default_obj)
+    def_pair_keys = [lk["pair_key"] for lk in def_links if isinstance(lk, dict) and lk.get("pair_key")]
+    if not def_pair_keys:
+        return None
+    return telemetry_service.monitor.calculate_path_bandwidth(path_links=def_pair_keys)
+
+
+def _estimate_steered_flow_bw(
+    top_flows: List[Dict[str, Any]],
+    available_paths: List[Dict[str, Any]],
+    active_path_id: Optional[str],
+    default_path_id: str,
+) -> Optional[float]:
+    """Ước lượng băng thông của elephant flow sẽ chuyển khi đang ở tuyến mặc định."""
+    if not top_flows or not default_path_id or str(active_path_id or "") != str(default_path_id):
+        return None
+    alt_ids = [
+        str(p.get("path_id", "")).strip()
+        for p in available_paths
+        if str(p.get("path_id", "")).strip() and str(p.get("path_id", "")).strip() != str(default_path_id)
+    ]
+    for alt_id in alt_ids:
+        for flow in top_flows:
+            s_ip = flow.get("src_ip")
+            d_ip = flow.get("dst_ip")
+            if not s_ip or not d_ip:
+                continue
+            sw_src = topology_service._resolve_switch_for_endpoint(s_ip)
+            sw_dst = topology_service._resolve_switch_for_endpoint(d_ip)
+            if not sw_src or not sw_dst or sw_src == sw_dst:
+                continue
+            try:
+                fp_info = topology_service.discover_transit_paths(source_id=s_ip, target_id=d_ip)
+                if fp_info.get("source_sw") and fp_info.get("target_sw"):
+                    if alt_id in set(fp_info.get("paths", {}).keys()):
+                        raw_bw = flow.get("bandwidth_mbps")
+                        if raw_bw is not None and float(raw_bw) > 0.0:
+                            return float(raw_bw)
+            except Exception as e:
+                logger.warning(f"[Steered Flow Estimate Warning] Lỗi kiểm tra transit paths cho {s_ip}->{d_ip}: {e}")
+    return None
+
+
+def _cleanup_old_steered_rules(
+    old_path_id: str,
+    new_path_id: str,
+    old_match: Dict[str, Any],
+    new_match: Dict[str, Any],
+) -> None:
+    """Gỡ rule bẻ tuyến cũ (priority 200) trên các switch của tuyến phụ cũ khi re-steer sang tuyến phụ mới."""
+    src_ep = old_match.get("ipv4_src") or old_match.get("eth_src")
+    dst_ep = old_match.get("ipv4_dst") or old_match.get("eth_dst")
+    res_src = src_ep if (src_ep and topology_service._resolve_switch_for_endpoint(src_ep)) else None
+    res_dst = dst_ep if (dst_ep and topology_service._resolve_switch_for_endpoint(dst_ep)) else None
+
+    old_plan = topology_service.get_path_steering_plan(target_path_id=old_path_id, source_id=res_src, target_id=res_dst)
+    new_plan = topology_service.get_path_steering_plan(target_path_id=new_path_id, source_id=res_src, target_id=res_dst)
+    old_dpids = {r["dpid"] for r in (old_plan.get("forward_rules", []) + old_plan.get("reverse_rules", [])) if "dpid" in r}
+    new_dpids = {r["dpid"] for r in (new_plan.get("forward_rules", []) + new_plan.get("reverse_rules", [])) if "dpid" in r}
+    target_dpids = (old_dpids - new_dpids) if old_match == new_match else old_dpids
+
+    fm = get_flow_manager_instance()
+    rev_old = invert_match_fields(old_match)
+    for dp in target_dpids:
+        fm.delete_reroute_path(dpid=dp, match_fields=old_match, priority=200)
+        if rev_old and rev_old != old_match:
+            fm.delete_reroute_path(dpid=dp, match_fields=rev_old, priority=200)
+
+
+def _extract_down_path_live_metrics(available_paths: List[Dict[str, Any]]) -> Optional[Dict[str, Dict[str, Any]]]:
+    """Phát hiện các tuyến có liên kết bị DOWN (từ down_links, port_events hoặc active probe) để Failover bỏ qua cooldown."""
+    down_pairs = set()
+    for pair in (system_state.get("down_links") or []):
+        if isinstance(pair, (list, tuple)) and len(pair) >= 2:
+            down_pairs.add(topology_service._canonical_pair_key(pair[0], pair[1]))
+
+    probe_links = system_state.get("active_probe_links") or {}
+    for pk, p_info in probe_links.items():
+        if isinstance(p_info, dict) and (
+            bool(p_info.get("is_down"))
+            or str(p_info.get("status", "")).upper() == "DOWN"
+        ):
+            down_pairs.add(str(pk))
+
+    latest_port_down: Dict[Tuple[str, int], bool] = {}
+    for ev in (system_state.get("port_events") or []):
+        if not isinstance(ev, dict):
+            continue
+        dpid_raw = ev.get("dpid")
+        port_raw = ev.get("port_no")
+        if dpid_raw is None or port_raw is None:
+            continue
+        try:
+            port_no = int(port_raw)
+        except (TypeError, ValueError) as e:
+            logger.warning(f"[_extract_down_path_live_metrics] Bỏ qua port_no không hợp lệ {port_raw!r}: {e}")
+            continue
+        parsed_dpid = topology_service._extract_switch_dpid_num(dpid_raw)
+        dpid_norm = str(parsed_dpid) if parsed_dpid is not None else str(dpid_raw).strip()
+        is_down = bool(ev.get("link_down")) or str(ev.get("status", "")).upper() == "DOWN"
+        latest_port_down[(dpid_norm, port_no)] = is_down
+
+    down_ports = {k for k, v in latest_port_down.items() if v}
+    if not down_pairs and not down_ports:
+        return None
+
+    metrics: Dict[str, Dict[str, Any]] = {}
+    for p in available_paths:
+        pid = str(p.get("path_id", "")).strip()
+        if not pid:
+            continue
+        constituents = topology_service.get_path_constituent_links(p)
+        is_path_down = any(
+            lk.get("pair_key") in down_pairs
+            or (str(lk.get("src", "")).strip(), int(lk.get("src_port", -1))) in down_ports
+            or (str(lk.get("dst", "")).strip(), int(lk.get("dst_port", -1))) in down_ports
+            for lk in constituents
+        )
+        if is_path_down:
+            metrics[pid] = {"is_down": True, "status": "down"}
+    return metrics or None
+
+
 async def _apply_auto_policy_action(action: str, decision_meta: Dict[str, Any], default_path_id: str) -> None:
     """Thực thi quyết định REROUTE/RESTORE từ AUTO_AI, yêu cầu elephant match tường minh (Principle VIII)."""
     if action == "REROUTE":
@@ -368,9 +527,14 @@ async def _apply_auto_policy_action(action: str, decision_meta: Dict[str, Any], 
             )
             if ok:
                 _sync_steering_state(default_path_id, default_path_id, None)
+                policy_engine.record_steering_transition()
             else:
                 logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE/RESTORE (AUTO_AI) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
             return
+
+        old_active = str(system_state.get("active_path_id") or "").strip()
+        old_match = system_state.get("steered_match")
+        was_steered = system_state.get("routing_state") == "STEERED"
 
         elephant_match = extract_elephant_flow_match(
             system_state.get("top_flows", []),
@@ -384,7 +548,22 @@ async def _apply_auto_policy_action(action: str, decision_meta: Dict[str, Any], 
             return
         ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=elephant_match)
         if ok:
+            if (
+                was_steered
+                and old_active
+                and default_path_id
+                and old_active not in (str(default_path_id), target_p)
+                and old_match
+            ):
+                await asyncio.to_thread(
+                    _cleanup_old_steered_rules,
+                    old_active,
+                    target_p,
+                    old_match,
+                    elephant_match,
+                )
             _sync_steering_state(target_p, default_path_id, elephant_match)
+            policy_engine.record_steering_transition()
         else:
             logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE (AUTO_AI) sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
     elif action == "RESTORE":
@@ -393,6 +572,7 @@ async def _apply_auto_policy_action(action: str, decision_meta: Dict[str, Any], 
             ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
             if ok:
                 _sync_steering_state(default_path_id, default_path_id, None)
+                policy_engine.record_steering_transition()
             else:
                 logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE (AUTO_AI) về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
     elif (
@@ -460,6 +640,7 @@ async def _apply_auto_scaling_action(
             st_ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
             if st_ok:
                 _sync_steering_state(default_path_id, default_path_id, None)
+                policy_engine.record_steering_transition()
         else:
             elephant_match = extract_elephant_flow_match(
                 system_state.get("top_flows", []),
@@ -469,6 +650,7 @@ async def _apply_auto_scaling_action(
                 st_ok = await asyncio.to_thread(apply_path_steering, target_path_id, match_fields=elephant_match)
                 if st_ok:
                     _sync_steering_state(target_path_id, default_path_id, elephant_match)
+                    policy_engine.record_steering_transition()
     return True
 
 
@@ -528,13 +710,36 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
                     eval_path_id = default_path_id
 
                 eval_predicted = curr_bw if mode == "BASELINE_1" else predicted
-                action, meta = policy_engine.evaluate(
-                    current_bw=curr_bw,
-                    predicted_bw=eval_predicted,
-                    active_path_id=eval_path_id,
-                    candidate_paths=available_paths,
-                    default_path_id=default_path_id
+                candidate_path_bws = _compute_candidate_path_bws(available_paths, eval_path_id)
+                default_path_bw = _compute_default_path_bw(
+                    available_paths,
+                    default_path_id,
+                    eval_path_id,
+                    candidate_path_bws=candidate_path_bws,
                 )
+                steered_flow_bw = _estimate_steered_flow_bw(
+                    system_state.get("top_flows", []),
+                    available_paths,
+                    eval_path_id,
+                    default_path_id,
+                )
+                down_live_metrics = _extract_down_path_live_metrics(available_paths)
+                eval_kwargs: Dict[str, Any] = {
+                    "current_bw": curr_bw,
+                    "predicted_bw": eval_predicted,
+                    "active_path_id": eval_path_id,
+                    "candidate_paths": available_paths,
+                    "default_path_id": default_path_id,
+                }
+                if candidate_path_bws:
+                    eval_kwargs["candidate_path_bws"] = candidate_path_bws
+                if default_path_bw is not None:
+                    eval_kwargs["default_path_bw"] = default_path_bw
+                if steered_flow_bw is not None:
+                    eval_kwargs["steered_flow_bw"] = steered_flow_bw
+                if down_live_metrics is not None:
+                    eval_kwargs["live_metrics"] = down_live_metrics
+                action, meta = policy_engine.evaluate(**eval_kwargs)
                 await _apply_auto_policy_action(action, meta, default_path_id)
         else:
             policy_engine.pause_scaling_non_auto()
@@ -649,13 +854,36 @@ async def receive_telemetry(telemetry: TelemetryData):
             curr_path_id = default_path_id
 
         eval_pred = telemetry.bandwidth_mbps if curr_mode == "BASELINE_1" else predicted
-        action, decision_meta = policy_engine.evaluate(
-            current_bw=telemetry.bandwidth_mbps,
-            predicted_bw=eval_pred,
-            active_path_id=curr_path_id,
-            candidate_paths=available_paths,
-            default_path_id=default_path_id
+        candidate_path_bws = _compute_candidate_path_bws(available_paths, curr_path_id)
+        default_path_bw = _compute_default_path_bw(
+            available_paths,
+            default_path_id,
+            curr_path_id,
+            candidate_path_bws=candidate_path_bws,
         )
+        steered_flow_bw = _estimate_steered_flow_bw(
+            system_state.get("top_flows", []),
+            available_paths,
+            curr_path_id,
+            default_path_id,
+        )
+        down_live_metrics = _extract_down_path_live_metrics(available_paths)
+        eval_kwargs: Dict[str, Any] = {
+            "current_bw": telemetry.bandwidth_mbps,
+            "predicted_bw": eval_pred,
+            "active_path_id": curr_path_id,
+            "candidate_paths": available_paths,
+            "default_path_id": default_path_id,
+        }
+        if candidate_path_bws:
+            eval_kwargs["candidate_path_bws"] = candidate_path_bws
+        if default_path_bw is not None:
+            eval_kwargs["default_path_bw"] = default_path_bw
+        if steered_flow_bw is not None:
+            eval_kwargs["steered_flow_bw"] = steered_flow_bw
+        if down_live_metrics is not None:
+            eval_kwargs["live_metrics"] = down_live_metrics
+        action, decision_meta = policy_engine.evaluate(**eval_kwargs)
         await _apply_auto_policy_action(action, decision_meta, default_path_id)
 
     return {
@@ -688,6 +916,7 @@ async def control_network(req: ControlRequest):
                 detail=f"Chế độ vận hành không hợp lệ: '{req.mode}'. Hỗ trợ: {list(VALID_ORCHESTRATION_MODES)}."
             )
         system_state["mode"] = normalized_mode
+        policy_engine.reset_cooldown()
         if normalized_mode not in ("AUTO_AI", "AUTO_AI_SCALE"):
             policy_engine.pause_scaling_non_auto()
 
@@ -758,6 +987,7 @@ async def control_network(req: ControlRequest):
         steering_ok = await asyncio.to_thread(apply_path_steering, target_p, match_fields=match_to_use)
         if steering_ok:
             _sync_steering_state(target_p, default_path_id, match_to_use)
+            policy_engine.record_steering_transition()
         else:
             logger.error(f"[Backend Path Steering ERROR] Lệnh REROUTE sang tuyến {target_p} thất bại. Giữ nguyên trạng thái cũ.")
 
@@ -766,6 +996,7 @@ async def control_network(req: ControlRequest):
         steering_ok = await asyncio.to_thread(apply_path_steering, default_path_id, match_fields=steered_match)
         if steering_ok:
             _sync_steering_state(default_path_id, default_path_id, None)
+            policy_engine.record_steering_transition()
         else:
             logger.error(f"[Backend Path Steering ERROR] Lệnh RESTORE về tuyến mặc định {default_path_id} thất bại. Giữ nguyên trạng thái cũ.")
 

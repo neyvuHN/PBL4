@@ -9,7 +9,10 @@
     "scale_down_hold_sec": 30.0,
     "sla_max_delay_ms": 100.0,
     "reference_bandwidth_mbps": 1000.0,
-    "cooldown_sec": 15.0
+    "consecutive_normal_count": 3,
+    "cooldown_sec": 15.0,
+    "cost_hysteresis_margin": 0.05,
+    "link_up_hold_sec": 3.0
   },
   "zones": {
     "DMZ": {

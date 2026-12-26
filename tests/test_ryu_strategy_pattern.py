@@ -69,6 +69,38 @@ class TestRyuAppStrategyPattern(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.controller.set_routing_strategy(None)
 
+    def test_06_link_up_debounce_cancels_when_port_bounces(self):
+        """Khi cổng bị UP rồi DOWN lại trong lúc hold-down, không được khôi phục link để tránh port bounce flapping."""
+        from unittest.mock import patch
+
+        self.controller.links.pop((12, 16), None)
+        self.controller.links.pop((16, 12), None)
+        self.controller._port_link_epoch[(12, 3)] = 1
+
+        # Giả lập port vừa chuyển sang epoch 2 (DOWN) trong lúc timer của epoch 1 thức dậy
+        self.controller._port_link_epoch[(12, 3)] = 2
+        with patch("controller.ryu_app.hub.sleep") as mock_sleep:
+            self.controller._delayed_link_up_recovery(
+                dpid=12,
+                port_no=3,
+                affected_links=[(12, 16)],
+                expected_epoch=1,
+                hold_sec=3.0,
+            )
+            mock_sleep.assert_called_once_with(3.0)
+        self.assertNotIn((12, 16), self.controller.links)
+
+        # Khi epoch khớp (cổng giữ UP ổn định qua hold-down), link được khôi phục
+        with patch("controller.ryu_app.hub.sleep"):
+            self.controller._delayed_link_up_recovery(
+                dpid=12,
+                port_no=3,
+                affected_links=[(12, 16)],
+                expected_epoch=2,
+                hold_sec=3.0,
+            )
+        self.assertIn((12, 16), self.controller.links)
+
     def test_05_get_port_metric_polymorphic_and_fail_fast(self):
         """Kiểm tra BaseRoutingStrategy.get_port_metric: Tra cứu đa hình và kiểm soát fail-fast."""
         from controller.routing.base import BaseRoutingStrategy

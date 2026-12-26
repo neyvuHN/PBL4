@@ -189,6 +189,8 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
         # Lịch sử các sự kiện PORT_STATUS (phục vụ giám sát, audit và REST API)
         self.port_events_log = []
+        # Generation token theo (dpid, port_no) để debounce Link-UP chống port bounce flapping
+        self._port_link_epoch = {}
 
         # Danh sách các luồng đã định tuyến: {(src_mac, dst_mac): {'path': [...], 'src_info': (dpid, port), 'dst_info': (dpid, port)}}
         self.installed_routes = {}
@@ -468,6 +470,12 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
 
         # Nạp các ngưỡng chính sách điều phối từ metadata (SSOT Principle X)
         self.policy_thresholds = dict(metadata.get("policy_thresholds", {}))
+        raw_hold = self.policy_thresholds.get("link_up_hold_sec", 0.0)
+        if isinstance(raw_hold, bool):
+            raise ValueError(f"[Ryu SDN Controller ERROR] link_up_hold_sec không thể là boolean: {raw_hold!r}")
+        self.link_up_hold_sec = float(raw_hold)
+        if self.link_up_hold_sec < 0.0:
+            raise ValueError(f"[Ryu SDN Controller ERROR] link_up_hold_sec phải >= 0.0, nhận: {self.link_up_hold_sec}")
 
         self.logger.info(f"[Ryu SDN Controller] ✅ Tải THÀNH CÔNG cấu hình mạng từ: {loaded_path}")
         self.logger.info(f"[Ryu SDN Controller] -> Đã nạp {len(self.ip_to_mac)} host (ARP Proxy & Host Locations)")
@@ -787,6 +795,62 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         self.telemetry_summary_cache["timestamp"] = time.time()
         return self.telemetry_summary_cache
 
+    def _apply_link_up_recovery(self, affected_links):
+        """Khôi phục liên kết vào đồ thị định tuyến và thực hiện Revertive Failover cho các luồng mặc định."""
+        for (u, v) in affected_links:
+            self.logger.info(f"[SDN Topology Recovery] Cáp giữa Switch s{u} và Switch s{v} đã KHÔI PHỤC thành công!")
+            if (u, v) in self.original_links:
+                self.links[(u, v)] = self.original_links[(u, v)]
+            if (v, u) in self.original_links:
+                self.links[(v, u)] = self.original_links[(v, u)]
+            if (u, v) in self.original_link_costs:
+                self.link_costs[(u, v)] = self.original_link_costs[(u, v)]
+            if (v, u) in self.original_link_costs:
+                self.link_costs[(v, u)] = self.original_link_costs[(v, u)]
+            if (u, v) in self.original_link_capacities:
+                self.link_capacities[(u, v)] = self.original_link_capacities[(u, v)]
+            if (v, u) in self.original_link_capacities:
+                self.link_capacities[(v, u)] = self.original_link_capacities[(v, u)]
+            if (u, v) in self.original_link_delays:
+                self.link_delays[(u, v)] = self.original_link_delays[(u, v)]
+            if (v, u) in self.original_link_delays:
+                self.link_delays[(v, u)] = self.original_link_delays[(v, u)]
+
+        # TỰ ĐỘNG KHÔI PHỤC TUYẾN CHÍNH (REVERTIVE FAILOVER)
+        for (src_mac, dst_mac), info in list(self.installed_routes.items()):
+            src_dpid, src_port = info['src_info']
+            dst_dpid, dst_port = info['dst_info']
+            optimal_path = self.find_path(src_dpid, dst_dpid)
+            current_path = info.get('path', [])
+            if optimal_path != current_path:
+                self.logger.info(f"[SDN Revertive Failover] Tuyến tối ưu đã phục hồi! Đang chuyển luồng {src_mac} <-> {dst_mac} từ {current_path} -> {optimal_path}...")
+                for sw_dpid in current_path:
+                    if sw_dpid in self.datapaths:
+                        sw_dp = self.datapaths[sw_dpid]
+                        parser = sw_dp.ofproto_parser
+                        ofproto = sw_dp.ofproto
+                        mod_fwd = parser.OFPFlowMod(
+                            datapath=sw_dp, match=parser.OFPMatch(eth_src=src_mac, eth_dst=dst_mac),
+                            command=ofproto.OFPFC_DELETE, out_port=ofproto.OFPP_ANY, out_group=ofproto.OFPG_ANY
+                        )
+                        sw_dp.send_msg(mod_fwd)
+                        mod_rev = parser.OFPFlowMod(
+                            datapath=sw_dp, match=parser.OFPMatch(eth_src=dst_mac, eth_dst=src_mac),
+                            command=ofproto.OFPFC_DELETE, out_port=ofproto.OFPP_ANY, out_group=ofproto.OFPG_ANY
+                        )
+                        sw_dp.send_msg(mod_rev)
+                self.install_path_flows(src_mac, dst_mac, src_dpid, src_port, dst_dpid, dst_port)
+
+    def _delayed_link_up_recovery(self, dpid, port_no, affected_links, expected_epoch, hold_sec):
+        """Chờ hold-down trước khi khôi phục tuyến khi Link UP để chống port bounce flapping."""
+        hub.sleep(hold_sec)
+        if self._port_link_epoch.get((dpid, port_no)) != expected_epoch:
+            self.logger.info(
+                f"[SDN Link-Up Debounce] Hủy khôi phục cổng s{dpid}:{port_no} vì trạng thái đã thay đổi trong lúc chờ {hold_sec:.1f}s."
+            )
+            return
+        self._apply_link_up_recovery(affected_links)
+
     if app_manager:
         @set_ev_cls(ofp_event.EventOFPSwitchFeatures, CONFIG_DISPATCHER)
         def switch_features_handler(self, ev):
@@ -1030,6 +1094,10 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                 if u == dpid and p == port_no:
                     affected_links.append((u, v))
 
+            port_key = (dpid, port_no)
+            next_epoch = self._port_link_epoch.get(port_key, 0) + 1
+            self._port_link_epoch[port_key] = next_epoch
+
             if link_status == "DOWN":
                 # ĐỨT CÁP: Gỡ liên kết khỏi self.links, self.link_costs, self.link_capacities, self.link_delays
                 for (u, v) in affected_links:
@@ -1047,51 +1115,14 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     self.delete_flows_for_link(u, v)
 
             elif link_status == "UP":
-                # KHÔI PHỤC CÁP: Phục hồi lại liên kết vào self.links, self.link_costs, self.link_capacities, self.link_delays
-                for (u, v) in affected_links:
-                    self.logger.info(f"[SDN Topology Recovery] Cáp giữa Switch s{u} và Switch s{v} đã KHÔI PHỤC thành công!")
-                    if (u, v) in self.original_links:
-                        self.links[(u, v)] = self.original_links[(u, v)]
-                    if (v, u) in self.original_links:
-                        self.links[(v, u)] = self.original_links[(v, u)]
-                    if (u, v) in self.original_link_costs:
-                        self.link_costs[(u, v)] = self.original_link_costs[(u, v)]
-                    if (v, u) in self.original_link_costs:
-                        self.link_costs[(v, u)] = self.original_link_costs[(v, u)]
-                    if (u, v) in self.original_link_capacities:
-                        self.link_capacities[(u, v)] = self.original_link_capacities[(u, v)]
-                    if (v, u) in self.original_link_capacities:
-                        self.link_capacities[(v, u)] = self.original_link_capacities[(v, u)]
-                    if (u, v) in self.original_link_delays:
-                        self.link_delays[(u, v)] = self.original_link_delays[(u, v)]
-                    if (v, u) in self.original_link_delays:
-                        self.link_delays[(v, u)] = self.original_link_delays[(v, u)]
-
-                # TỰ ĐỘNG KHÔI PHỤC TUYẾN CHÍNH (REVERTIVE FAILOVER)
-                # Tái đánh giá các luồng đang chạy: nếu tìm thấy đường mới tốt hơn, xóa flow cũ và chuyển về tuyến tối ưu
-                for (src_mac, dst_mac), info in list(self.installed_routes.items()):
-                    src_dpid, src_port = info['src_info']
-                    dst_dpid, dst_port = info['dst_info']
-                    optimal_path = self.find_path(src_dpid, dst_dpid)
-                    current_path = info.get('path', [])
-                    if optimal_path != current_path:
-                        self.logger.info(f"[SDN Revertive Failover] Tuyến tối ưu đã phục hồi! Đang chuyển luồng {src_mac} <-> {dst_mac} từ {current_path} -> {optimal_path}...")
-                        for dpid in current_path:
-                            if dpid in self.datapaths:
-                                dp = self.datapaths[dpid]
-                                parser = dp.ofproto_parser
-                                ofproto = dp.ofproto
-                                mod_fwd = parser.OFPFlowMod(
-                                    datapath=dp, match=parser.OFPMatch(eth_src=src_mac, eth_dst=dst_mac),
-                                    command=ofproto.OFPFC_DELETE, out_port=ofproto.OFPP_ANY, out_group=ofproto.OFPG_ANY
-                                )
-                                dp.send_msg(mod_fwd)
-                                mod_rev = parser.OFPFlowMod(
-                                    datapath=dp, match=parser.OFPMatch(eth_src=dst_mac, eth_dst=src_mac),
-                                    command=ofproto.OFPFC_DELETE, out_port=ofproto.OFPP_ANY, out_group=ofproto.OFPG_ANY
-                                )
-                                dp.send_msg(mod_rev)
-                        self.install_path_flows(src_mac, dst_mac, src_dpid, src_port, dst_dpid, dst_port)
+                hold_sec = getattr(self, "link_up_hold_sec", 0.0)
+                if hold_sec > 0.0 and hub:
+                    self.logger.info(
+                        f"[SDN Link-Up Debounce] Cổng s{dpid}:{port_no} vừa UP; chờ ổn định {hold_sec:.1f}s trước khi khôi phục tuyến."
+                    )
+                    hub.spawn(self._delayed_link_up_recovery, dpid, port_no, affected_links, next_epoch, hold_sec)
+                else:
+                    self._apply_link_up_recovery(affected_links)
 
         @set_ev_cls(ofp_event.EventOFPPortStatsReply, MAIN_DISPATCHER)
         def port_stats_reply_handler(self, ev):

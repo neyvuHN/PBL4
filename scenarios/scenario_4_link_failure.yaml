@@ -1,66 +1,78 @@
 # ==============================================================================
 # PBL4 SDN-AI Orchestrator - Scenario 4: Physical Link Failure & Failover
 # Mô phỏng sự cố đứt cáp vật lý (Link Down):
-# - t=30s: Ngắt kết nối logic tuyến chính WAN2 (s12 - s16) bằng module fault_injector.py.
-# - Kiểm tra phản ứng chuyển mạch dự phòng của SDN Controller sang WAN1 (s15) / Backup (s17).
-# - Đo lường cú sốc TCP (TCP Out-of-order, RTT shift từ 10ms -> 30ms theo Tình huống 25).
-# - t=85s: Khôi phục kết nối (Link Up) s12 - s16 và xác nhận lưu lượng trở về tuyến chính.
+# - Tải nền hỗn hợp TCP (Web, ERP) + UDP thời gian thực (5 Mbps VoIP/họp online).
+# - t=30s: Ngắt kết nối tuyến chính Edge SW A <-> WAN2 (s12 - s16), kiểm tra
+#   phản ứng Failover < 1s sang WAN1 (20M) mà không nghẽn tuyến phụ (17M < 20M).
+# - t=70s: Khôi phục kết nối (Link Up) s12 - s16 và xác nhận lưu lượng trở về WAN2.
 # ==============================================================================
 
 version: "1.0"
 scenario_name: "scenario_4_link_failure"
-description: "Chủ động ngắt kết nối tuyến chính s12-s16, kiểm tra thời gian failover và khôi phục của SDN"
+description: "Ngắt kết nối tuyến chính s12-s16 ở t=30s, kiểm tra failover < 1s và phục hồi ở t=70s"
 seed: 100
-total_duration_sec: 120
+total_duration_sec: 100
 
 # 1. Danh sách máy chủ đích lắng nghe iPerf3
 servers:
   - host: "h_web1"
-    ports: [5201, 5202]
+    ports: [5201]
+  - host: "h_app"
+    ports: [5201]
+  - host: "h_erp"
+    ports: [5201]
 
-# 2. Tải nền nhạy cảm độ trễ duy trì liên tục
+# 2. Tải nền nhạy cảm độ trễ duy trì liên tục (~27 Mbps tổng qua WAN)
 normal_workload:
   enabled: true
   flows:
-    # Luồng nhạy cảm độ trễ của nhân viên A1 (ERP / Database query)
-    - name: "branch_a_critical_session"
+    # Luồng Web từ Chi nhánh A (12 Mbps TCP)
+    - name: "branch_a_critical_web"
       src: "h_a1"
       dst_ip: "10.0.4.11"        # h_web1
       port: 5201
       protocol: "tcp"
-      base_rate_mbps: 15.0
-      jitter_mbps: 2.0
-      interval_sec: 20
-
-    # Luồng truyền dữ liệu từ Chi nhánh B
-    - name: "branch_b_session"
-      src: "h_b1"
-      dst_ip: "10.0.4.11"        # h_web1
-      port: 5202
-      protocol: "tcp"
       base_rate_mbps: 12.0
       jitter_mbps: 1.5
-      interval_sec: 20
+      interval_sec: 25
+
+    # Luồng VoIP / Họp trực tuyến từ Chi nhánh A (5 Mbps UDP)
+    - name: "branch_a_voip_stream"
+      src: "h_a2"
+      dst_ip: "10.0.4.13"        # h_app
+      port: 5201
+      protocol: "udp"
+      base_rate_mbps: 5.0
+      jitter_mbps: 0.5
+      interval_sec: 25
+
+    # Luồng nghiệp vụ ERP từ Chi nhánh B (10 Mbps TCP)
+    - name: "branch_b_erp_session"
+      src: "h_b1"
+      dst_ip: "10.0.4.22"        # h_erp
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 10.0
+      jitter_mbps: 1.5
+      interval_sec: 25
 
 # 3. Sự kiện ngắt và khôi phục liên kết mạng (Link Failure Events)
 events:
-  # Giai đoạn 1: Kích hoạt sự cố đứt cáp quang s12 - s16 (Tuyến chính 50 Mbps)
+  # Giai đoạn 1: Kích hoạt sự cố đứt cáp quang s12 - s16 (Tuyến chính WAN2 50 Mbps)
   - time_sec: 30
     type: "link_event"
     action: "down"
     node1: "s12"
     node2: "s16"
-    description: "SỰ CỐ ĐỨT CÁP: Ngắt kết nối Edge Switch A (s12) và WAN2 (s16)"
+    description: "SỰ CỐ ĐỨT CÁP: Ngắt kết nối Edge SW A (s12) và WAN2 (s16)"
     # Kỳ vọng SDN:
-    # 1. Controller nhận Port Status Down (OFPPR_DELETE / PORT_DOWN).
-    # 2. Ngay lập tức đẩy FlowMod chuyển luồng sang WAN1 (s15 - 20 Mbps) trong < 1.0 giây.
-    # 3. TCP rớt tối đa 1-2 gói, độ trễ RTT tăng từ 10ms lên 20ms hoặc 30ms.
+    # 1. Controller nhận Port Status Down (OFPT_PORT_STATUS).
+    # 2. Chuyển luồng Chi nhánh A (12M TCP + 5M UDP = 17M) sang WAN1 (20M) trong < 1.0s.
 
   # Giai đoạn 2: Khôi phục kết nối cáp quang s12 - s16
-  - time_sec: 85
+  - time_sec: 70
     type: "link_event"
     action: "up"
     node1: "s12"
     node2: "s16"
     description: "KHÔI PHỤC CÁP: Nối lại kết nối s12-s16, tái kích hoạt tuyến chính WAN2"
-    # Kỳ vọng SDN: Controller phát hiện Port Up và điều phối lại lưu lượng về đường 50M.

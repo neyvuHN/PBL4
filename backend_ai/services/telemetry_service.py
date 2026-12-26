@@ -166,8 +166,18 @@ class TelemetryService:
         routing_state: str,
         steered_match: Optional[Dict[str, Any]] = None
     ) -> None:
-        """Cập nhật trạng thái điều phối tuyến an toàn luồng."""
+        """Cập nhật trạng thái điều phối tuyến an toàn luồng và tách sạch chuỗi lịch sử khi đổi tuyến."""
         with self._state_lock:
+            prev_path = self._state.get("active_path_id")
+            if (
+                prev_path not in (None, "IDLE")
+                and active_path_id not in (None, "IDLE")
+                and str(prev_path) != str(active_path_id)
+            ):
+                # Xóa chuỗi lịch sử của tuyến cũ để tránh GRU dự báo sai trên dữ liệu trộn lẫn 2 tuyến
+                self._history.clear()
+                self._state["history"] = []
+                self._state["predicted_bandwidth"] = float(self._state.get("current_bandwidth", 0.0) or 0.0)
             self._state["active_path_id"] = active_path_id
             self._state["routing_state"] = routing_state
             self._state["steered_match"] = steered_match
@@ -346,6 +356,11 @@ class TelemetryService:
                 if not self._state.get("is_controller_connected"):
                     logger.info("[TelemetryService Fail-Safe] Ryu Controller vừa kết nối/reconnect. Thực hiện dọn dẹp flow reroute cũ (Clean State)...")
                     await asyncio.to_thread(self.flow_manager.clear_all_reroute_flows)
+                    try:
+                        from backend_ai.decision.policy import policy_engine
+                        policy_engine.reset_cooldown()
+                    except Exception as e:
+                        logger.warning(f"[TelemetryService Warning] Không thể reset cooldown khi reconnect: {e}")
                     with self._state_lock:
                         self._state["active_path_id"] = None
                         self._state["routing_state"] = "DEFAULT"

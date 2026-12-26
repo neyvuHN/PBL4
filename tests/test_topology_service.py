@@ -515,6 +515,8 @@ class TestTopologyService(unittest.TestCase):
         keys = self.service.get_active_path_link_keys(active_path_id="16")
         self.assertIn("12-16", keys)
         self.assertIn("7-16", keys)
+        self.assertNotIn("7-9", keys)
+        self.assertNotIn("11-12", keys)
 
         # 2. Chế độ Idle Fallback
         self.service.monitor.get_active_routes = MagicMock(return_value=[])
@@ -601,6 +603,15 @@ class TestTopologyService(unittest.TestCase):
         self.service.monitor.get_active_probe_metrics.reset_mock()
         self.service.get_unified_topology()
         self.assertEqual(self.service.monitor.get_active_probe_metrics.call_count, 1)
+
+    def test_get_active_path_link_keys_collects_multi_branch_transit_flows(self):
+        """Khi nhiều chi nhánh cùng đi qua tuyến 16, gom đủ toàn bộ link của 16 mà không lấy link access."""
+        self.service.monitor.get_active_routes = MagicMock(return_value=[
+            {"src_mac": "00:00:00:00:05:10", "dst_mac": "00:00:00:00:04:11", "path_dpids": [11, 12, 16, 7, 9]},
+            {"src_mac": "00:00:00:00:06:10", "dst_mac": "00:00:00:00:04:22", "path_dpids": [13, 14, 16, 8, 10]},
+        ])
+        keys = self.service.get_active_path_link_keys(active_path_id="16")
+        self.assertEqual(set(keys), {"12-16", "7-16", "14-16", "8-16"})
 
 
 if __name__ == "__main__":
