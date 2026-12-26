@@ -51,3 +51,6 @@ When developing new features, bugfixes, or test suites, follow the Spec-Kit pipe
 4. **Tasks** (`speckit-tasks`): Break down the plan into ordered, testable tasks in `specs/<feature>/tasks.md`.
 5. **Analyze / Checklist** (`speckit-analyze`, `speckit-checklist`): Verify consistency across spec, plan, and tasks.
 6. **Implement** (`speckit-implement`): Execute the tasks incrementally with automated validation.
+
+## Pending Defense & Verification Reminders
+- Whenever the user asks about project completeness, remaining work, or defense/demo readiness, check [`docs/[note] CHECKLIST_HOAN_THIEN_BAO_VE.md`](docs/[note] CHECKLIST_HOAN_THIEN_BAO_VE.md) and explicitly remind the user of any unchecked (`[ ]`) items—especially running the 4-case (`Case 0/1/2/3`) live comparison on `scenarios/scenario_5_ai_rerouting_benchmark.yaml` (and a ramp-load scenario showing `T+2s` AI lead-time) with UI **Export CSV** for report/slide charts.
