@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRightLeft,
@@ -232,8 +232,11 @@ export function AiTrafficControlView({
         opt.value === status?.mode ||
         (opt.value === 'AUTO_AI_SCALE' && status?.mode === 'AUTO_AI')
     ) ?? null;
-  const availablePaths = status?.available_paths ?? [];
-  const topFlows = status?.top_flows ?? [];
+  const availablePaths = useMemo(
+    () => status?.available_paths ?? [],
+    [status?.available_paths]
+  );
+  const topFlows = useMemo(() => status?.top_flows ?? [], [status?.top_flows]);
   const activeFlowPaths = topology?.active_flow_paths ?? [];
   const steeredRoutesCount = activeFlowPaths.filter(
     (fp) => fp.routing_state === 'STEERED' || fp.state === 'STEERED_PATH'

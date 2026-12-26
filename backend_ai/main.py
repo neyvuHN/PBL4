@@ -20,6 +20,7 @@ from backend_ai.services.experiment_recorder import experiment_recorder
 from backend_ai.ai.predictor import predictor_instance
 from backend_ai.decision.policy import policy_engine
 from backend_ai.utils.topology_validator import validate_topology_metadata
+from network.dpid_utils import load_dpid_metadata
 from network.config import (
     BACKEND_HOST,
     BACKEND_PORT,
@@ -141,7 +142,8 @@ async def lifespan(app: FastAPI):
         logger.error(error_msg)
         raise RuntimeError(error_msg)
 
-    # Đồng bộ cấu hình metadata đã thẩm định sang topology_service (Principle IX & X - SSOT)
+    # Đồng bộ cấu hình metadata đã thẩm định sang topology_service & dpid_utils (Principle IX & X - SSOT)
+    load_dpid_metadata(metadata_path=metadata_path, force_reload=True)
     topology_service.metadata_path = metadata_path
     if not topology_service.load_metadata():
         error_msg = f"[FATAL] Không thể tải dữ liệu topology_metadata vào TopologyService từ {metadata_path}"

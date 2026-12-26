@@ -1,0 +1,78 @@
+# ==============================================================================
+# PBL4 SDN-AI Orchestrator - Topology-Agnostic Leaf-Spine Live Demo Scenario
+# Chạy kèm: TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_leaf_spine.json
+# Chứng minh 100% Topology-Agnostic (Mininet -> Ryu -> AI Policy -> Web NOC):
+#   - [0s - 20s]:   Tải nền TCP (~15 Mbps) qua Spine SW 1 (#101, 50M)
+#   - [20s - 55s]:  Đợt 1 (~55 Mbps > 42.5M) -> AI chủ động REROUTE sang Spine SW 2 (#102)
+#   - [55s - 85s]:  Hạ nhiệt về ~15 Mbps -> RESTORE về Spine SW 1 (#101)
+#   - [85s - 120s]: Đợt 2 (~110 Mbps > tổng 80M) -> AI tự động SCALE_UP Spine SW 1 lên 150M
+#   - [120s - 160s]: Hạ nhiệt về ~15 Mbps (< 30M) -> SCALE_DOWN Spine SW 1 về 50M sau 30s hold
+# ==============================================================================
+
+version: "1.0"
+scenario_name: "scenario_leaf_spine_demo"
+description: "Demo Topology-Agnostic trên cấu trúc Data Center 3x3 Leaf-Spine (Steer, Restore, Scale Up & Scale Down)"
+seed: 42
+total_duration_sec: 160
+
+servers:
+  - host: "ls_db1"
+    ports: [5201, 5202]
+  - host: "ls_store1"
+    ports: [5201, 5202]
+  - host: "ls_app1"
+    ports: [5201]
+
+normal_workload:
+  enabled: true
+  flows:
+    - name: "rack_a_to_db_baseline"
+      src: "ls_client1"
+      dst_ip: "10.10.3.11"        # ls_db1
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 10.0
+      jitter_mbps: 1.0
+      duration_sec: 158
+      interval_sec: 30
+
+    - name: "rack_a_to_app_baseline"
+      src: "ls_client2"
+      dst_ip: "10.10.2.11"        # ls_app1
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 5.0
+      jitter_mbps: 0.5
+      duration_sec: 158
+      interval_sec: 30
+
+events:
+  - time_sec: 20
+    type: "traffic_burst"
+    description: "Đợt 1 (Steer): Load Gen A bơm 40 Mbps UDP tới Storage (Tổng ~55M > 42.5M)"
+    src: "ls_traf1"
+    dst_ip: "10.10.3.12"        # ls_store1
+    port: 5201
+    protocol: "udp"
+    rate_mbps: 40.0
+    duration_sec: 35            # t=20s -> t=55s
+
+  - time_sec: 85
+    type: "traffic_burst"
+    description: "Đợt 2 (Scale Up): Load Gen A bơm 50 Mbps UDP tới PostgreSQL Node"
+    src: "ls_traf1"
+    dst_ip: "10.10.3.11"        # ls_db1
+    port: 5202
+    protocol: "udp"
+    rate_mbps: 50.0
+    duration_sec: 35            # t=85s -> t=120s
+
+  - time_sec: 87
+    type: "traffic_burst"
+    description: "Đợt 2 (Scale Up): Load Gen B bơm 45 Mbps UDP tới Object Storage (Tổng ~110M)"
+    src: "ls_traf2"
+    dst_ip: "10.10.3.12"        # ls_store1
+    port: 5202
+    protocol: "udp"
+    rate_mbps: 45.0
+    duration_sec: 33            # t=87s -> t=120s

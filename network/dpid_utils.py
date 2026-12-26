@@ -27,6 +27,7 @@ _LINK_PORTS_MAP: Dict[str, List[str]] = {}
 _PORT_CAP_LOCK = threading.Lock()
 _METADATA_LOADED: bool = False
 _LOADING_METADATA: bool = False
+_LOADED_METADATA_PATH: Optional[str] = None
 
 
 def parse_dpid(val: Any) -> Tuple[str, int, str]:
@@ -161,23 +162,36 @@ def _parse_delay_str(val: Any) -> float:
         raise
 
 
-def load_dpid_metadata(metadata_path: Optional[str] = None) -> None:
-    """Tải và khởi tạo bảng tra cứu DPID, Port Capacity và Link Delay từ topology_metadata.json (chỉ tải 1 lần)."""
-    global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME, _PORT_CAPACITY_MAP, _LINK_DELAY_MAP, _LINK_PORTS_MAP, _METADATA_LOADED, _LOADING_METADATA
-    if _METADATA_LOADED or _LOADING_METADATA:
+def load_dpid_metadata(metadata_path: Optional[str] = None, force_reload: bool = False) -> None:
+    """Tải và khởi tạo bảng tra cứu DPID, Port Capacity và Link Delay từ metadata SSOT (hỗ trợ TOPOLOGY_METADATA_PATH)."""
+    global _DPID_BY_HEX, _DPID_BY_INT, _DPID_BY_NAME, _PORT_CAPACITY_MAP, _BASELINE_PORT_CAPACITY_MAP, _LINK_DELAY_MAP, _LINK_PORTS_MAP, _METADATA_LOADED, _LOADING_METADATA, _LOADED_METADATA_PATH
+    explicit_path = str(metadata_path).strip() if metadata_path else os.getenv("TOPOLOGY_METADATA_PATH", "").strip()
+    if _LOADING_METADATA:
         return
+    if _METADATA_LOADED and not force_reload:
+        if not explicit_path or os.path.abspath(explicit_path) == _LOADED_METADATA_PATH:
+            return
 
     _LOADING_METADATA = True
     try:
-        candidates = [
-            os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "backend_ai", "config", "topology_metadata.json")),
-            os.path.normpath(os.path.join(os.getcwd(), "backend_ai", "config", "topology_metadata.json"))
-        ]
+        if explicit_path:
+            candidates = [os.path.abspath(explicit_path)]
+        else:
+            candidates = [
+                os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "backend_ai", "config", "topology_metadata.json")),
+                os.path.normpath(os.path.join(os.getcwd(), "backend_ai", "config", "topology_metadata.json"))
+            ]
         for p in candidates:
             if os.path.exists(p):
                 try:
                     with open(p, "r", encoding="utf-8") as f:
                         meta = json.load(f)
+                    _DPID_BY_HEX.clear()
+                    _DPID_BY_INT.clear()
+                    _DPID_BY_NAME.clear()
+                    _PORT_CAPACITY_MAP.clear()
+                    _LINK_DELAY_MAP.clear()
+                    _LINK_PORTS_MAP.clear()
                     for dev_k, dev_v in meta.get("devices", {}).items():
                         if "dpid" in dev_v:
                             hex_str = str(dev_v["dpid"]).strip().lower()
@@ -335,6 +349,7 @@ def load_dpid_metadata(metadata_path: Optional[str] = None) -> None:
 
                     _BASELINE_PORT_CAPACITY_MAP.clear()
                     _BASELINE_PORT_CAPACITY_MAP.update(_PORT_CAPACITY_MAP)
+                    _LOADED_METADATA_PATH = os.path.abspath(p)
                     _METADATA_LOADED = True
                     break
                 except Exception as e:

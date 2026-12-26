@@ -24,7 +24,7 @@ export function DevicesDiagnosticsView({
     connectionState === 'BACKEND_CONFIG_ERROR' || connectionState === 'BACKEND_OFFLINE';
 
   const zones = topology?.zones ?? [];
-  const nodes = topology?.nodes ?? [];
+  const nodes = useMemo(() => topology?.nodes ?? [], [topology?.nodes]);
   const links = topology?.links ?? [];
   const portEvents = status?.port_events ?? [];
   const topFlows = status?.top_flows ?? [];

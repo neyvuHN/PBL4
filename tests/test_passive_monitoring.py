@@ -362,9 +362,9 @@ class TestPassiveMonitoring(unittest.TestCase):
                 cap_host = self.monitor.get_port_capacity("leaf1", 1)
                 self.assertEqual(cap_host, 1000.0)
 
-                # Reset lại metadata gốc của hệ thống để không làm ảnh hưởng các test khác
-                du._METADATA_LOADED = False
-                du.load_dpid_metadata()
+        # Reset lại metadata gốc của hệ thống để không làm ảnh hưởng các test khác
+        du._METADATA_LOADED = False
+        du.load_dpid_metadata()
 
     def test_09_high_level_telemetry_summary_prioritization(self):
         """Bước 7: Kiểm tra ControllerMonitor ưu tiên gọi /v1.0/telemetry/summary từ Control Plane."""
