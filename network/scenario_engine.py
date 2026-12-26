@@ -16,14 +16,17 @@ Bộ não điều phối kịch bản tự động theo thời gian thực (Time
 ================================================================================
 """
 
+import datetime
+import json
 import os
+from pathlib import Path
 import sys
 import time
 import signal
 import logging
 import threading
 import argparse
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 from backend_ai.services.topology_service import topology_service
 import yaml
 from network.config import resolve_experiment_run_dir
@@ -67,12 +70,24 @@ class ScenarioEngine:
         self.modified_links: List[tuple] = []  # Lưu các liên kết bị ngắt để khôi phục khi cleanup
         self.workload_thread: Optional[threading.Thread] = None
 
+        env_run_dir = resolve_experiment_run_dir()
         resolved_log_dir = str(log_dir).strip() if log_dir else None
-        if not resolved_log_dir:
-            run_dir = resolve_experiment_run_dir()
-            if run_dir is not None:
-                resolved_log_dir = str(run_dir / "iperf")
+        if not resolved_log_dir and env_run_dir is not None:
+            resolved_log_dir = str(env_run_dir / "iperf")
         self.log_dir = resolved_log_dir
+
+        if env_run_dir is not None:
+            resolved_run_dir: Optional[Path] = env_run_dir
+        elif resolved_log_dir:
+            log_path_obj = Path(resolved_log_dir)
+            resolved_run_dir = log_path_obj.parent if log_path_obj.name == "iperf" else log_path_obj
+        else:
+            resolved_run_dir = None
+
+        self.run_dir: Optional[Path] = resolved_run_dir
+        self.ping_log_path: Optional[str] = str(resolved_run_dir / "ping.log") if resolved_run_dir is not None else None
+        self.link_events_path: Optional[str] = str(resolved_run_dir / "link_events.json") if resolved_run_dir is not None else None
+        self.link_event_records: List[Dict[str, Any]] = []
         
         # 1. Đọc và phân tích file YAML
         self.config = self.load_scenario(self.scenario_path)
@@ -278,13 +293,74 @@ class ScenarioEngine:
                                 (u, v) for u, v in self.modified_links
                                 if not ({u, v} == {node1, node2})
                             ]
-                        
+
+                        injected_at = time.time()
+                        applied = False
                         if not self.dry_run and net is not None:
                             try:
                                 net.configLinkStatus(node1, node2, action)
+                                applied = True
                             except Exception as e:
                                 logger.error(f"Không thể đổi trạng thái liên kết {node1} <-> {node2} sang {action}: {e}", exc_info=True)
                                 print(f"  [LỖI CẤU HÌNH] Không thể đổi trạng thái liên kết {node1} <-> {node2} sang {action}: {e}")
+                        completed_at = time.time()
+                        self.link_event_records.append(
+                            {
+                                "scenario": self.name,
+                                "scenario_sec": int(current_sec),
+                                "action": action,
+                                "node1": str(node1),
+                                "node2": str(node2),
+                                "description": desc,
+                                "injected_at_epoch": round(injected_at, 6),
+                                "completed_at_epoch": round(completed_at, 6),
+                                "iso_time": datetime.datetime.fromtimestamp(injected_at).isoformat(timespec="milliseconds"),
+                                "applied": applied,
+                            }
+                        )
+                        self._write_link_events_file()
+
+    def _select_ping_probe_target(self) -> Optional[Tuple[str, str]]:
+        """
+        Chọn động cặp (src_host, dst_ip) từ chính kịch bản YAML để đo RTT ping đối chứng,
+        ưu tiên luồng trung chuyển inter-switch (Principle VIII & XI).
+        """
+        candidates: List[Tuple[str, str]] = []
+        if self.normal_cfg.get("enabled", False):
+            for f in self.normal_cfg.get("flows", []):
+                src = str(f.get("src") or "").strip()
+                dst_ip = str(f.get("dst_ip") or "").strip()
+                if src and dst_ip:
+                    candidates.append((src, dst_ip))
+        for ev in self.events_cfg:
+            if ev.get("type") == "traffic_burst":
+                src = str(ev.get("src") or "").strip()
+                dst_ip = str(ev.get("dst_ip") or "").strip()
+                if src and dst_ip:
+                    candidates.append((src, dst_ip))
+
+        for src, dst_ip in candidates:
+            if self._is_transit_flow(src, dst_ip):
+                return src, dst_ip
+        return candidates[0] if candidates else None
+
+    def _write_link_events_file(self) -> None:
+        """Ghi nhận danh sách sự kiện link_event kèm timestamp thực tế xuống link_events.json."""
+        if not self.link_events_path:
+            return
+        try:
+            out_path = Path(self.link_events_path)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "scenario": self.name,
+                "seed": self.seed,
+                "total_events": len(self.link_event_records),
+                "link_events": self.link_event_records,
+            }
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2, ensure_ascii=False)
+        except Exception as e:
+            logger.error(f"[Scenario Engine ERROR] Không thể ghi {self.link_events_path}: {e}", exc_info=True)
 
     @classmethod
     def _resolve_zone(cls, node_or_ip: Any) -> str:
@@ -422,13 +498,20 @@ class ScenarioEngine:
         print(f"Chế độ thực thi : {'DRY-RUN (Mô phỏng/Kiểm thử)' if self.dry_run else 'LIVE MININET'}")
         if self.log_dir:
             print(f"Ghi log iPerf3  : {self.log_dir}")
+        if self.ping_log_path:
+            print(f"Ghi log Ping    : {self.ping_log_path}")
+        if self.link_events_path:
+            print(f"Ghi Link Events : {self.link_events_path}")
         if self.time_scale != 1.0:
             print(f"Tốc độ thời gian: x{1.0 / self.time_scale:.1f} (Tua nhanh)")
         print("=" * 80)
 
         self.current_second = 0
+        self.link_event_records = []
         self._stop_event.clear()
         self.running = True
+        if self.link_events_path and not self.dry_run:
+            self._write_link_events_file()
 
         # Đăng ký Signal Handler khi chạy trực tiếp từ main thread CLI
         if register_signals:
@@ -447,6 +530,23 @@ class ScenarioEngine:
         try:
             # 1. Bật máy chủ Server iPerf3
             self.start_servers(net=net)
+
+            # 1b. Khởi chạy luồng ping nền đối chứng RTT nếu RECORD_RUN đang bật
+            if self.ping_log_path:
+                ping_target = self._select_ping_probe_target()
+                if ping_target is not None:
+                    ping_src, ping_dst = ping_target
+                    self.traffic_gen.start_ping(
+                        src_name_or_obj=ping_src,
+                        dst_ip=ping_dst,
+                        interval_sec=0.5,
+                        ping_log_path=self.ping_log_path,
+                        net=net,
+                    )
+                    mode_str = "[DRY-RUN]" if self.dry_run else "[LIVE]"
+                    print(f"  {mode_str} Bật Ping RTT đối chứng: {ping_src} -> {ping_dst} (0.5s)")
+                else:
+                    logger.info("[Scenario Engine] Không tìm thấy cặp flow nào trong kịch bản để chạy ping đối chứng.")
 
             # 2. Khởi chạy luồng duy trì tải nền
             if self.normal_cfg.get("enabled", False):

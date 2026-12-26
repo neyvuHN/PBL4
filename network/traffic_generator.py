@@ -131,6 +131,15 @@ class TrafficGenerator:
         """Sinh câu lệnh khởi chạy iPerf3 Server tại máy chủ đích."""
         return f"iperf3 -s -p {port} -D" if not self.dry_run else f"iperf3 -s -p {port} &"
 
+    @staticmethod
+    def build_ping_cmd(dst_ip: str, interval_sec: float = 0.5) -> str:
+        """Sinh câu lệnh ping định kỳ có timestamp Unix epoch (-D) để đối chứng RTT với Ryu Probe."""
+        target = str(dst_ip or "").strip()
+        if not target:
+            raise ValueError("[TrafficGenerator] dst_ip không được rỗng khi tạo lệnh ping.")
+        interval = max(0.2, float(interval_sec))
+        return f"ping -n -D -i {interval:g} {target}"
+
     def build_client_cmd(
         self,
         dst_ip: str,
@@ -232,6 +241,54 @@ class TrafficGenerator:
             protocol=protocol.lower(),
             rate_mbps=rate_mbps,
             duration_sec=duration_sec,
+            start_time=time.time(),
+            process_handle=proc,
+            is_server=False,
+            log_path=resolved_log_path,
+        )
+        self.active_flows.append(record)
+        return record
+
+    def start_ping(
+        self,
+        src_name_or_obj: Any,
+        dst_ip: str,
+        interval_sec: float = 0.5,
+        ping_log_path: Optional[str] = None,
+        net: Any = None,
+    ) -> FlowRecord:
+        """Khởi chạy tiến trình ping nền ghi log RTT vào ping.log (nếu có) và tự dọn khi stop_all()."""
+        src_name = src_name_or_obj.name if hasattr(src_name_or_obj, "name") else str(src_name_or_obj)
+        cmd = self.build_ping_cmd(dst_ip=dst_ip, interval_sec=interval_sec)
+        proc = None
+        resolved_log_path: Optional[str] = None
+
+        if not self.dry_run and net is not None:
+            host = net.get(src_name) if isinstance(src_name_or_obj, str) else src_name_or_obj
+            if host is None:
+                raise ValueError(f"[LỖI] Không tìm thấy host '{src_name}' trong Mininet topology!")
+            if ping_log_path:
+                log_file_path = Path(ping_log_path)
+                log_file_path.parent.mkdir(parents=True, exist_ok=True)
+                log_fh = open(log_file_path, "w", encoding="utf-8")
+                log_fh.write(
+                    f"# cmd={cmd} | src={src_name} | dst_ip={dst_ip} | started_at_epoch={time.time():.6f}\n"
+                )
+                log_fh.flush()
+                self._open_log_files.append(log_fh)
+                resolved_log_path = str(log_file_path)
+                proc = host.popen(cmd, shell=True, stdout=log_fh, stderr=subprocess.STDOUT)
+            else:
+                proc = host.popen(cmd, shell=True)
+
+        record = FlowRecord(
+            name=f"ping_{src_name}_{dst_ip}",
+            src=src_name,
+            dst_ip=str(dst_ip).strip(),
+            port=0,
+            protocol="icmp",
+            rate_mbps=0.0,
+            duration_sec=-1,
             start_time=time.time(),
             process_handle=proc,
             is_server=False,

@@ -1184,20 +1184,33 @@ async def stop_scenario_on_mininet():
 @router.post("/links/status")
 async def control_mininet_link_status(req: LinkStatusControlRequest):
     """Ngắt (down) hoặc nối lại (up) bất kỳ liên kết vật lý nào trên Mininet để kiểm chứng failover."""
+    import time
+    from backend_ai.services.experiment_recorder import experiment_recorder
+
     act = str(req.action or "").strip().lower()
     if act not in ("down", "up"):
         raise HTTPException(status_code=400, detail=f"Hành động '{req.action}' không hợp lệ; chỉ hỗ trợ 'down' hoặc 'up'.")
 
     executor = get_scaling_executor_instance()
+    injected_at = time.time()
     ok, body, err_msg, code = await asyncio.to_thread(
         executor.set_link_status,
         req.node1,
         req.node2,
         act,
     )
+    completed_at = time.time()
     if not ok or body is None:
         raise HTTPException(status_code=code if code >= 400 else 503, detail=err_msg or "Không thể cập nhật trạng thái liên kết.")
 
+    experiment_recorder.record_link_fault_injection(
+        node1=str(body.get("node1", req.node1)),
+        node2=str(body.get("node2", req.node2)),
+        action=str(body.get("action", act)),
+        injected_at_epoch=injected_at,
+        completed_at_epoch=completed_at,
+        source="backend_api",
+    )
     get_monitor_instance().invalidate_topology_cache()
     return {
         "success": True,

@@ -1,0 +1,158 @@
+2026-12-26 18:28:37,367 [INFO] backend_ai.services.experiment_recorder: [ExperimentRecorder] Đã BẬT ghi thực nghiệm tại: /home/pbl4/PBL4/logs/experiments/monitor_sc4
+2026-12-26 18:28:37,368 [INFO] backend_ai.main: Topology metadata đã được thẩm định và đồng bộ thành công vào TopologyService & PolicyEngine từ /home/pbl4/PBL4/backend_ai/config/topology_metadata.json
+2026-12-26 18:28:37,370 [INFO] backend_ai.services.telemetry: [TelemetryService] Bắt đầu vòng lặp PULL tuần tự nhịp 0.5s...
+2026-12-26 18:28:37,461 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:37,885 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:38,397 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:38,895 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:39,400 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:39,897 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:40,402 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:40,899 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:41,399 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:41,895 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:42,394 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:42,907 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:43,408 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:43,904 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:44,406 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:44,907 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:45,401 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:45,906 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:46,407 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:46,910 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:47,410 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:47,909 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:48,425 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:48,928 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:49,437 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:49,917 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:50,415 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:50,904 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:51,419 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:51,924 [ERROR] backend_ai.adapters.sdn.controller_monitor: [Telemetry Error] Không thể kết nối tới Ryu Controller (/v1.0/topology/switches và /stats/switches). Trả về danh sách rỗng [] theo Principle VIII, cấm nạp danh sách switch giả lập từ metadata.
+2026-12-26 18:28:52,417 [INFO] backend_ai.services.telemetry: [TelemetryService Fail-Safe] Ryu Controller vừa kết nối/reconnect. Thực hiện dọn dẹp flow reroute cũ (Clean State)...
+2026-12-26 18:28:52,442 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=1 (cookie=100)
+2026-12-26 18:28:52,464 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=8 (cookie=100)
+2026-12-26 18:28:52,480 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=6 (cookie=100)
+2026-12-26 18:28:52,507 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=3 (cookie=100)
+2026-12-26 18:28:52,531 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=10 (cookie=100)
+2026-12-26 18:28:52,546 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=15 (cookie=100)
+2026-12-26 18:28:52,564 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=13 (cookie=100)
+2026-12-26 18:28:52,595 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=14 (cookie=100)
+2026-12-26 18:28:52,630 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=5 (cookie=100)
+2026-12-26 18:28:52,653 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=9 (cookie=100)
+2026-12-26 18:28:52,702 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=2 (cookie=100)
+2026-12-26 18:28:52,825 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=7 (cookie=100)
+2026-12-26 18:28:52,859 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=4 (cookie=100)
+2026-12-26 18:28:52,891 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=11 (cookie=100)
+2026-12-26 18:28:52,899 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=12 (cookie=100)
+2026-12-26 18:28:52,919 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=17 (cookie=100)
+2026-12-26 18:28:52,936 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=16 (cookie=100)
+2026-12-26 18:28:53,469 [INFO] backend_ai.ai.predictor: [AI Predictor] Nạp checkpoint GRU thành công từ data/checkpoints/gru_model_finetuned.pt (feature_mode=bw_delta, scale_mode=window_max, lookback=20, confidence=0.3115)
+2026-12-26 18:28:53,473 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (1) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:28:53,490 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 1.10s (> 0.50s).
+2026-12-26 18:28:53,673 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (2) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:28:54,249 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (3) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:28:54,615 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (4) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:28:55,184 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (5) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:28:55,627 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (6) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:28:56,175 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (7) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:28:56,615 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (8) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:28:57,222 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (9) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:28:57,595 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (10) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:28:58,272 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (11) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:28:58,630 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (12) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:28:59,175 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (13) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:28:59,609 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (14) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:29:00,144 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (15) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:29:00,620 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (16) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:29:01,153 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (17) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:29:01,643 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (18) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:29:02,183 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (19) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:29:29,689 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 0.52s (> 0.50s).
+2026-12-26 18:29:32,700 [INFO] backend_ai.api.websocket: [WebSocket] Client 127.0.0.1:50814 ngắt kết nối socket listener: (1001, '')
+2026-12-26 18:29:35,726 [INFO] backend_ai.api.websocket: [WebSocket] Client 127.0.0.1:51076 ngắt kết nối socket listener: (1005, None)
+2026-12-26 18:29:47,710 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=1 (cookie=100)
+2026-12-26 18:29:47,722 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=8 (cookie=100)
+2026-12-26 18:29:47,735 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=6 (cookie=100)
+2026-12-26 18:29:47,764 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=3 (cookie=100)
+2026-12-26 18:29:47,775 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=10 (cookie=100)
+2026-12-26 18:29:47,784 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=15 (cookie=100)
+2026-12-26 18:29:47,793 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=13 (cookie=100)
+2026-12-26 18:29:47,799 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=14 (cookie=100)
+2026-12-26 18:29:47,805 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=5 (cookie=100)
+2026-12-26 18:29:47,815 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=9 (cookie=100)
+2026-12-26 18:29:47,818 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=2 (cookie=100)
+2026-12-26 18:29:47,826 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=7 (cookie=100)
+2026-12-26 18:29:47,845 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=4 (cookie=100)
+2026-12-26 18:29:47,853 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=11 (cookie=100)
+2026-12-26 18:29:47,858 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=12 (cookie=100)
+2026-12-26 18:29:47,863 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=17 (cookie=100)
+2026-12-26 18:29:47,876 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=16 (cookie=100)
+2026-12-26 18:29:48,016 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (1) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.00 Mbps.
+2026-12-26 18:29:48,671 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (2) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=0.04 Mbps.
+2026-12-26 18:29:48,928 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (3) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=26.53 Mbps.
+2026-12-26 18:29:49,519 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (4) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=27.36 Mbps.
+2026-12-26 18:29:49,924 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (5) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=28.05 Mbps.
+2026-12-26 18:29:50,701 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (6) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=27.90 Mbps.
+2026-12-26 18:29:50,959 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (7) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=27.54 Mbps.
+2026-12-26 18:29:51,465 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (8) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=27.27 Mbps.
+2026-12-26 18:29:51,942 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (9) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=26.08 Mbps.
+2026-12-26 18:29:52,656 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (10) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=27.98 Mbps.
+2026-12-26 18:29:53,141 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (11) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=27.39 Mbps.
+2026-12-26 18:29:53,501 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (12) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=28.28 Mbps.
+2026-12-26 18:29:53,996 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (13) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=25.47 Mbps.
+2026-12-26 18:29:54,658 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (14) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=29.28 Mbps.
+2026-12-26 18:29:54,980 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (15) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=27.31 Mbps.
+2026-12-26 18:29:55,516 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (16) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=27.41 Mbps.
+2026-12-26 18:29:55,955 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (17) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=27.92 Mbps.
+2026-12-26 18:29:56,642 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (18) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=27.14 Mbps.
+2026-12-26 18:29:57,016 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (19) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=27.61 Mbps.
+2026-12-26 18:30:19,237 [INFO] FlowManager: Đẩy FlowMod thành công: Switch dpid=14 (cổng đích 2, priority 200, match={'eth_type': 2048, 'ipv4_src': '10.0.6.10', 'ipv4_dst': '10.0.4.22'})
+2026-12-26 18:30:19,245 [INFO] FlowManager: Đẩy FlowMod thành công: Switch dpid=8 (cổng đích 4, priority 200, match={'eth_type': 2048, 'ipv4_src': '10.0.4.22', 'ipv4_dst': '10.0.6.10'})
+2026-12-26 18:30:19,255 [INFO] FlowManager: Đẩy FlowMod thành công: Switch dpid=7 (cổng đích 4, priority 200, match={'eth_type': 2048, 'ipv4_src': '10.0.4.22', 'ipv4_dst': '10.0.6.10'})
+2026-12-26 18:30:19,256 [INFO] backend_ai.api.routes: [Backend Path Steering] Nắn tuyến 15 THÀNH CÔNG ĐỐI XỨNG:
+2026-12-26 18:30:19,256 [INFO] backend_ai.api.routes:   -> Chiều đi (Forward): Edge SW B(p2)
+2026-12-26 18:30:19,257 [INFO] backend_ai.api.routes:   -> Chiều về (Reverse): Core SDN SW1(p4), Core SDN SW2(p4)
+2026-12-26 18:30:19,267 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 1.24s (> 0.50s).
+2026-12-26 18:30:21,532 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (1) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=12.72 Mbps.
+2026-12-26 18:30:21,587 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 2.26s (> 0.50s).
+2026-12-26 18:30:22,387 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (2) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=18.71 Mbps.
+2026-12-26 18:30:22,410 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 0.75s (> 0.50s).
+2026-12-26 18:30:24,669 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (3) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=18.71 Mbps.
+2026-12-26 18:30:24,695 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 2.23s (> 0.50s).
+2026-12-26 18:30:24,916 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (4) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=15.96 Mbps.
+2026-12-26 18:30:25,620 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (5) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=15.79 Mbps.
+2026-12-26 18:30:27,366 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (6) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=12.19 Mbps.
+2026-12-26 18:30:27,397 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 1.63s (> 0.50s).
+2026-12-26 18:30:27,678 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (7) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=74.11 Mbps.
+2026-12-26 18:30:29,438 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 1.99s (> 0.50s).
+2026-12-26 18:30:31,634 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (8) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=34.17 Mbps.
+2026-12-26 18:30:31,846 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=7 (cookie=100)
+2026-12-26 18:30:31,858 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=8 (cookie=100)
+2026-12-26 18:30:32,015 [INFO] FlowManager: Xóa FlowMod reroute thành công: Switch dpid=14 (cookie=100)
+2026-12-26 18:30:32,017 [INFO] backend_ai.api.routes: [Backend Path Steering] RESTORE thành công đối xứng: Đã gỡ flow bẻ tuyến trên 3 switch (['7', '8', '14']).
+2026-12-26 18:30:32,026 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 2.54s (> 0.50s).
+2026-12-26 18:30:32,562 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (9) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=13.63 Mbps.
+2026-12-26 18:30:32,604 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 0.52s (> 0.50s).
+2026-12-26 18:30:34,197 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (10) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=13.63 Mbps.
+2026-12-26 18:30:34,270 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 1.61s (> 0.50s).
+2026-12-26 18:30:34,947 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (11) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=17.43 Mbps.
+2026-12-26 18:30:35,024 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 0.69s (> 0.50s).
+2026-12-26 18:30:35,874 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (12) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=14.04 Mbps.
+2026-12-26 18:30:35,915 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 0.84s (> 0.50s).
+2026-12-26 18:30:38,707 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (13) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=21.04 Mbps.
+2026-12-26 18:30:38,783 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 2.81s (> 0.50s).
+2026-12-26 18:30:40,055 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (14) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=65.86 Mbps.
+2026-12-26 18:30:40,111 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 1.27s (> 0.50s).
+2026-12-26 18:30:42,049 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (15) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=65.86 Mbps.
+2026-12-26 18:30:42,072 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 1.89s (> 0.50s).
+2026-12-26 18:30:43,307 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (16) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=65.86 Mbps.
+2026-12-26 18:30:43,338 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 1.21s (> 0.50s).
+2026-12-26 18:30:43,650 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (17) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=36.19 Mbps.
+2026-12-26 18:30:43,927 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (18) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=26.21 Mbps.
+2026-12-26 18:30:44,444 [WARNING] backend_ai.api.routes: [Backend AI Prediction Skipped] Không thể suy luận GRU ([AI Predictor ERROR] Chuỗi lịch sử (19) nhỏ hơn lookback=20 của mô hình GRU (bw_delta).); đánh giá policy theo current_bandwidth=17.50 Mbps.
+2026-12-26 18:31:02,044 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 1.08s (> 0.50s).
+2026-12-26 18:31:59,819 [INFO] backend_ai.api.routes: [Backend Scaling] SCALE_DOWN thành công tuyến '15' về 20.0 Mbps.
+2026-12-26 18:31:59,825 [WARNING] backend_ai.services.telemetry: [TelemetryService Latency] Chu kỳ poll_once() mất 1.14s (> 0.50s).

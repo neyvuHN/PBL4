@@ -53,7 +53,7 @@ help:
 	@echo ""
 	@echo "4. Bật Tự Động Ghi CSV/Log Thực Nghiệm (Mặc định TẮT):"
 	@echo "   Thêm RECORD_RUN=<ten_phien> (vd: make backend RECORD_RUN=case3)"
-	@echo "   Output: logs/experiments/<ten_phien>/{telemetry.csv,backend.log,ryu.log,iperf/}"
+	@echo "   Output: logs/experiments/<ten_phien>/{telemetry.csv,backend.log,ryu.log,port_events.json,ping.log,link_events.json,iperf/}"
 	@echo ""
 	@echo "5. Demo Topology-Agnostic (Leaf-Spine 3x3 - đổi JSON không sửa code):"
 	@echo "   make ryu-leaf-spine       : Terminal 1 - Ryu (TOPOLOGY_METADATA_PATH=...leaf_spine.json)"

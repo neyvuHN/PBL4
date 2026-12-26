@@ -5,6 +5,7 @@ Unit tests for toggleable experiment recording:
 """
 
 import csv
+import json
 import logging
 import os
 from pathlib import Path
@@ -216,6 +217,126 @@ class TestExperimentRecorder(unittest.IsolatedAsyncioTestCase):
         res = mon.get_network_telemetry()
         self.assertFalse(res["is_connected"])
         mon.get_switches.assert_not_called()
+
+    def test_06_port_events_json_deduplication_and_fault_injection(self):
+        """ExperimentRecorder lưu port_events.json không trùng lặp sự kiện và ghi nhận fault injection."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            rec = ExperimentRecorder()
+            self.assertTrue(rec.start(run_name="monitor_sc4", base_dir=Path(tmpdir)))
+
+            ev_down = {
+                "timestamp": 1700000030.125,
+                "dpid": 12,
+                "port_no": 3,
+                "port_name": "s12-eth3",
+                "reason": "MODIFY",
+                "status": "DOWN",
+                "link_down": True,
+            }
+            snap = {
+                "measured_at": 1700000030.5,
+                "telemetry_seq": 10,
+                "status": "online",
+                "is_controller_connected": True,
+                "mode": "AUTO_AI",
+                "active_path_id": "15",
+                "routing_state": "STEERED",
+                "current_bandwidth": 17.0,
+                "predicted_bandwidth": 17.0,
+                "surge_threshold_mbps": 17.0,
+                "active_path_capacity_mbps": 20.0,
+                "latency_ms": 12.4,
+                "packet_loss": 0.0,
+                "port_events": [ev_down],
+            }
+            rec.record_snapshot(snap)
+            # Poll chu kỳ sau vẫn trả cùng ev_down -> không được ghi trùng
+            snap2 = dict(snap)
+            snap2["measured_at"] = 1700000031.0
+            snap2["telemetry_seq"] = 11
+            rec.record_snapshot(snap2)
+
+            rec.record_link_fault_injection(
+                node1="s12",
+                node2="s16",
+                action="down",
+                injected_at_epoch=1700000030.100,
+                completed_at_epoch=1700000030.105,
+                source="backend_api",
+            )
+            rec.stop()
+
+            pe_path = Path(tmpdir) / "monitor_sc4" / "port_events.json"
+            self.assertTrue(pe_path.is_file())
+            data = json.loads(pe_path.read_text(encoding="utf-8"))
+            self.assertEqual(data["total_events"], 1)
+            self.assertEqual(data["port_events"][0]["status"], "DOWN")
+            self.assertIn("iso_time", data["port_events"][0])
+            self.assertEqual(data["total_link_fault_injections"], 1)
+            self.assertEqual(data["link_fault_injections"][0]["node1"], "s12")
+
+    def test_07_ping_log_and_link_events_json_recording(self):
+        """TrafficGenerator.start_ping ghi ping.log và ScenarioEngine ghi link_events.json theo RECORD_RUN."""
+        mock_host = MagicMock()
+        mock_host.name = "h_a1"
+        mock_proc = MagicMock()
+        mock_host.popen.return_value = mock_proc
+        mock_net = MagicMock()
+        mock_net.get.return_value = mock_host
+        mock_net.hosts = [mock_host]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old_run = os.environ.get("RECORD_RUN")
+            old_exp_dir = os.environ.get("EXPERIMENT_LOG_DIR")
+            try:
+                os.environ["RECORD_RUN"] = "monitor_sc4"
+                os.environ["EXPERIMENT_LOG_DIR"] = tmpdir
+                scenario_path = Path(__file__).resolve().parent.parent / "scenarios" / "scenario_4_link_failure.yaml"
+                engine = ScenarioEngine(scenario_path=str(scenario_path), dry_run=False, time_scale=0.001)
+                self.assertEqual(engine.ping_log_path, str((Path(tmpdir) / "monitor_sc4" / "ping.log").resolve()))
+                self.assertEqual(engine.link_events_path, str((Path(tmpdir) / "monitor_sc4" / "link_events.json").resolve()))
+
+                ping_target = engine._select_ping_probe_target()
+                self.assertIsNotNone(ping_target)
+                self.assertEqual(ping_target, ("h_a1", "10.0.4.11"))
+
+                # Khởi chạy ping và kiểm tra mở/đóng ping.log
+                rec = engine.traffic_gen.start_ping(
+                    ping_target[0],
+                    ping_target[1],
+                    interval_sec=0.5,
+                    ping_log_path=engine.ping_log_path,
+                    net=mock_net,
+                )
+                self.assertEqual(rec.protocol, "icmp")
+                self.assertTrue(Path(engine.ping_log_path).is_file())
+                ping_cmd, popen_kwargs = mock_host.popen.call_args[0][0], mock_host.popen.call_args[1]
+                self.assertIn("ping -n -D -i 0.5 10.0.4.11", ping_cmd)
+                self.assertFalse(popen_kwargs["stdout"].closed)
+
+                # Kích hoạt sự kiện link down tại t=30 và kiểm tra link_events.json
+                engine._dispatch_events_at_time(30, net=mock_net)
+                mock_net.configLinkStatus.assert_called_with("s12", "s16", "down")
+                engine._dispatch_events_at_time(70, net=mock_net)
+                mock_net.configLinkStatus.assert_called_with("s12", "s16", "up")
+
+                le_data = json.loads(Path(engine.link_events_path).read_text(encoding="utf-8"))
+                self.assertEqual(le_data["total_events"], 2)
+                self.assertEqual([e["action"] for e in le_data["link_events"]], ["down", "up"])
+                self.assertTrue(all(e["applied"] for e in le_data["link_events"]))
+                self.assertIn("injected_at_epoch", le_data["link_events"][0])
+
+                engine.traffic_gen.stop_all(net=mock_net)
+                self.assertTrue(popen_kwargs["stdout"].closed)
+            finally:
+                if old_run is None:
+                    os.environ.pop("RECORD_RUN", None)
+                else:
+                    os.environ["RECORD_RUN"] = old_run
+                if old_exp_dir is None:
+                    os.environ.pop("EXPERIMENT_LOG_DIR", None)
+                else:
+                    os.environ["EXPERIMENT_LOG_DIR"] = old_exp_dir
 
 
 if __name__ == "__main__":

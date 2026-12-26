@@ -6,10 +6,11 @@ hoặc gọi start(run_name) tường minh.
 
 import csv
 import datetime
+import json
 import logging
 from pathlib import Path
 import threading
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from network.config import resolve_experiment_run_dir
 
@@ -50,11 +51,31 @@ class ExperimentRecorder:
         self._run_dir: Optional[Path] = None
         self._csv_path: Optional[Path] = None
         self._log_path: Optional[Path] = None
+        self._port_events_path: Optional[Path] = None
         self._csv_file: Any = None
         self._csv_writer: Any = None
         self._log_handler: Optional[logging.FileHandler] = None
         self._flush_interval_rows = max(1, int(flush_interval_rows))
         self._pending_flush_rows: int = 0
+        self._port_events_seen: Set[Tuple[Any, ...]] = set()
+        self._port_events_history: List[Dict[str, Any]] = []
+        self._link_fault_injections: List[Dict[str, Any]] = []
+
+    @staticmethod
+    def _format_iso_from_epoch(epoch_sec: float) -> str:
+        return datetime.datetime.fromtimestamp(float(epoch_sec)).isoformat(timespec="milliseconds")
+
+    def _write_port_events_locked(self) -> None:
+        if self._port_events_path is None:
+            return
+        payload = {
+            "total_events": len(self._port_events_history),
+            "port_events": self._port_events_history,
+            "total_link_fault_injections": len(self._link_fault_injections),
+            "link_fault_injections": self._link_fault_injections,
+        }
+        with open(self._port_events_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
 
     @property
     def is_enabled(self) -> bool:
@@ -82,6 +103,7 @@ class ExperimentRecorder:
             target_dir.mkdir(parents=True, exist_ok=True)
             csv_path = target_dir / "telemetry.csv"
             log_path = target_dir / "backend.log"
+            port_events_path = target_dir / "port_events.json"
 
             csv_file = open(csv_path, "w", encoding="utf-8", newline="")
             csv_writer = csv.writer(csv_file)
@@ -97,10 +119,15 @@ class ExperimentRecorder:
             self._run_dir = target_dir
             self._csv_path = csv_path
             self._log_path = log_path
+            self._port_events_path = port_events_path
             self._csv_file = csv_file
             self._csv_writer = csv_writer
             self._log_handler = handler
             self._pending_flush_rows = 0
+            self._port_events_seen.clear()
+            self._port_events_history.clear()
+            self._link_fault_injections.clear()
+            self._write_port_events_locked()
 
         logger.info(f"[ExperimentRecorder] Đã BẬT ghi thực nghiệm tại: {target_dir}")
         return True
@@ -142,8 +169,60 @@ class ExperimentRecorder:
                 if self._pending_flush_rows >= self._flush_interval_rows:
                     self._csv_file.flush()
                     self._pending_flush_rows = 0
+
+                port_events_dirty = False
+                for ev in (snapshot.get("port_events") or []):
+                    if not isinstance(ev, dict):
+                        continue
+                    dedupe_key = (
+                        ev.get("timestamp"),
+                        ev.get("dpid"),
+                        ev.get("port_no"),
+                        ev.get("reason"),
+                        ev.get("status"),
+                    )
+                    if dedupe_key in self._port_events_seen:
+                        continue
+                    self._port_events_seen.add(dedupe_key)
+                    entry = dict(ev)
+                    if ev.get("timestamp") is not None:
+                        entry["iso_time"] = self._format_iso_from_epoch(float(ev["timestamp"]))
+                    entry["recorded_at_epoch"] = round(epoch_sec, 3)
+                    self._port_events_history.append(entry)
+                    port_events_dirty = True
+                if port_events_dirty:
+                    self._write_port_events_locked()
             except Exception as e:
                 logger.error(f"[ExperimentRecorder ERROR] Không thể ghi dòng telemetry vào {self._csv_path}: {e}", exc_info=True)
+                raise
+
+    def record_link_fault_injection(
+        self,
+        node1: str,
+        node2: str,
+        action: str,
+        injected_at_epoch: float,
+        completed_at_epoch: Optional[float] = None,
+        source: str = "api",
+    ) -> None:
+        """Ghi nhận timestamp tiêm sự cố link DOWN/UP để đối chiếu với port_events của Ryu."""
+        with self._lock:
+            if not self._enabled:
+                return
+            try:
+                entry = {
+                    "node1": str(node1),
+                    "node2": str(node2),
+                    "action": str(action).lower(),
+                    "injected_at_epoch": round(float(injected_at_epoch), 6),
+                    "completed_at_epoch": round(float(completed_at_epoch), 6) if completed_at_epoch is not None else None,
+                    "iso_time": self._format_iso_from_epoch(float(injected_at_epoch)),
+                    "source": str(source),
+                }
+                self._link_fault_injections.append(entry)
+                self._write_port_events_locked()
+            except Exception as e:
+                logger.error(f"[ExperimentRecorder ERROR] Không thể ghi link fault injection vào {self._port_events_path}: {e}", exc_info=True)
                 raise
 
     def _stop_locked(self) -> None:
@@ -167,11 +246,21 @@ class ExperimentRecorder:
                 self._csv_file = None
                 self._csv_writer = None
 
+        if self._port_events_path is not None:
+            try:
+                self._write_port_events_locked()
+            except Exception as e:
+                logger.error(f"[ExperimentRecorder ERROR] Lỗi khi ghi file port_events {self._port_events_path}: {e}", exc_info=True)
+
         self._enabled = False
         self._run_dir = None
         self._csv_path = None
         self._log_path = None
+        self._port_events_path = None
         self._pending_flush_rows = 0
+        self._port_events_seen.clear()
+        self._port_events_history.clear()
+        self._link_fault_injections.clear()
 
     def stop(self) -> None:
         """Tắt ghi log và đóng sạch FileHandler/CSV."""
