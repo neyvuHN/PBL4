@@ -72,6 +72,14 @@ class TopFlowInfo(BaseModel):
     actions: List[str] = Field(default=[], description="Danh sách actions chuyển tiếp của flow rule")
 
 
+class ScaledPathDetail(BaseModel):
+    """Thông tin mở rộng băng thông của một tuyến cụ thể trong chế độ Multi-WAN Scaling."""
+    path_id: str = Field(..., description="ID tuyến đang mở rộng")
+    baseline_capacity_mbps: float = Field(..., description="Dung lượng gốc trước khi mở rộng (Mbps)")
+    effective_capacity_mbps: float = Field(..., description="Dung lượng hiệu lực sau mở rộng (Mbps)")
+    scale_down_elapsed_sec: float = Field(default=0.0, description="Thời gian giữ tải thấp tích lũy (giây)")
+
+
 class ScalingStateInfo(BaseModel):
     """Trạng thái chỉ đọc của Dynamic Bandwidth Scaling phát qua telemetry (FR-009)."""
     is_scaled: bool = Field(default=False, description="Đang có tuyến được mở rộng băng thông hay không")
@@ -80,7 +88,9 @@ class ScalingStateInfo(BaseModel):
     effective_capacity_mbps: Optional[float] = Field(default=None, description="Dung lượng hiệu lực hiện tại sau mở rộng (Mbps)")
     scale_down_hold_sec: float = Field(default=0.0, description="Thời gian giữ an toàn trước khi hạ băng thông (giây)")
     scale_down_elapsed_sec: float = Field(default=0.0, description="Thời gian tích lũy lưu lượng < 60% dung lượng gốc (giây)")
+    scaled_paths: List[ScaledPathDetail] = Field(default=[], description="Danh sách tất cả các tuyến đang mở rộng đồng thời")
     last_scaling_action: str = Field(default="NONE", description="Hành động scaling gần nhất: NONE | SCALE_UP | SCALE_DOWN | ERROR")
+    last_scaling_path_id: Optional[str] = Field(default=None, description="ID tuyến vừa thực hiện hành động scaling gần nhất")
     last_scaling_reason: str = Field(default="", description="Lý do quyết định hoặc trạng thái scaling gần nhất")
     last_scaling_error: Optional[str] = Field(default=None, description="Thông báo lỗi thực thi tầng dữ liệu nếu có")
 

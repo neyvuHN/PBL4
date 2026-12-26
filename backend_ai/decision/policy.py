@@ -106,26 +106,89 @@ class ScalingTargetLink:
 
 
 @dataclass
+class PathScalingEntry:
+    """Trạng thái mở rộng băng thông độc lập của từng tuyến WAN (Multi-WAN Scaling)."""
+
+    path_id: str
+    baseline_capacity_mbps: float
+    effective_capacity_mbps: float
+    scaled_links: List[ScalingTargetLink] = field(default_factory=list)
+    scale_down_since_monotonic: Optional[float] = None
+    scaling_cost_per_mbps: float = 0.0
+
+    def to_public_dict(self, now_monotonic: Optional[float] = None) -> Dict[str, Any]:
+        elapsed = 0.0
+        if self.scale_down_since_monotonic is not None:
+            now_val = time.monotonic() if now_monotonic is None else float(now_monotonic)
+            elapsed = round(max(0.0, now_val - self.scale_down_since_monotonic), 2)
+        return {
+            "path_id": self.path_id,
+            "baseline_capacity_mbps": float(self.baseline_capacity_mbps),
+            "effective_capacity_mbps": float(self.effective_capacity_mbps),
+            "scale_down_elapsed_sec": elapsed,
+        }
+
+
+@dataclass
 class ScalingState:
-    """Trạng thái runtime của Dynamic Bandwidth Scaling (FR-008, FR-009)."""
+    """Trạng thái runtime của Dynamic Bandwidth Scaling (hỗ trợ đồng thời nhiều WAN - FR-008, FR-009)."""
 
     is_scaled: bool = False
     scaled_path_id: Optional[str] = None
     baseline_capacity_mbps: Optional[float] = None
     effective_capacity_mbps: Optional[float] = None
     scaled_links: List[ScalingTargetLink] = field(default_factory=list)
+    scaled_paths: Dict[str, PathScalingEntry] = field(default_factory=dict)
     scale_down_hold_sec: float = 0.0
     scale_down_since_monotonic: Optional[float] = None
     last_scaling_action: str = "NONE"
+    last_scaling_path_id: Optional[str] = None
     last_scaling_reason: str = ""
     last_scaling_error: Optional[str] = None
+
+    def sync_primary_fields(self, preferred_path_id: Optional[str] = None) -> None:
+        """Đồng bộ các trường tóm tắt top-level từ danh sách scaled_paths để tương thích ngược API/UI."""
+        if not self.scaled_paths:
+            self.is_scaled = False
+            self.scaled_path_id = None
+            self.baseline_capacity_mbps = None
+            self.effective_capacity_mbps = None
+            self.scaled_links = []
+            self.scale_down_since_monotonic = None
+            return
+
+        self.is_scaled = True
+        chosen_pid: Optional[str] = None
+        if preferred_path_id is not None and str(preferred_path_id) in self.scaled_paths:
+            chosen_pid = str(preferred_path_id)
+        elif self.scaled_path_id is not None and str(self.scaled_path_id) in self.scaled_paths:
+            chosen_pid = str(self.scaled_path_id)
+        else:
+            chosen_pid = sorted(self.scaled_paths.keys())[0]
+
+        entry = self.scaled_paths[chosen_pid]
+        self.scaled_path_id = entry.path_id
+        self.baseline_capacity_mbps = float(entry.baseline_capacity_mbps)
+        self.effective_capacity_mbps = float(entry.effective_capacity_mbps)
+        self.scaled_links = list(entry.scaled_links)
+        self.scale_down_since_monotonic = entry.scale_down_since_monotonic
 
     def to_public_dict(self, now_monotonic: Optional[float] = None) -> Dict[str, Any]:
         """Xuất bản sao read-only phục vụ TelemetryService và NetworkStatusResponse."""
         elapsed = 0.0
-        if self.is_scaled and self.scale_down_since_monotonic is not None:
+        if self.is_scaled and self.scaled_path_id and str(self.scaled_path_id) in self.scaled_paths:
+            entry = self.scaled_paths[str(self.scaled_path_id)]
+            if entry.scale_down_since_monotonic is not None:
+                now_val = time.monotonic() if now_monotonic is None else float(now_monotonic)
+                elapsed = round(max(0.0, now_val - entry.scale_down_since_monotonic), 2)
+        elif self.is_scaled and self.scale_down_since_monotonic is not None:
             now_val = time.monotonic() if now_monotonic is None else float(now_monotonic)
             elapsed = round(max(0.0, now_val - self.scale_down_since_monotonic), 2)
+
+        ordered_paths = [
+            self.scaled_paths[k].to_public_dict(now_monotonic=now_monotonic)
+            for k in sorted(self.scaled_paths.keys())
+        ]
         return {
             "is_scaled": bool(self.is_scaled),
             "scaled_path_id": self.scaled_path_id,
@@ -133,7 +196,9 @@ class ScalingState:
             "effective_capacity_mbps": self.effective_capacity_mbps,
             "scale_down_hold_sec": float(self.scale_down_hold_sec),
             "scale_down_elapsed_sec": elapsed,
+            "scaled_paths": ordered_paths,
             "last_scaling_action": self.last_scaling_action,
+            "last_scaling_path_id": self.last_scaling_path_id,
             "last_scaling_reason": self.last_scaling_reason,
             "last_scaling_error": self.last_scaling_error,
         }
@@ -315,14 +380,26 @@ class AutonomousPolicyEngine:
         with self._state_lock:
             self._last_steer_monotonic = None
 
+    def is_path_scaled(self, path_id: Optional[str]) -> bool:
+        """Kiểm tra một tuyến cụ thể có đang nằm trong danh sách mở rộng hay không."""
+        if not path_id:
+            return False
+        with self._state_lock:
+            return str(path_id).strip() in self.scaling_state.scaled_paths
+
     def pause_scaling_non_auto(self) -> None:
         """Tạm dừng auto scaling khi hệ thống rời chế độ AUTO_AI (giữ nguyên băng thông đang scale)."""
         with self._state_lock:
             self.scaling_state.scale_down_since_monotonic = None
+            for entry in self.scaling_state.scaled_paths.values():
+                entry.scale_down_since_monotonic = None
             if self.scaling_state.is_scaled:
+                summary = ", ".join(
+                    f"#{e.path_id}={e.effective_capacity_mbps:.0f}M"
+                    for e in self.scaling_state.scaled_paths.values()
+                ) or f"#{self.scaling_state.scaled_path_id}={self.scaling_state.effective_capacity_mbps}M"
                 self.scaling_state.last_scaling_reason = (
-                    f"Tạm dừng auto scaling ngoài chế độ AUTO_AI; giữ nguyên {self.scaling_state.effective_capacity_mbps} Mbps "
-                    f"trên tuyến {self.scaling_state.scaled_path_id}."
+                    f"Tạm dừng auto scaling ngoài chế độ AUTO_AI; giữ nguyên ({summary})."
                 )
 
     def confirm_scale_up(
@@ -333,7 +410,7 @@ class AutonomousPolicyEngine:
         scaled_links: List[Dict[str, Any]],
         reason: str = "",
     ) -> None:
-        """Xác nhận đã nâng cấp tầng dữ liệu thành công và đồng bộ ScalingState."""
+        """Xác nhận đã nâng cấp tầng dữ liệu thành công và đồng bộ ScalingState (hỗ trợ Multi-WAN)."""
         cfg_hold = self._scaling_config.scale_down_hold_sec if self._scaling_config else 30.0
         target_objs: List[ScalingTargetLink] = []
         for lk in scaled_links:
@@ -353,35 +430,42 @@ class AutonomousPolicyEngine:
                     )
                 )
 
+        pid_str = str(scaled_path_id).strip()
+        max_link_cost = max((obj.scaling_cost_per_mbps for obj in target_objs), default=0.0)
         with self._state_lock:
-            self.scaling_state.is_scaled = True
-            self.scaling_state.scaled_path_id = str(scaled_path_id)
-            if self.scaling_state.baseline_capacity_mbps is None:
-                self.scaling_state.baseline_capacity_mbps = float(baseline_capacity_mbps)
-            self.scaling_state.effective_capacity_mbps = float(effective_capacity_mbps)
-            self.scaling_state.scaled_links = target_objs
+            existing = self.scaling_state.scaled_paths.get(pid_str)
+            orig_base = float(existing.baseline_capacity_mbps) if existing is not None else float(baseline_capacity_mbps)
+            entry_cost = max_link_cost if max_link_cost > 0.0 else (existing.scaling_cost_per_mbps if existing else 0.0)
+            self.scaling_state.scaled_paths[pid_str] = PathScalingEntry(
+                path_id=pid_str,
+                baseline_capacity_mbps=orig_base,
+                effective_capacity_mbps=float(effective_capacity_mbps),
+                scaled_links=target_objs,
+                scale_down_since_monotonic=None,
+                scaling_cost_per_mbps=entry_cost,
+            )
             self.scaling_state.scale_down_hold_sec = cfg_hold
-            self.scaling_state.scale_down_since_monotonic = None
+            self.scaling_state.sync_primary_fields(preferred_path_id=pid_str)
             self.scaling_state.last_scaling_action = "SCALE_UP"
+            self.scaling_state.last_scaling_path_id = pid_str
             self.scaling_state.last_scaling_reason = reason
             self.scaling_state.last_scaling_error = None
 
-    def confirm_scale_down(self, reason: str = "") -> None:
-        """Xác nhận đã hạ băng thông tầng dữ liệu về mức gốc thành công."""
+    def confirm_scale_down(self, reason: str = "", path_id: Optional[str] = None) -> None:
+        """Xác nhận đã hạ băng thông tầng dữ liệu về mức gốc thành công (theo từng WAN hoặc toàn bộ)."""
         cfg_hold = self._scaling_config.scale_down_hold_sec if self._scaling_config else 30.0
         with self._state_lock:
-            self.scaling_state = ScalingState(
-                is_scaled=False,
-                scaled_path_id=None,
-                baseline_capacity_mbps=None,
-                effective_capacity_mbps=None,
-                scaled_links=[],
-                scale_down_hold_sec=cfg_hold,
-                scale_down_since_monotonic=None,
-                last_scaling_action="SCALE_DOWN",
-                last_scaling_reason=reason,
-                last_scaling_error=None,
-            )
+            target_pid = str(path_id).strip() if path_id is not None else self.scaling_state.scaled_path_id
+            if path_id is not None:
+                self.scaling_state.scaled_paths.pop(target_pid, None)
+            else:
+                self.scaling_state.scaled_paths.clear()
+            self.scaling_state.scale_down_hold_sec = cfg_hold
+            self.scaling_state.sync_primary_fields()
+            self.scaling_state.last_scaling_action = "SCALE_DOWN"
+            self.scaling_state.last_scaling_path_id = target_pid
+            self.scaling_state.last_scaling_reason = reason
+            self.scaling_state.last_scaling_error = None
 
     def record_scaling_error(self, error_msg: str) -> None:
         """Ghi nhận lỗi thực thi tầng dữ liệu mà không làm sai lệch ScalingState hiện tại (FR-006, FR-010)."""
@@ -476,6 +560,7 @@ class AutonomousPolicyEngine:
         steered_flow_bw: Optional[float],
         live_metrics: Optional[Dict[str, Any]],
         congestion_ratio: float,
+        restore_ratio: Optional[float] = None,
     ) -> Optional[str]:
         """Phát hiện bế tắc bẻ tuyến: có tuyến đang nghẽn nhưng mọi tuyến thay thế đều quá tải hoặc không đủ chỗ."""
         if not path_bws:
@@ -518,7 +603,12 @@ class AutonomousPolicyEngine:
             if c_cap <= 0.0:
                 continue
             c_bw = _get_bw(c_id)
-            if (c_bw + offload_bw) < (c_cap * congestion_ratio):
+            safe_ratio = (
+                float(restore_ratio)
+                if (restore_ratio is not None and active_str != default_str and c_id == default_str)
+                else congestion_ratio
+            )
+            if (c_bw + offload_bw) < (c_cap * safe_ratio):
                 return None
 
         return (
@@ -534,6 +624,7 @@ class AutonomousPolicyEngine:
         constituent_links_by_path: Dict[str, List[Dict[str, Any]]],
         default_path_id: Optional[str],
         min_effective_tier: Optional[float] = None,
+        min_effective_tier_by_path: Optional[Dict[str, float]] = None,
         live_metrics: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Chọn tuyến mở rộng có tổng chi phí gia tăng thấp nhất trên các liên kết < tier (FR-003, FR-004)."""
@@ -565,7 +656,12 @@ class AutonomousPolicyEngine:
                 continue
 
             selected_tier = next((t for t in common_tiers if t >= required_cap), common_tiers[-1])
-            if min_effective_tier is not None and selected_tier <= float(min_effective_tier):
+            path_min_tier = (
+                min_effective_tier_by_path.get(p_id)
+                if min_effective_tier_by_path is not None
+                else min_effective_tier
+            )
+            if path_min_tier is not None and selected_tier <= float(path_min_tier):
                 continue
 
             target_links = [lk for lk in upgradable if float(lk["baseline_capacity_mbps"]) < selected_tier]
@@ -663,103 +759,264 @@ class AutonomousPolicyEngine:
             }
 
         with self._state_lock:
-            is_scaled = self.scaling_state.is_scaled
-            scaled_pid = self.scaling_state.scaled_path_id
-            eff_cap = self.scaling_state.effective_capacity_mbps
-            base_cap = self.scaling_state.baseline_capacity_mbps
-            scaled_links_copy = list(self.scaling_state.scaled_links)
-
-        # Trường hợp 1: Đang ở trạng thái mở rộng -> kiểm tra nâng bậc tức thì hoặc hạ bậc sau 30s an toàn
-        if is_scaled and scaled_pid and eff_cap is not None and base_cap is not None:
-            active_trigger = float(eff_cap) * self.surge_threshold_ratio
-            has_safe_alt = any(
-                str(p.get("path_id", "")) != str(scaled_pid)
-                and (float(p.get("capacity_mbps", 0.0)) * self.surge_threshold_ratio) >= demand
-                for p in candidate_paths
-            )
-
-            if demand > active_trigger and not has_safe_alt:
-                with self._state_lock:
-                    self.scaling_state.scale_down_since_monotonic = None
-                required_cap = demand * (1.0 + cfg.safety_margin_ratio)
-                plan = self._select_scalable_path_and_tier(
-                    required_cap=required_cap,
-                    candidate_paths=candidate_paths,
-                    constituent_links_by_path=constituent_links_by_path,
-                    default_path_id=default_path_id,
-                    min_effective_tier=float(eff_cap),
-                    live_metrics=live_metrics,
+            scaled_entries: Dict[str, PathScalingEntry] = {
+                pid: PathScalingEntry(
+                    path_id=entry.path_id,
+                    baseline_capacity_mbps=entry.baseline_capacity_mbps,
+                    effective_capacity_mbps=entry.effective_capacity_mbps,
+                    scaled_links=list(entry.scaled_links),
+                    scale_down_since_monotonic=entry.scale_down_since_monotonic,
+                    scaling_cost_per_mbps=entry.scaling_cost_per_mbps,
                 )
-                if plan is None:
-                    logger.warning(
-                        f"[PolicyEngine Scaling] Tải {demand:.1f} Mbps vượt ngưỡng bậc {eff_cap:.1f} Mbps "
-                        f"nhưng không còn bậc cao hơn khả dụng."
-                    )
-                    return "NONE", {
-                        "action": "NONE",
-                        "target_path_id": scaled_pid,
-                        "reason": f"Đã chạm trần mở rộng khả dụng ({eff_cap:.1f} Mbps) cho tải {demand:.1f} Mbps.",
-                    }
-
-                if plan["capped_at_max_tier"]:
-                    logger.warning(
-                        f"[PolicyEngine Scaling] Nhu cầu kèm biên 20% ({required_cap:.1f} Mbps) vượt trần cấu hình; "
-                        f"nâng lên bậc tối đa {plan['target_tier_mbps']:.1f} Mbps."
-                    )
-                reason = (
-                    f"Nâng bậc tức thì tuyến {plan['target_path_id']} lên {plan['target_tier_mbps']:.1f} Mbps "
-                    f"(demand={demand:.1f} Mbps > ngưỡng {active_trigger:.1f} Mbps)."
-                )
-                return "SCALE_UP", {"action": "SCALE_UP", "reason": reason, **plan}
-
-            scale_down_threshold = float(base_cap) * cfg.scale_down_ratio
-            now_val = time.monotonic() if now_monotonic is None else float(now_monotonic)
-            with self._state_lock:
-                if demand < scale_down_threshold:
-                    if self.scaling_state.scale_down_since_monotonic is None:
-                        self.scaling_state.scale_down_since_monotonic = now_val
-                    elapsed = max(0.0, now_val - self.scaling_state.scale_down_since_monotonic)
-                    if elapsed >= cfg.scale_down_hold_sec:
-                        revert_links = [
-                            lk.to_executor_payload(lk.baseline_capacity_mbps) for lk in scaled_links_copy
-                        ]
-                        reason = (
-                            f"Lưu lượng thực tế và dự báo ({demand:.1f} Mbps) duy trì dưới ngưỡng "
-                            f"{int(cfg.scale_down_ratio * 100)}% dung lượng gốc ({scale_down_threshold:.1f} Mbps) "
-                            f"liên tục {elapsed:.1f}s >= {cfg.scale_down_hold_sec:.1f}s; "
-                            f"thu hồi tuyến {scaled_pid} về {base_cap:.1f} Mbps."
-                        )
-                        return "SCALE_DOWN", {
-                            "action": "SCALE_DOWN",
-                            "target_path_id": scaled_pid,
-                            "target_tier_mbps": float(base_cap),
-                            "target_links": revert_links,
-                            "elapsed_sec": round(elapsed, 2),
-                            "reason": reason,
-                        }
-                    return "NONE", {
-                        "action": "NONE",
-                        "target_path_id": scaled_pid,
-                        "reason": (
-                            f"Lưu lượng dưới ngưỡng thu hồi ({demand:.1f} < {scale_down_threshold:.1f} Mbps), "
-                            f"đang giữ chờ ổn định {elapsed:.1f}/{cfg.scale_down_hold_sec:.1f}s."
-                        ),
-                    }
-                self.scaling_state.scale_down_since_monotonic = None
-
-            return "NONE", {
-                "action": "NONE",
-                "target_path_id": scaled_pid,
-                "reason": f"Đang duy trì băng thông mở rộng {eff_cap:.1f} Mbps trên tuyến {scaled_pid}.",
+                for pid, entry in self.scaling_state.scaled_paths.items()
             }
+            primary_scaled_pid = self.scaling_state.scaled_path_id
 
-        # Trường hợp 2: Chưa mở rộng -> SCALE_UP khi vượt tổng năng lực an toàn hoặc bế tắc bẻ tuyến (nhiều nhánh nghẽn/bóp cổ chai)
+        active_str = str(active_path_id or default_path_id or "").strip()
+
+        def _get_bw(pid: str) -> float:
+            if not path_bws:
+                return 0.0
+            val = path_bws.get(pid)
+            if val is None and (pid.isdigit() or (pid.startswith("-") and pid[1:].isdigit())):
+                val = path_bws.get(int(pid))
+            return float(val) if val is not None else 0.0
+
+        min_tier_by_path: Dict[str, float] = {
+            pid: float(entry.effective_capacity_mbps)
+            for pid, entry in scaled_entries.items()
+        }
+
         aggregate_safe_cap = self._compute_distinct_aggregate_safe_capacity(
             candidate_paths=candidate_paths,
             constituent_links_by_path=constituent_links_by_path,
             congestion_ratio=self.surge_threshold_ratio,
             live_metrics=live_metrics,
         )
+
+        # Trường hợp 1: Đang có ít nhất 1 tuyến mở rộng -> kiểm tra nâng bậc / mở rộng thêm WAN khác / hạ bậc sau 30s an toàn
+        if scaled_entries:
+            # 1a. Kiểm tra nâng bậc tức thì trên các tuyến đã scale (nếu chưa chạm trần cấu hình)
+            escalate_candidates: List[Tuple[str, PathScalingEntry, float]] = []
+            for pid, entry in scaled_entries.items():
+                eff_cap = float(entry.effective_capacity_mbps)
+                entry_trigger = eff_cap * self.surge_threshold_ratio
+                if path_bws is not None:
+                    p_bw = _get_bw(pid)
+                    entry_demand = max(p_bw, float(predicted_bw)) if pid == active_str else p_bw
+                else:
+                    entry_demand = demand
+                if entry_demand > entry_trigger:
+                    has_safe_alt = False
+                    for p in candidate_paths:
+                        c_id = str(p.get("path_id", "")).strip()
+                        if not c_id or c_id == pid or self._is_path_down(p, live_metrics):
+                            continue
+                        c_cap = float(p.get("capacity_mbps", 0.0))
+                        if path_bws is not None:
+                            c_bw = _get_bw(c_id)
+                            safe_ratio = (
+                                self.restore_ratio
+                                if (default_path_id and pid != str(default_path_id) and c_id == str(default_path_id))
+                                else self.surge_threshold_ratio
+                            )
+                            if (c_bw + entry_demand) < (c_cap * safe_ratio):
+                                has_safe_alt = True
+                                break
+                        elif (c_cap * self.surge_threshold_ratio) >= entry_demand:
+                            has_safe_alt = True
+                            break
+                    if not has_safe_alt:
+                        escalate_candidates.append((pid, entry, entry_demand))
+
+            for pid, entry, entry_demand in sorted(escalate_candidates, key=lambda x: (x[1].scaling_cost_per_mbps, x[0])):
+                with self._state_lock:
+                    if pid in self.scaling_state.scaled_paths:
+                        self.scaling_state.scaled_paths[pid].scale_down_since_monotonic = None
+                        self.scaling_state.sync_primary_fields()
+
+                single_path = [p for p in candidate_paths if str(p.get("path_id", "")).strip() == pid]
+                required_cap = entry_demand * (1.0 + cfg.safety_margin_ratio)
+                plan = self._select_scalable_path_and_tier(
+                    required_cap=required_cap,
+                    candidate_paths=single_path,
+                    constituent_links_by_path=constituent_links_by_path,
+                    default_path_id=default_path_id,
+                    min_effective_tier_by_path=min_tier_by_path,
+                    live_metrics=live_metrics,
+                )
+                if plan is not None:
+                    if plan["capped_at_max_tier"]:
+                        logger.warning(
+                            f"[PolicyEngine Scaling] Nhu cầu kèm biên 20% ({required_cap:.1f} Mbps) vượt trần cấu hình; "
+                            f"nâng lên bậc tối đa {plan['target_tier_mbps']:.1f} Mbps."
+                        )
+                    entry_trigger = float(entry.effective_capacity_mbps) * self.surge_threshold_ratio
+                    reason = (
+                        f"Nâng bậc tức thì tuyến {plan['target_path_id']} lên {plan['target_tier_mbps']:.1f} Mbps "
+                        f"(demand={entry_demand:.1f} Mbps > ngưỡng {entry_trigger:.1f} Mbps)."
+                    )
+                    return "SCALE_UP", {"action": "SCALE_UP", "reason": reason, **plan}
+
+            # 1b. Multi-WAN Scaling: nếu tuyến đang scale đã chạm trần nhưng còn tuyến khác nghẽn/bế tắc (hoặc quá tổng ngưỡng khi không có path_bws)
+            dead_end_reason = self._detect_unrouteable_congestion(
+                candidate_paths=candidate_paths,
+                path_bws=path_bws,
+                active_path_id=active_path_id,
+                default_path_id=default_path_id,
+                steered_flow_bw=steered_flow_bw,
+                live_metrics=live_metrics,
+                congestion_ratio=self.surge_threshold_ratio,
+                restore_ratio=self.restore_ratio,
+            )
+            multi_trigger_reason: Optional[str] = None
+            target_required_cap: Optional[float] = None
+
+            if dead_end_reason is not None and active_str not in scaled_entries:
+                active_bw = _get_bw(active_str)
+                other_safe_cap = sum(
+                    float(p.get("capacity_mbps", 0.0)) * self.surge_threshold_ratio
+                    for p in candidate_paths
+                    if str(p.get("path_id", "")).strip() != active_str and not self._is_path_down(p, live_metrics)
+                )
+                overflow_demand = max(active_bw, demand - other_safe_cap)
+                target_required_cap = overflow_demand * (1.0 + cfg.safety_margin_ratio)
+                multi_trigger_reason = dead_end_reason
+            elif demand > aggregate_safe_cap:
+                # Nếu đang đo từng tuyến và còn tuyến chưa nghẽn để bẻ luồng từ tuyến chạm trần sang, nhường REROUTE trước khi scale thêm WAN
+                can_offload_before_scale = False
+                if path_bws is not None and active_str in scaled_entries:
+                    can_offload_before_scale = any(
+                        str(p.get("path_id", "")).strip() not in ("", active_str)
+                        and not self._is_path_down(p, live_metrics)
+                        and _get_bw(str(p.get("path_id", "")).strip()) < float(p.get("capacity_mbps", 0.0)) * self.surge_threshold_ratio
+                        for p in candidate_paths
+                    )
+                if not can_offload_before_scale:
+                    target_required_cap = demand * (1.0 + cfg.safety_margin_ratio)
+                    multi_trigger_reason = (
+                        f"Tải {demand:.1f} Mbps vượt tổng năng lực an toàn ({aggregate_safe_cap:.1f} Mbps)"
+                    )
+
+            if multi_trigger_reason is not None and target_required_cap is not None:
+                extra_candidates = candidate_paths
+                if dead_end_reason is not None and active_str and active_str not in scaled_entries:
+                    # Ưu tiên mở rộng chính tuyến đang nghẽn nếu nó hỗ trợ scaling
+                    congested_only = [p for p in candidate_paths if str(p.get("path_id", "")).strip() == active_str]
+                    extra_plan = self._select_scalable_path_and_tier(
+                        required_cap=target_required_cap,
+                        candidate_paths=congested_only,
+                        constituent_links_by_path=constituent_links_by_path,
+                        default_path_id=default_path_id,
+                        min_effective_tier_by_path=min_tier_by_path,
+                        live_metrics=live_metrics,
+                    )
+                else:
+                    extra_plan = None
+
+                if extra_plan is None:
+                    extra_plan = self._select_scalable_path_and_tier(
+                        required_cap=target_required_cap,
+                        candidate_paths=extra_candidates,
+                        constituent_links_by_path=constituent_links_by_path,
+                        default_path_id=default_path_id,
+                        min_effective_tier_by_path=min_tier_by_path,
+                        live_metrics=live_metrics,
+                    )
+
+                if extra_plan is not None:
+                    reason = (
+                        f"{multi_trigger_reason}; "
+                        f"mở rộng thêm tuyến {extra_plan['target_path_id']} lên {extra_plan['target_tier_mbps']:.1f} Mbps "
+                        f"(Cost={extra_plan['total_scaling_cost']:,.0f} VNĐ)."
+                    )
+                    return "SCALE_UP", {"action": "SCALE_UP", "reason": reason, **extra_plan}
+
+                if escalate_candidates or demand > aggregate_safe_cap:
+                    primary_entry = scaled_entries.get(str(primary_scaled_pid or "")) or next(iter(scaled_entries.values()))
+                    return "NONE", {
+                        "action": "NONE",
+                        "target_path_id": primary_entry.path_id,
+                        "reason": (
+                            f"Đã chạm trần mở rộng khả dụng ({primary_entry.effective_capacity_mbps:.1f} Mbps) "
+                            f"cho tải {demand:.1f} Mbps."
+                        ),
+                    }
+
+            # 1c. Kiểm tra SCALE_DOWN độc lập cho từng tuyến đã mở rộng (thu hồi tuyến đắt trước)
+            now_val = time.monotonic() if now_monotonic is None else float(now_monotonic)
+            ready_to_revert: List[Tuple[Tuple[float, float, str], PathScalingEntry, float, float]] = []
+            holding_statuses: List[str] = []
+
+            with self._state_lock:
+                for pid, live_entry in self.scaling_state.scaled_paths.items():
+                    base_c = float(live_entry.baseline_capacity_mbps)
+                    scale_down_threshold = base_c * cfg.scale_down_ratio
+                    if path_bws is not None and pid in path_bws:
+                        p_bw = _get_bw(pid)
+                        entry_load = max(p_bw, float(predicted_bw)) if pid == active_str else p_bw
+                    else:
+                        entry_load = demand
+
+                    if entry_load < scale_down_threshold:
+                        if live_entry.scale_down_since_monotonic is None:
+                            live_entry.scale_down_since_monotonic = now_val
+                        elapsed = max(0.0, now_val - live_entry.scale_down_since_monotonic)
+                        if elapsed >= cfg.scale_down_hold_sec:
+                            sort_key = (-float(live_entry.scaling_cost_per_mbps), base_c, pid)
+                            ready_to_revert.append((sort_key, live_entry, elapsed, scale_down_threshold))
+                        else:
+                            holding_statuses.append(
+                                f"#{pid} ({entry_load:.1f} < {scale_down_threshold:.1f}M, {elapsed:.1f}/{cfg.scale_down_hold_sec:.1f}s)"
+                            )
+                    else:
+                        live_entry.scale_down_since_monotonic = None
+                self.scaling_state.sync_primary_fields()
+
+            if ready_to_revert:
+                ready_to_revert.sort(key=lambda item: item[0])
+                _, chosen_entry, elapsed, scale_down_threshold = ready_to_revert[0]
+                revert_links = [
+                    lk.to_executor_payload(lk.baseline_capacity_mbps) for lk in chosen_entry.scaled_links
+                ]
+                if path_bws is not None and chosen_entry.path_id in path_bws:
+                    p_bw = _get_bw(chosen_entry.path_id)
+                    shown_load = max(p_bw, float(predicted_bw)) if chosen_entry.path_id == active_str else p_bw
+                else:
+                    shown_load = demand
+                reason = (
+                    f"Lưu lượng thực tế và dự báo ({shown_load:.1f} Mbps) duy trì dưới ngưỡng "
+                    f"{int(cfg.scale_down_ratio * 100)}% dung lượng gốc ({scale_down_threshold:.1f} Mbps) "
+                    f"liên tục {elapsed:.1f}s >= {cfg.scale_down_hold_sec:.1f}s; "
+                    f"thu hồi tuyến {chosen_entry.path_id} về {chosen_entry.baseline_capacity_mbps:.1f} Mbps."
+                )
+                return "SCALE_DOWN", {
+                    "action": "SCALE_DOWN",
+                    "target_path_id": chosen_entry.path_id,
+                    "target_tier_mbps": float(chosen_entry.baseline_capacity_mbps),
+                    "target_links": revert_links,
+                    "elapsed_sec": round(elapsed, 2),
+                    "reason": reason,
+                }
+
+            primary_entry = scaled_entries.get(str(primary_scaled_pid or "")) or next(iter(scaled_entries.values()))
+            if holding_statuses:
+                return "NONE", {
+                    "action": "NONE",
+                    "target_path_id": primary_entry.path_id,
+                    "reason": f"Lưu lượng dưới ngưỡng thu hồi, đang giữ chờ ổn định: {', '.join(holding_statuses)}.",
+                }
+
+            active_summary = ", ".join(
+                f"#{e.path_id}={e.effective_capacity_mbps:.1f}M" for _, e in sorted(scaled_entries.items())
+            )
+            return "NONE", {
+                "action": "NONE",
+                "target_path_id": primary_entry.path_id,
+                "reason": f"Đang duy trì băng thông mở rộng ({active_summary}).",
+            }
+
+        # Trường hợp 2: Chưa mở rộng -> SCALE_UP khi vượt tổng năng lực an toàn hoặc bế tắc bẻ tuyến (nhiều nhánh nghẽn/bóp cổ chai)
         dead_end_reason = None
         if demand <= aggregate_safe_cap:
             dead_end_reason = self._detect_unrouteable_congestion(
@@ -770,6 +1027,7 @@ class AutonomousPolicyEngine:
                 steered_flow_bw=steered_flow_bw,
                 live_metrics=live_metrics,
                 congestion_ratio=self.surge_threshold_ratio,
+                restore_ratio=self.restore_ratio,
             )
             if dead_end_reason is None:
                 return "NONE", {

@@ -60,6 +60,13 @@ export interface ActiveProbeReport {
   links: Record<string, LinkProbeMetric>;
 }
 
+export interface ScaledPathDetail {
+  path_id: string;
+  baseline_capacity_mbps: number;
+  effective_capacity_mbps: number;
+  scale_down_elapsed_sec: number;
+}
+
 export interface ScalingStateInfo {
   is_scaled: boolean;
   scaled_path_id: string | null;
@@ -67,7 +74,9 @@ export interface ScalingStateInfo {
   effective_capacity_mbps: number | null;
   scale_down_hold_sec: number;
   scale_down_elapsed_sec: number;
+  scaled_paths?: ScaledPathDetail[];
   last_scaling_action: 'NONE' | 'SCALE_UP' | 'SCALE_DOWN' | 'ERROR' | string;
+  last_scaling_path_id?: string | null;
   last_scaling_reason: string;
   last_scaling_error: string | null;
 }

@@ -38,24 +38,24 @@
 
 ---
 
-## Kịch bản 3: `scenario_3_network_congestion` (Tổng: 120s)
+## Kịch bản 3: `scenario_3_network_congestion` (Tổng: 165s)
 
 | Giây | Nguồn | Đích | Giao thức : Port | Lưu lượng |
 | :--- | :--- | :--- | :--- | :--- |
-| `0s -> 120s` | `h_a1` (Employee A1) | `h_web1` (`10.0.4.11`) | TCP : 5201 | **10.0 Mbps** (`±1.0`) |
-| `0s -> 120s` | `h_b1` (Employee B1) | `h_erp` (`10.0.4.22`) | TCP : 5201 | **10.0 Mbps** (`±1.0`) |
-| `25s -> 65s` | `h_traf_a` (TrafGen A) | `h_app` (`10.0.4.13`) | UDP : 5201 | **50.0 Mbps** |
-| `28s -> 65s` | `h_traf_b` (TrafGen B) | `h_fileser` (`10.0.4.23`) | UDP : 5201 | **45.0 Mbps** |
-| `105s -> 106s` | `h_traf_a` (TrafGen A) | `h_app` (`10.0.4.13`) | UDP : 5201 | **50.0 Mbps** |
-| `105s -> 106s` | `h_traf_b` (TrafGen B) | `h_fileser` (`10.0.4.23`) | UDP : 5201 | **50.0 Mbps** |
+| `0s -> 165s` | `h_a1` (Employee A1) | `h_web1` (`10.0.4.11`) | TCP : 5201 | **10.0 Mbps** (`±1.0`) |
+| `0s -> 165s` | `h_b1` (Employee B1) | `h_erp` (`10.0.4.22`) | TCP : 5201 | **10.0 Mbps** (`±1.0`) |
+| `25s -> 75s` | `h_traf_a` (TrafGen A) | `h_app` (`10.0.4.13`) | UDP : 5201 | **50.0 Mbps** |
+| `28s -> 115s` | `h_traf_b` (TrafGen B) | `h_fileser` (`10.0.4.23`) | UDP : 5201 | **45.0 Mbps** |
+| `45s -> 75s` | `h_a2` (Employee A2) | `h_app` (`10.0.4.13`) | UDP : 5202 | **20.0 Mbps** |
+| `45s -> 75s` | `h_b2` (Employee B2) | `h_fileser` (`10.0.4.23`) | UDP : 5202 | **25.0 Mbps** |
 
 **Tóm tắt theo mốc giây:**
 - **`0s -> 25s`**: 2 luồng nền `h_a1 -> h_web1` (10M) + `h_b1 -> h_erp` (10M) → Tổng WAN **~20 Mbps**.
 - **`25s -> 28s`**: Bật `h_traf_a -> h_app` (50M) → Tổng cầu WAN **~70 Mbps**.
-- **`28s -> 65s`**: Bật thêm `h_traf_b -> h_fileser` (45M) → Tổng cầu WAN **~115 Mbps**.
-- **`65s -> 105s`**: Dừng 2 luồng burst, quay lại 2 luồng nền **~20 Mbps** trong 40s.
-- **`105s -> 106s`**: Xung 1 giây: `h_traf_a -> h_app` (50M) + `h_traf_b -> h_fileser` (50M) + nền (20M) → Tổng **~120 Mbps**.
-- **`106s -> 120s`**: Quay lại 2 luồng nền **~20 Mbps** đến hết `120s`.
+- **`28s -> 45s`**: Bật thêm `h_traf_b -> h_fileser` (45M) → Tổng cầu WAN **~115 Mbps** (`WAN2` scale lên `150M` và xanh ở ~76.7%).
+- **`45s -> 75s`**: Bật thêm `h_a2 -> h_app` (20M) + `h_b2 -> h_fileser` (25M) → Tổng cầu WAN **~160 Mbps** (`WAN2 150M` nghẽn lại → bẻ `50M` sang `WAN1 20M` → `WAN1` nghẽn → scale tiếp `WAN1` lên `100M`).
+- **`75s -> 115s`**: Tắt 3 luồng (`50M, 20M, 25M`), chỉ giữ `45M + nền 20M` = **~65 Mbps** trên `WAN2`; `WAN1` về `0M` → `RESTORE` về `WAN2` (~76s) → đủ 30s giữ tải thấp (`t ≈ 106s`): **`SCALE_DOWN` riêng `WAN1` (`100M -> 20M`)**, còn `WAN2` vẫn giữ `150M`.
+- **`115s -> 165s`**: Tắt nốt `45M`, còn nền **~20 Mbps** (`< 30M`) → đủ 30s (`t ≈ 146s-150s`): **`SCALE_DOWN` tiếp `WAN2` (`150M -> 50M`)**, giữ ổn định tới hết `165s`.
 
 ---
 

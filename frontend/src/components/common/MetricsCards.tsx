@@ -64,11 +64,16 @@ export function MetricsCards({ status, connectionState }: MetricsCardsProps) {
 
   const scalingState = !isDisconnected ? status.scaling_state : undefined;
   const isScaled = Boolean(scalingState?.is_scaled);
+  const scaledList = scalingState?.scaled_paths ?? [];
   const scalingStatusLabel = isScaled
-    ? `Scaled #${scalingState?.scaled_path_id}: ${scalingState?.baseline_capacity_mbps ?? '?'} -> ${scalingState?.effective_capacity_mbps ?? '?'} Mbps` +
-      (scalingState && scalingState.scale_down_elapsed_sec > 0
-        ? ` (Hold ${scalingState.scale_down_elapsed_sec.toFixed(1)}/${scalingState.scale_down_hold_sec.toFixed(0)}s)`
-        : '')
+    ? scaledList.length > 1
+      ? `Scaled ${scaledList
+          .map((sp) => `#${sp.path_id}: ${sp.baseline_capacity_mbps}->${sp.effective_capacity_mbps}M`)
+          .join(', ')}`
+      : `Scaled #${scalingState?.scaled_path_id}: ${scalingState?.baseline_capacity_mbps ?? '?'} -> ${scalingState?.effective_capacity_mbps ?? '?'} Mbps` +
+        (scalingState && scalingState.scale_down_elapsed_sec > 0
+          ? ` (Hold ${scalingState.scale_down_elapsed_sec.toFixed(1)}/${scalingState.scale_down_hold_sec.toFixed(0)}s)`
+          : '')
     : null;
 
   return (
