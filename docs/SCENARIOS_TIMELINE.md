@@ -78,18 +78,16 @@
 
 ---
 
-## Kịch bản 5: `scenario_5_ai_rerouting_benchmark` (Tổng: 210s)
+## Kịch bản 5: `scenario_5_ai_rerouting_benchmark` (Tổng: 170s)
 
 | Giây | Loại / Nguồn | Đích / Đối tượng | Giao thức : Port | Lưu lượng / Hành động |
 | :--- | :--- | :--- | :--- | :--- |
-| `0s -> 210s` | `h_a1` (Employee A1) | `h_web1` (`10.0.4.11`) | TCP : 5201 | **12.0 Mbps** (`±1.5`) |
-| `0s -> 210s` | `h_b1` (Employee B1) | `h_erp` (`10.0.4.22`) | TCP : 5201 | **8.0 Mbps** (`±1.0`) |
+| `0s -> 170s` | `h_a1` (Employee A1) | `h_web1` (`10.0.4.11`) | TCP : 5201 | **12.0 Mbps** (`±1.5`) |
+| `0s -> 170s` | `h_b1` (Employee B1) | `h_erp` (`10.0.4.22`) | TCP : 5201 | **8.0 Mbps** (`±1.0`) |
 | `25s -> 65s` | `h_a2` (Employee A2) | `h_app` (`10.0.4.13`) | UDP : 5201 | **15.0 Mbps** |
 | `32s -> 65s` | `h_traf_a` (TrafGen A) | `h_fileser` (`10.0.4.23`) | UDP : 5201 | **30.0 Mbps** |
 | `95s -> 130s` | `h_traf_a` (TrafGen A) | `h_app` (`10.0.4.13`) | UDP : 5202 | **50.0 Mbps** |
 | `98s -> 130s` | `h_traf_b` (TrafGen B) | `h_fileser` (`10.0.4.23`) | UDP : 5202 | **45.0 Mbps** |
-| `t = 170s` | Sự kiện đứt link | `s12 <-> s16` (`Edge SW A` ↔ `WAN2`) | — | **DOWN** |
-| `t = 195s` | Sự kiện nối link | `s12 <-> s16` (`Edge SW A` ↔ `WAN2`) | — | **UP** |
 
 **Tóm tắt theo mốc giây:**
 - **`0s -> 25s`**: 2 luồng nền `h_a1 -> h_web1` (12M) + `h_b1 -> h_erp` (8M) → Tổng WAN **~20 Mbps**.
@@ -98,7 +96,4 @@
 - **`65s -> 95s`**: Dừng 2 burst đợt 1, quay lại nền **~20 Mbps**.
 - **`95s -> 98s`**: Bật `h_traf_a -> h_app` (50M) → Tổng cầu WAN **~70 Mbps**.
 - **`98s -> 130s`**: Bật thêm `h_traf_b -> h_fileser` (45M) → Tổng cầu WAN **~115 Mbps**.
-- **`130s -> 170s`**: Dừng 2 burst đợt 2, quay lại nền **~20 Mbps** trong 40s.
-- **`t = 170s`**: Ngắt link `s12 <-> s16` (`DOWN`). Lưu lượng nền ~20M vẫn chạy.
-- **`t = 195s`**: Khôi phục link `s12 <-> s16` (`UP`).
-- **`195s -> 210s`**: Lưu lượng nền ~20 Mbps chạy nốt đến hết `210s`.
+- **`130s -> 170s`**: Dừng 2 burst đợt 2, quay lại nền **~20 Mbps** trong 40s đến hết `170s`.

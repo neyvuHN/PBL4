@@ -1,19 +1,18 @@
 # ==============================================================================
 # PBL4 SDN-AI Orchestrator - Scenario 5: Master AI Rerouting & Benchmark Suite
-# Kịch bản tổng hợp liên hoàn 210 giây phục vụ đối chứng cả 4 chế độ trên 1 lần chạy:
+# Kịch bản tổng hợp liên hoàn 170 giây phục vụ đối chứng cả 4 chế độ trên 1 lần chạy:
 #   - [0s - 25s]:   Tải nền Warm-up (~20 Mbps) & AI tích lũy mẫu Telemetry
 #   - [25s - 65s]:  Đợt 1 - Cao điểm tăng 2 nấc (35M -> 65M) -> So sánh Case 0 / 1 / 2
 #   - [65s - 95s]:  Hạ tải & RESTORE về WAN2 (vượt cooldown 15s + hysteresis)
 #   - [95s - 130s]: Đợt 2 - Siêu cao điểm 115 Mbps -> Case 3 SCALE_UP lên 120M
 #   - [130s - 170s]: Hạ tải 40s (> 30s hold) -> Case 3 tự động SCALE_DOWN về 50M
-#   - [170s - 210s]: Đợt 3 - Đứt cáp s12-s16 ở t=170s & khôi phục ở t=195s (Failover)
 # ==============================================================================
 
 version: "1.0"
 scenario_name: "scenario_5_ai_rerouting_benchmark"
-description: "Kịch bản tổng hợp liên hoàn 210s đối chứng 4 chế độ (Steer, Restore, Scale Up/Down, Failover)"
+description: "Kịch bản tổng hợp liên hoàn 170s đối chứng 4 chế độ (Steer, Restore, Scale Up/Down)"
 seed: 42
-total_duration_sec: 210
+total_duration_sec: 170
 
 # 1. Khởi tạo toàn bộ cổng nhận trên máy chủ đích
 servers:
@@ -26,7 +25,7 @@ servers:
   - host: "h_fileser"
     ports: [5201, 5202]
 
-# 2. Tải nền doanh nghiệp duy trì liên tục suốt 210 giây (~20 Mbps TCP)
+# 2. Tải nền doanh nghiệp duy trì liên tục suốt 170 giây (~20 Mbps TCP)
 normal_workload:
   enabled: true
   flows:
@@ -99,20 +98,3 @@ events:
     duration_sec: 32            # Kéo dài từ t=98s đến t=130s
 
   # [130s - 170s]: Hạ nhiệt 40s (> scale_down_hold_sec=30s) -> Case 3 tự SCALE_DOWN về 50 Mbps
-
-  # ----------------------------------------------------------------------------
-  # GIAI ĐOẠN 6 (170s - 210s): SỰ CỐ ĐỨT CÁP TUYẾN CHÍNH (Failover bypass cooldown)
-  # ----------------------------------------------------------------------------
-  - time_sec: 170
-    type: "link_event"
-    action: "down"
-    node1: "s12"
-    node2: "s16"
-    description: "Đợt 3: Đứt cáp quang tuyến chính Edge SW A (s12) <-> WAN2 (s16)"
-
-  - time_sec: 195
-    type: "link_event"
-    action: "up"
-    node1: "s12"
-    node2: "s16"
-    description: "Đợt 3: Khôi phục cáp s12-s16, lưu lượng trở lại tuyến chính an toàn"
