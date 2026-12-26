@@ -1,0 +1,104 @@
+/home/pbl4/PBL4/.venv/lib/python3.10/site-packages/ryu/lib/hub.py:30: EventletDeprecationWarning: 
+Eventlet is deprecated. It is currently being maintained in bugfix mode, and
+we strongly recommend against using it for new projects.
+
+If you are already using Eventlet, we recommend migrating to a different
+framework.  For more detail see
+https://eventlet.readthedocs.io/en/latest/asyncio/migration.html
+
+  import eventlet
+1 RLock(s) were not greened, to fix this error make sure you run eventlet.monkey_patch() before importing any other modules.
+loading app controller/ryu_app.py
+loading app ryu.app.ofctl_rest
+loading app ryu.app.rest_topology
+loading app ryu.controller.ofp_handler
+loading app ryu.topology.switches
+loading app ryu.controller.ofp_handler
+creating context wsgi
+instantiating app None of DPSet
+creating context dpset
+instantiating app controller/ryu_app.py of AutonomousSdnController
+[Ryu SDN Controller] Khởi tạo Bộ Điều Khiển SDN Tự Trị (Strict Zero-Flood Mode & Multi-Switch Routing)...
+[Ryu SDN Controller] ✅ Tải THÀNH CÔNG cấu hình mạng từ: /home/pbl4/PBL4/backend_ai/config/topology_metadata.json
+[Ryu SDN Controller] -> Đã nạp 41 host (ARP Proxy & Host Locations)
+[Ryu SDN Controller] -> Reference Bandwidth tự động phát hiện: 1000.0 Mbps
+[Ryu SDN Controller] -> Đã nạp 29 links vật lý hai chiều (Dijkstra Weighted Graph)
+instantiating app ryu.app.ofctl_rest of RestStatsApi
+instantiating app ryu.app.rest_topology of TopologyAPI
+instantiating app ryu.controller.ofp_handler of OFPHandler
+instantiating app ryu.topology.switches of Switches
+[Active Probe] Luồng giám sát chủ động RTT & Loss đã khởi chạy (Chu kỳ: 3s)...
+[Telemetry Monitor] Luồng giám sát Port Throughput Control Plane đã khởi chạy (Chu kỳ: 0.5s)...
+(452946) wsgi starting up on http://0.0.0.0:8080
+(452946) accepted ('127.0.0.1', 58326)
+[SDN Controller] Switch dpid=6 (norm=6) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=1 (norm=1) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=7 (norm=7) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=10 (norm=10) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=8 (norm=8) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=3 (norm=3) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=15 (norm=15) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=13 (norm=13) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=14 (norm=14) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=4 (norm=4) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=2 (norm=2) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=11 (norm=11) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=5 (norm=5) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=12 (norm=12) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=17 (norm=17) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=9 (norm=9) đã gia nhập mạng thành công.
+[SDN Controller] Switch dpid=16 (norm=16) đã gia nhập mạng thành công.
+(452946) accepted ('127.0.0.1', 46312)
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000439
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000344
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000385
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000309
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000475
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000397
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000447
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.002272
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000417
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000815
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000445
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000412
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000795
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000412
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000408
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000707
+127.0.0.1 - - [26/Dec/2026 16:28:45] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000393
+(452946) accepted ('127.0.0.1', 46324)
+(452946) accepted ('127.0.0.1', 46338)
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000472
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.001397
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.001211
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000861
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000440
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000595
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000896
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.001001
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000500
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000500
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000576
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000479
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:05:10 -> 00:00:00:00:04:11 qua đường đi [11, 12, 16, 7, 9]
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000752
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000769
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:05:10 -> 00:00:00:00:04:11 qua đường đi [11, 12, 16, 7, 9]
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000590
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:06:10 -> 00:00:00:00:04:22 qua đường đi [13, 14, 16, 7, 10]
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000988
+127.0.0.1 - - [26/Dec/2026 16:34:11] "POST /stats/flowentry/delete HTTP/1.1" 200 139 0.000913
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:04:11 -> 00:00:00:00:05:10 qua đường đi [9, 7, 16, 12, 11]
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:04:22 -> 00:00:00:00:06:10 qua đường đi [10, 7, 16, 14, 13]
+(452946) accepted ('127.0.0.1', 36608)
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:05:20 -> 00:00:00:00:04:13 qua đường đi [11, 12, 16, 7, 9]
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:04:13 -> 00:00:00:00:05:20 qua đường đi [9, 7, 16, 12, 11]
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:05:30 -> 00:00:00:00:04:23 qua đường đi [11, 12, 16, 7, 10]
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:04:23 -> 00:00:00:00:05:30 qua đường đi [10, 7, 16, 12, 11]
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:05:30 -> 00:00:00:00:04:13 qua đường đi [11, 12, 16, 7, 9]
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:04:13 -> 00:00:00:00:05:30 qua đường đi [9, 7, 16, 12, 11]
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:06:30 -> 00:00:00:00:04:23 qua đường đi [13, 14, 16, 7, 10]
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:04:23 -> 00:00:00:00:06:30 qua đường đi [10, 7, 16, 14, 13]
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:06:20 -> 00:00:00:00:04:23 qua đường đi [13, 14, 16, 7, 10]
+[SDN Controller] Đã thiết lập thành công tuyến SDN: 00:00:00:00:04:23 -> 00:00:00:00:06:20 qua đường đi [10, 7, 16, 14, 13]
+(452946) accepted ('127.0.0.1', 43704)
