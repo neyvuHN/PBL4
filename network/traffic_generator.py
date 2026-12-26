@@ -15,6 +15,8 @@ Module sinh lệnh và điều phối các luồng lưu lượng mạng iPerf3/S
 
 import logging
 import os
+from pathlib import Path
+import re
 import sys
 import time
 import random
@@ -58,6 +60,7 @@ class FlowRecord:
     start_time: float = 0.0
     process_handle: Any = None
     is_server: bool = False
+    log_path: Optional[str] = None
 
 
 class TrafficGenerator:
@@ -73,13 +76,17 @@ class TrafficGenerator:
         self,
         seed: Optional[int] = None,
         dry_run: bool = False,
-        min_rate_mbps: float = DEFAULT_MIN_RATE_MBPS
+        min_rate_mbps: float = DEFAULT_MIN_RATE_MBPS,
+        log_dir: Optional[str] = None,
     ):
         self.dry_run = dry_run
         self.active_flows: List[FlowRecord] = []
         self.active_servers: List[FlowRecord] = []
         self.seed = seed
         self.min_rate_mbps = float(min_rate_mbps)
+        self.log_dir = str(log_dir).strip() if log_dir else None
+        self._open_log_files: List[Any] = []
+        self._log_seq: int = 0
         if seed is not None:
             self.set_seed(seed)
 
@@ -197,15 +204,28 @@ class TrafficGenerator:
             duration_sec=duration_sec
         )
         proc = None
+        resolved_log_path: Optional[str] = None
+        effective_name = flow_name or f"flow_{src_name}_{dst_ip}:{port}_{protocol}"
 
         if not self.dry_run and net is not None:
             host = net.get(src_name) if isinstance(src_name_or_obj, str) else src_name_or_obj
             if host is None:
                 raise ValueError(f"[LỖI] Không tìm thấy host '{src_name}' trong Mininet topology!")
-            proc = host.popen(cmd, shell=True)
+            if self.log_dir:
+                log_root = Path(self.log_dir)
+                log_root.mkdir(parents=True, exist_ok=True)
+                self._log_seq += 1
+                safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", effective_name).strip("._") or f"flow_{self._log_seq}"
+                log_file_path = log_root / f"{self._log_seq:03d}_{safe_stem}.log"
+                log_fh = open(log_file_path, "w", encoding="utf-8")
+                self._open_log_files.append(log_fh)
+                resolved_log_path = str(log_file_path)
+                proc = host.popen(cmd, shell=True, stdout=log_fh, stderr=subprocess.STDOUT)
+            else:
+                proc = host.popen(cmd, shell=True)
 
         record = FlowRecord(
-            name=flow_name or f"flow_{src_name}_{dst_ip}:{port}_{protocol}",
+            name=effective_name,
             src=src_name,
             dst_ip=dst_ip,
             port=port,
@@ -214,7 +234,8 @@ class TrafficGenerator:
             duration_sec=duration_sec,
             start_time=time.time(),
             process_handle=proc,
-            is_server=False
+            is_server=False,
+            log_path=resolved_log_path,
         )
         self.active_flows.append(record)
         return record
@@ -261,5 +282,15 @@ class TrafficGenerator:
                         exc_info=True
                     )
 
+        for log_fh in self._open_log_files:
+            try:
+                log_fh.flush()
+                log_fh.close()
+            except Exception as e:
+                logger.error(
+                    f"[Traffic Generator Cleanup Error] Lỗi khi đóng file log iperf3: {e}",
+                    exc_info=True
+                )
+        self._open_log_files.clear()
         self.active_flows.clear()
         self.active_servers.clear()

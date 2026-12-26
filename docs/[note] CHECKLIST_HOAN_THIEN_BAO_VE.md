@@ -13,11 +13,54 @@
     3. `AUTO_AI_STEER` (Case 2 — Proactive AI-SDN Steering theo GRU `T+2s`)
     4. `AUTO_AI_SCALE` / `AUTO_AI` (Case 3 — Proactive AI Steering + Dynamic Bandwidth Scaling)
   - **Bổ sung hoặc chạy thêm 1 kịch bản tải tăng dốc theo dạng ramp** (tăng dần đều thay vì chỉ step-burst tức thời) để chứng minh rõ lợi thế dự báo sớm `T+2s` của mô hình GRU trước khi đường tải thực tế chạm ngưỡng nghẽn so với Reactive (`Case 1`).
-  - Dùng nút **Export CSV** trên biểu đồ `TrafficChart` ở Web NOC để xuất dữ liệu thật cho từng Case, tổng hợp thành bảng và biểu đồ so sánh đưa vào báo cáo/slide:
+  - Dùng nút **Export CSV** trên biểu đồ `TrafficChart` ở Web NOC (hoặc bật công tắc `RECORD_RUN=case0`..`case3` khi chạy `make ryu` / `make backend` / `make topo` để tự động lưu `telemetry.csv`, `backend.log`, `ryu.log`, và `iperf/` dưới `logs/experiments/<ten_phien>/`) để tổng hợp thành bảng và biểu đồ so sánh đưa vào báo cáo/slide:
     - Thời gian mạng bị nghẽn (`>= 85%` utilization)
     - Tỷ lệ mất gói (`Packet Loss %`) & Độ trễ (`RTT` trung bình / P95)
     - Thời điểm/độ trễ phản ứng bẻ tuyến & số lần chuyển tuyến (kiểm tra route-flapping)
     - Chi phí mở rộng băng thông ước tính (`VNĐ/Mbps` khi kích hoạt `SCALE_UP` ở Case 3)
+
+### 1.1. Cách chạy ghi log/CSV tự động theo từng Case (`RECORD_RUN`)
+
+- **Chạy thường (TẮT ghi file, 0 overhead):** chạy `make ryu`, `make backend`, `make topo`, `make frontend` như bình thường.
+- **Chạy đo thực nghiệm (BẬT ghi file cho từng lượt — đặt tên `RECORD_RUN` riêng để không ghi đè):**
+  ```bash
+  # Terminal 1 (Ryu Controller)
+  make ryu RECORD_RUN=case3_seed42
+
+  # Terminal 2 (Backend AI)
+  make backend RECORD_RUN=case3_seed42
+
+  # Terminal 3 (Mininet + Scaling Agent + iPerf3 logs)
+  make topo RECORD_RUN=case3_seed42
+
+  # Terminal 4 (Web NOC Dashboard)
+  make frontend
+  ```
+  *(Thực hiện tương tự cho `case0_seed42`, `case1_seed42`, `case2_seed42`, `case3_seed42`; và nếu chạy thêm kịch bản tải tăng dốc ramp thì dùng `case1_ramp`, `case2_ramp`.)*
+- **Dữ liệu tự động gom vào `logs/experiments/<RECORD_RUN>/`:**
+  - `telemetry.csv`: toàn bộ chuỗi `0.5s` gồm `current_bandwidth_mbps`, `predicted_bandwidth_mbps`, `surge_threshold_mbps`, `active_path_capacity_mbps`, `latency_ms`, `packet_loss_pct`, `mode`, `active_path_id`, `routing_state`, `is_scaled`, `effective_capacity_mbps`, `last_scaling_action`, `last_scaling_reason`.
+  - `backend.log`: toàn bộ log xử lý của Backend AI / Policy / Scaling.
+  - `ryu.log`: toàn bộ log OpenFlow / Active Probing / FlowMod của Ryu Controller.
+  - `iperf/*.log`: output chi tiết từng luồng `iperf3` client (Transfer, Bitrate, Jitter, Lost/Total Datagrams, Retransmits).
+
+### 1.2. Mục tiêu chứng minh & Cách tổng hợp số liệu lên Slide/Báo cáo
+
+- **4 luận điểm cần chứng minh (trên cùng đề bài `scenario_5_ai_rerouting_benchmark.yaml`, `seed=42`):**
+  1. **Case 0 (`BASELINE_0`) vs Case 1 (`BASELINE_1`):** Chứng minh SDN động giải quyết nghẽn — cùng tải đầu vào, OSPF tĩnh nghẽn kéo dài với loss/RTT cao, còn SDN động tự bẻ tuyến khi chạm ngưỡng.
+  2. **Case 1 (`BASELINE_1`) vs Case 2 (`AUTO_AI_STEER`):** Chứng minh AI GRU `T+2s` (rõ nhất trên kịch bản tải tăng dốc ramp) giúp chuyển sang `STEERED` **sớm hơn** trước khi `current_bandwidth_mbps` vượt `surge_threshold_mbps`, giảm/triệt tiêu thời gian nghẽn.
+  3. **Case 2 (`AUTO_AI_STEER`) vs Case 3 (`AUTO_AI_SCALE`):** Chứng minh ở Đợt 1 (`~65 Mbps`) Case 3 vẫn chỉ bẻ tuyến (chi phí scale = `0`), còn ở Đợt 2 (`~115 Mbps` > tổng năng lực WAN) khi bẻ tuyến bất lực thì Case 3 tự `SCALE_UP` tuyến rẻ nhất (biên `20%`) để hết nghẽn rồi `SCALE_DOWN` sau `30s` hạ nhiệt.
+  4. **Tính ổn định & trung thực:** Ít đổi tuyến (không route-flapping) và số liệu switch (`telemetry.csv`) khớp với đầu cuối (`iperf/*.log`).
+
+- **Bảng chỉ số cần rút từ `telemetry.csv` và `iperf/*.log`:**
+  - **Tổng thời gian nghẽn (giây):** Số dòng trong `telemetry.csv` có `current_bandwidth_mbps >= surge_threshold_mbps` (khi `surge_threshold_mbps > 0`) $\times 0.5\text{s}$.
+  - **Thời điểm phản ứng (giây):** So sánh `epoch_sec` lúc `routing_state` đổi sang `STEERED` (hoặc `last_scaling_action == SCALE_UP`) với mốc tải thực tế chạm ngưỡng.
+  - **Độ trễ RTT trung bình & P95 (ms):** Tính `mean` và `P95` trên cột `latency_ms` (bỏ dòng rỗng lúc `IDLE`).
+  - **Tỷ lệ mất gói (`Packet Loss %`):** Lấy `packet_loss_pct` trong `telemetry.csv` **kèm** tổng kết `Lost/Total Datagrams (%)` ở cuối các file `iperf/*.log`.
+  - **Số lần đổi tuyến & Chi phí Scale:** Đếm số lần chuyển `active_path_id` (trừ chuyển tiếp từ `IDLE`); và tính thời lượng `is_scaled == True` $\times$ `(effective_capacity_mbps - baseline_capacity_mbps)` $\times$ đơn giá `VNĐ/Mbps`.
+
+- **Cách trình bày khi bảo vệ (5–10 phút):**
+  - **Slide / Báo cáo:** Trình bày 1 biểu đồ đường theo thời gian so sánh 4 Case + 1 bảng/biểu đồ cột tổng hợp 5 chỉ số trên.
+  - **Demo Live:** Chạy trực tiếp 1 lượt `Case 3` (hoặc đoạn cao điểm) để hội đồng thấy luồng thật, đồ thị WebSocket `0.5s`, bản đồ `@xyflow/react`, `SCALE_UP` nâng ngưỡng, rồi đối chiếu ngay file `telemetry.csv` & `iperf/*.log` sinh ra với bảng tổng kết trên slide.
 
 ---
 

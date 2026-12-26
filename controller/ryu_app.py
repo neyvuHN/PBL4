@@ -188,6 +188,11 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         self.original_link_costs = dict(self.link_costs)
         self.original_link_capacities = dict(self.link_capacities)
         self.original_link_delays = dict(self.link_delays)
+        # Tập cổng liên kết giữa các switch (Topology-Agnostic, Principle XI):
+        # Dùng để chặn PacketIn từ switch trung chuyển ghi đè nhầm vị trí host biên.
+        self.inter_switch_ports = {
+            (u, int(port)) for (u, _v), port in self.original_links.items()
+        }
 
         # Lịch sử các sự kiện PORT_STATUS (phục vụ giám sát, audit và REST API)
         self.port_events_log = []
@@ -1009,8 +1014,15 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
             src = eth.src
             dpid = _normalize_dpid(datapath.id)
 
-            # Học và cập nhật vị trí host linh hoạt (hỗ trợ cả host mới xuất hiện lẫn host đổi cổng / Roaming)
-            self.host_locations[src] = (dpid, in_port)
+            # Chỉ học/cập nhật vị trí host khi gói tin đi vào từ cổng truy cập biên (không phải cổng liên kết giữa các switch).
+            # Tránh lỗi PacketIn tại switch trung chuyển (sau khi xóa flow) ghi đè nhầm host_locations sang switch giữa đường.
+            inter_switch_ports = getattr(self, "inter_switch_ports", None)
+            if inter_switch_ports is None:
+                inter_switch_ports = {
+                    (u, int(p)) for (u, _v), p in getattr(self, "original_links", {}).items()
+                }
+            if (dpid, int(in_port)) not in inter_switch_ports:
+                self.host_locations[src] = (dpid, in_port)
 
             # XỬ LÝ GÓI ARP (SDN ARP PROXY)
             arp_pkt = pkt.get_protocol(arp.arp)
@@ -1069,15 +1081,15 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
                     dst_dpid=target_dpid, dst_port=target_port
                 )
 
-                # Packet-out gói tin đầu tiên tại switch nguồn (nơi phát sinh PacketIn)
-                # Đẩy gói đi tuần tự dọc tuyến đường qua flow entries vừa cài đặt, triệt tiêu race condition làm rơi gói
+                # Packet-out gói tin đầu tiên tại đúng switch `dpid` (nơi phát sinh PacketIn)
+                # Đẩy gói đi tiếp dọc tuyến đường tới `target_dpid`, triệt tiêu race condition làm rơi hoặc lặp gói
                 out_port = None
-                if src_dpid == target_dpid:
+                if dpid == target_dpid:
                     out_port = target_port
                 else:
-                    path = self.find_path(src_dpid, target_dpid)
-                    if path and len(path) > 1:
-                        out_port = self.links.get((src_dpid, path[1]))
+                    pkt_path = self.find_path(dpid, target_dpid)
+                    if pkt_path and len(pkt_path) > 1:
+                        out_port = self.links.get((dpid, pkt_path[1]))
 
                 if out_port is not None and datapath:
                     actions = []

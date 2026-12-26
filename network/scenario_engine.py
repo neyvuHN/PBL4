@@ -26,6 +26,7 @@ import argparse
 from typing import Optional, Dict, Any, List
 from backend_ai.services.topology_service import topology_service
 import yaml
+from network.config import resolve_experiment_run_dir
 from network.traffic_generator import TrafficGenerator, FlowRecord
 
 logger = logging.getLogger(__name__)
@@ -53,7 +54,8 @@ class ScenarioEngine:
         scenario_path: str,
         seed: Optional[int] = None,
         dry_run: bool = False,
-        time_scale: float = 1.0
+        time_scale: float = 1.0,
+        log_dir: Optional[str] = None,
     ):
         self.scenario_path = os.path.abspath(scenario_path)
         self.dry_run = dry_run
@@ -64,6 +66,13 @@ class ScenarioEngine:
         self._cleanup_lock = threading.Lock()
         self.modified_links: List[tuple] = []  # Lưu các liên kết bị ngắt để khôi phục khi cleanup
         self.workload_thread: Optional[threading.Thread] = None
+
+        resolved_log_dir = str(log_dir).strip() if log_dir else None
+        if not resolved_log_dir:
+            run_dir = resolve_experiment_run_dir()
+            if run_dir is not None:
+                resolved_log_dir = str(run_dir / "iperf")
+        self.log_dir = resolved_log_dir
         
         # 1. Đọc và phân tích file YAML
         self.config = self.load_scenario(self.scenario_path)
@@ -78,7 +87,7 @@ class ScenarioEngine:
             logger.error(err_msg)
             raise KeyError(err_msg)
         self.seed = int(effective_seed)
-        self.traffic_gen = TrafficGenerator(seed=self.seed, dry_run=self.dry_run)
+        self.traffic_gen = TrafficGenerator(seed=self.seed, dry_run=self.dry_run, log_dir=self.log_dir)
         
         # 3. Trích xuất các phân đoạn cấu hình (Fail-Fast khi thiếu total_duration_sec theo Principle VIII & X)
         self.name = self.config.get("scenario_name", "unnamed_scenario")
@@ -411,6 +420,8 @@ class ScenarioEngine:
         print(f"Random Seed     : {self.seed} (Cố định để tái lập thí nghiệm)")
         print(f"Tổng thời lượng : {self.total_duration} giây")
         print(f"Chế độ thực thi : {'DRY-RUN (Mô phỏng/Kiểm thử)' if self.dry_run else 'LIVE MININET'}")
+        if self.log_dir:
+            print(f"Ghi log iPerf3  : {self.log_dir}")
         if self.time_scale != 1.0:
             print(f"Tốc độ thời gian: x{1.0 / self.time_scale:.1f} (Tua nhanh)")
         print("=" * 80)
@@ -543,6 +554,12 @@ def main():
         default=1.0,
         help="Tỷ lệ thời gian (ví dụ: 0.1 để tua nhanh gấp 10 lần trong dry-run test)"
     )
+    parser.add_argument(
+        "--log-dir",
+        type=str,
+        default=None,
+        help="Thư mục lưu output iPerf3 từng flow (hoặc đặt biến môi trường RECORD_RUN)"
+    )
 
     args = parser.parse_args()
 
@@ -555,7 +572,8 @@ def main():
         scenario_path=scenario_path,
         seed=args.seed,
         dry_run=args.dry_run,
-        time_scale=args.time_scale
+        time_scale=args.time_scale,
+        log_dir=args.log_dir,
     )
     engine.run()
 

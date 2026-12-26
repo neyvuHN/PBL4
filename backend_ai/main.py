@@ -16,6 +16,7 @@ from backend_ai.api.routes import router as telemetry_router, ryu_polling_loop
 from backend_ai.api.websocket import router as ws_router
 from backend_ai.services.topology_service import topology_service
 from backend_ai.services.telemetry_service import telemetry_service
+from backend_ai.services.experiment_recorder import experiment_recorder
 from backend_ai.ai.predictor import predictor_instance
 from backend_ai.decision.policy import policy_engine
 from backend_ai.utils.topology_validator import validate_topology_metadata
@@ -153,6 +154,9 @@ async def lifespan(app: FastAPI):
     app.state.policy_engine = policy_engine
     app.state.predictor_instance = predictor_instance
 
+    # Khởi tạo ghi log/CSV thực nghiệm nếu RECORD_RUN được bật (mặc định tắt)
+    experiment_recorder.start()
+
     # Tái thiết lập Policy Engine để đảm bảo nạp đúng metadata vừa được thẩm định (Principle IX.1 & X)
     policy_engine.reload()
 
@@ -178,6 +182,7 @@ async def lifespan(app: FastAPI):
         )
     finally:
         await telemetry_service.stop()
+        experiment_recorder.stop()
 
 
 app = FastAPI(

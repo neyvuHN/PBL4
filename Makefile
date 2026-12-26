@@ -5,6 +5,17 @@
 
 PYTHON = python3
 RYU_APPS = ryu.app.ofctl_rest ryu.app.rest_topology
+RECORD_RUN ?=
+
+define RUN_RYU_WITH_OPT_LOG
+	@if [ -n "$(strip $(RECORD_RUN))" ]; then \
+		mkdir -p "logs/experiments/$(strip $(RECORD_RUN))"; \
+		echo ">>> [RECORD_RUN=$(strip $(RECORD_RUN))] Ghi log Ryu (lọc GET 200) vào logs/experiments/$(strip $(RECORD_RUN))/ryu.log"; \
+		bash -o pipefail -c '$(1) 2>&1 | awk "/\"GET \/(v1\.0|stats)\/[^\"]*\" 200 / { next } { print; fflush() }" | tee "logs/experiments/$(strip $(RECORD_RUN))/ryu.log"'; \
+	else \
+		$(1); \
+	fi
+endef
 
 help:
 	@echo "=================================================================="
@@ -31,6 +42,10 @@ help:
 	@echo "   make backend-manual: Khởi chạy FastAPI Backend Server (MANUAL - cho case-0/case-1)"
 	@echo "   make frontend     : Khởi chạy Next.js Web NOC Dashboard"
 	@echo "   make clean-all    : Dọn dẹp toàn bộ Mininet, Ryu, iPerf & giải phóng cổng"
+	@echo ""
+	@echo "4. Bật Tự Động Ghi CSV/Log Thực Nghiệm (Mặc định TẮT):"
+	@echo "   Thêm RECORD_RUN=<ten_phien> (vd: make backend RECORD_RUN=case3)"
+	@echo "   Output: logs/experiments/<ten_phien>/{telemetry.csv,backend.log,ryu.log,iperf/}"
 	@echo "=================================================================="
 
 # ==============================================================================
@@ -40,17 +55,17 @@ help:
 # TH0: Không điều phối (Baseline OSPF: dồn vào đường ngắn nhất, không bẻ tuyến khi nghẽn)
 case-0:
 	@echo ">>> [Trường hợp 0] Khởi chạy Baseline 0 (Static Dijkstra OSPF Cost)..."
-	uv run ryu-manager controller/baseline_controller.py $(RYU_APPS)
+	$(call RUN_RYU_WITH_OPT_LOG,uv run ryu-manager controller/baseline_controller.py $(RYU_APPS))
 
 # TH1: Điều phối phản ứng (Reactive SDN: phát hiện quá tải/đứt cáp và bẻ tuyến động)
 case-1:
 	@echo ">>> [Trường hợp 1] Khởi chạy Baseline 1 (Reactive SDN Least-Loaded Dynamic)..."
-	uv run ryu-manager controller/baseline_least_loaded_controller.py $(RYU_APPS)
+	$(call RUN_RYU_WITH_OPT_LOG,uv run ryu-manager controller/baseline_least_loaded_controller.py $(RYU_APPS))
 
 # TH2: Điều phối chủ động với AI (Proactive AI-SDN: dự báo trước đỉnh tải T+5s)
 case-2:
 	@echo ">>> [Trường hợp 2] Khởi chạy Điều phối chủ động với AI (Strategy Pattern)..."
-	uv run ryu-manager controller/ryu_app.py $(RYU_APPS)
+	$(call RUN_RYU_WITH_OPT_LOG,uv run ryu-manager controller/ryu_app.py $(RYU_APPS))
 
 # TH3: Mở rộng băng thông động (AI Bandwidth Scaling: nâng WAN2 lên 120M khi cả 3 WAN quá tải)
 case-3:
@@ -67,42 +82,42 @@ SEED_ARG = $(if $(strip $(SEED)),--seed $(strip $(SEED)),)
 
 # KB1: Tải nền bình thường (Normal Traffic Baseline)
 scenario-1:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_1_normal_traffic.yaml $(SEED_ARG)
+	sudo RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_1_normal_traffic.yaml $(SEED_ARG)
 
 # KB2: Giờ cao điểm đa luồng & tải chiều về Downstream (Peak Hours)
 scenario-2:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_2_peak_hours.yaml $(SEED_ARG)
+	sudo RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_2_peak_hours.yaml $(SEED_ARG)
 
 # KB3: Quá tải & nghẽn mạng WAN, xung Microburst (Network Congestion)
 scenario-3:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_3_network_congestion.yaml $(SEED_ARG)
+	sudo RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_3_network_congestion.yaml $(SEED_ARG)
 
 # KB4: Sự cố đứt cáp quang tuyến chính s12-s16 & phục hồi (Link Failure & Failover)
 scenario-4:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_4_link_failure.yaml $(SEED_ARG)
+	sudo RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_4_link_failure.yaml $(SEED_ARG)
 
 # KB5: Benchmark toàn diện 190s đối chứng cả 4 trường hợp (Golden Benchmark)
 scenario-5:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_5_ai_rerouting_benchmark.yaml $(SEED_ARG)
+	sudo RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_5_ai_rerouting_benchmark.yaml $(SEED_ARG)
 
 # ==============================================================================
 # 3. CÁC TIỆN ÍCH HỆ THỐNG VÀ DỌN DẸP
 # ==============================================================================
 
 ryu:
-	uv run ryu-manager --observe-links controller/ryu_app.py $(RYU_APPS)
+	$(call RUN_RYU_WITH_OPT_LOG,uv run ryu-manager --observe-links controller/ryu_app.py $(RYU_APPS))
 
 ryu-stp:
-	uv run ryu-manager controller/ryu_app.py ryu.app.simple_switch_stp_13 ryu.app.ofctl_rest
+	$(call RUN_RYU_WITH_OPT_LOG,uv run ryu-manager controller/ryu_app.py ryu.app.simple_switch_stp_13 ryu.app.ofctl_rest)
 
 topo:
-	sudo PYTHONPATH=. $(PYTHON) network/topo_v1.py
+	sudo RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py
 
 backend:
-	uv run $(PYTHON) -m backend_ai.main
+	RECORD_RUN="$(strip $(RECORD_RUN))" uv run $(PYTHON) -m backend_ai.main
 
 backend-manual:
-	BACKEND_MODE=MANUAL uv run $(PYTHON) -m backend_ai.main
+	RECORD_RUN="$(strip $(RECORD_RUN))" BACKEND_MODE=MANUAL uv run $(PYTHON) -m backend_ai.main
 
 frontend:
 	cd frontend && npm run dev

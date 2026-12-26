@@ -30,11 +30,12 @@ class ControllerMonitor:
     def __init__(self, ryu_base_url: str = "http://localhost:8080"):
         self.base_url = ryu_base_url
         self.session = requests.Session()
-        # Cấu hình HTTPAdapter có retry backoff và connection pool 32/32 (triệt tiêu tràn pool khi 16 workers quét switch)
-        retries = Retry(total=2, connect=0, backoff_factor=0.1, status_forcelist=[502, 503, 504])
+        # Tắt retry tự động ở polling đọc để tránh Retry Storm đè nghẽn WSGI đơn luồng của Ryu khi tải cao
+        retries = Retry(total=0, connect=0, read=0, redirect=0)
         adapter = HTTPAdapter(max_retries=retries, pool_connections=32, pool_maxsize=32)
         self.session.mount("http://", adapter)
         self.session.mount("https://", adapter)
+        self.ryu_request_timeout: float = 2.5
         self.prev_port_map: Dict[str, tuple] = {}  # key: "dpid_port", val: (rx_bytes, tx_bytes, time, ...)
         self.prev_loss_port_map: Dict[str, Tuple[int, int]] = {}  # key: "dpid_port", val: (packets, dropped)
         self.prev_byte_count = 0
@@ -51,11 +52,19 @@ class ControllerMonitor:
         self.last_top_flows: List[Dict[str, Any]] = []
         self.last_top_flows_fetch: float = 0.0
 
-        # Cache cho Topology Discovery
+        # Cache cho Topology Discovery & Active Probe Metrics
         self._topology_lock = threading.Lock()
+        self._topology_fetch_lock = threading.Lock()
         self.cached_topology: Dict[str, Any] | None = None
         self.last_topology_fetch: float = 0.0
         self.topology_cache_ttl: float = 0.8  # Cache ngắn hạn 0.8s tránh poll_once() và Frontend dội bom HTTP vào Ryu
+        self._probe_lock = threading.Lock()
+        self._probe_fetch_lock = threading.Lock()
+        self._cached_probe_metrics: Optional[Dict[str, Any]] = None
+        self._last_probe_fetch: float = 0.0
+        self.probe_cache_ttl: float = 0.4  # Cache ngắn hạn 0.4s tránh lặp HTTP 33KB trong cùng 1 chu kỳ poll_once()
+        self._top_flows_lock = threading.Lock()
+        self.top_flows_cache_ttl: float = 1.5  # Cache TTL cho fallback /stats/flow/* tránh dội bom Ryu WSGI mỗi 0.5s
 
         # Feature Detection & Circuit Breaker cho High-Level Telemetry API (/v1.0/telemetry/summary - Bước 7)
         self._has_summary_api: Optional[bool] = None  # None: Chưa kiểm tra | True: Hỗ trợ | False: Không hỗ trợ (Fallback)
@@ -90,7 +99,7 @@ class ControllerMonitor:
         """Lấy danh sách các Switch và Port từ endpoint /v1.0/topology/switches của ryu.app.rest_topology."""
         url = f"{self.base_url}/v1.0/topology/switches"
         try:
-            res = self.session.get(url, timeout=1.5)
+            res = self.session.get(url, timeout=self.ryu_request_timeout)
             if res.status_code == 200:
                 data = res.json()
                 if isinstance(data, list) and len(data) > 0:
@@ -101,7 +110,7 @@ class ControllerMonitor:
         # Fallback sang /stats/switches từ ofctl_rest nếu rest_topology chưa sẵn sàng
         url_stats = f"{self.base_url}/stats/switches"
         try:
-            res = self.session.get(url_stats, timeout=1.5)
+            res = self.session.get(url_stats, timeout=self.ryu_request_timeout)
             if res.status_code == 200:
                 data = res.json()
                 if isinstance(data, list) and len(data) > 0:
@@ -119,7 +128,7 @@ class ControllerMonitor:
         """Lấy danh sách liên kết giữa các Switch từ endpoint /v1.0/topology/links."""
         url = f"{self.base_url}/v1.0/topology/links"
         try:
-            res = self.session.get(url, timeout=1.5)
+            res = self.session.get(url, timeout=self.ryu_request_timeout)
             if res.status_code == 200:
                 data = res.json()
                 if isinstance(data, list):
@@ -134,7 +143,7 @@ class ControllerMonitor:
         # 1. Thử custom ARP cache từ AutonomousSdnController
         url_custom = f"{self.base_url}/v1.0/topology/custom_hosts"
         try:
-            res = self.session.get(url_custom, timeout=1.5)
+            res = self.session.get(url_custom, timeout=self.ryu_request_timeout)
             if res.status_code == 200:
                 data = res.json()
                 if isinstance(data, list) and len(data) > 0:
@@ -145,7 +154,7 @@ class ControllerMonitor:
         # 2. Thử endpoint chuẩn của ryu.app.rest_topology
         url_std = f"{self.base_url}/v1.0/topology/hosts"
         try:
-            res = self.session.get(url_std, timeout=1.5)
+            res = self.session.get(url_std, timeout=self.ryu_request_timeout)
             if res.status_code == 200:
                 data = res.json()
                 if isinstance(data, list):
@@ -159,168 +168,180 @@ class ControllerMonitor:
         return hosts
 
     def invalidate_topology_cache(self) -> None:
-        """Xóa TTL cache topology để lần đọc kế tiếp lấy ngay cấu trúc mới nhất từ Ryu."""
+        """Xóa TTL cache topology và probe để lần đọc kế tiếp lấy ngay cấu trúc/RTT mới nhất từ Ryu."""
         with self._topology_lock:
             self.last_topology_fetch = 0.0
+        with self._probe_lock:
+            self._last_probe_fetch = 0.0
 
     def get_raw_topology(self, force_refresh: bool = False) -> Dict[str, Any]:
         """
         Khám phá đồ thị mạng thô từ Ryu REST Topology API (/v1.0/topology/switches, /v1.0/topology/links).
-        Chạy song song switches/links/hosts và dùng cache TTL ngắn hạn (0.8s) khi không force_refresh
-        để giảm tải cho Ryu WSGI đơn luồng.
+        Chạy song song switches/links/hosts với Single-Flight Lock và cache TTL ngắn hạn (0.8s)
+        khi không force_refresh để chống Cache Stampede vào Ryu WSGI đơn luồng.
         """
         now = time.time()
         if not force_refresh:
             with self._topology_lock:
-                if (
-                    self.cached_topology is not None
-                    and self.cached_topology.get("is_live_connected")
-                    and not self.cached_topology.get("is_stale")
-                    and (now - self.last_topology_fetch) < self.topology_cache_ttl
-                ):
-                    return dict(self.cached_topology)
+                if self.cached_topology is not None:
+                    age = now - self.last_topology_fetch
+                    if self.cached_topology.get("is_live_connected") and not self.cached_topology.get("is_stale") and age < self.topology_cache_ttl:
+                        return dict(self.cached_topology)
+                    if self.cached_topology.get("is_stale") and age < 0.5:
+                        return dict(self.cached_topology)
 
-        with ThreadPoolExecutor(max_workers=3) as executor:
-            fut_sw = executor.submit(self.get_topology_switches)
-            fut_lk = executor.submit(self.get_topology_links)
-            fut_hs = executor.submit(self.get_topology_hosts)
-            raw_switches = fut_sw.result()
-            raw_links = fut_lk.result()
-            raw_hosts = fut_hs.result()
+        with self._topology_fetch_lock:
+            now = time.time()
+            if not force_refresh:
+                with self._topology_lock:
+                    if self.cached_topology is not None:
+                        age = now - self.last_topology_fetch
+                        if self.cached_topology.get("is_live_connected") and not self.cached_topology.get("is_stale") and age < self.topology_cache_ttl:
+                            return dict(self.cached_topology)
+                        if self.cached_topology.get("is_stale") and age < 0.5:
+                            return dict(self.cached_topology)
 
-        if raw_switches:
-            self.is_connected = True
-            normalized_switches = []
-            for sw in raw_switches:
-                hex_dpid, int_dpid, sw_name = self._parse_dpid(sw.get("dpid"))
-                ports = []
-                for p in sw.get("ports", []):
-                    p_no = self._parse_port(p.get("port_no"))
-                    if p_no > 0:
-                        ports.append({
-                            "port_no": p_no,
-                            "name": p.get("name", f"{sw_name}-eth{p_no}"),
-                            "hw_addr": p.get("hw_addr", "")
-                        })
-                normalized_switches.append({
-                    "dpid": hex_dpid,
-                    "dpid_int": int_dpid,
-                    "name": sw_name,
-                    "ports": ports
-                })
+            with ThreadPoolExecutor(max_workers=3) as executor:
+                fut_sw = executor.submit(self.get_topology_switches)
+                fut_lk = executor.submit(self.get_topology_links)
+                fut_hs = executor.submit(self.get_topology_hosts)
+                raw_switches = fut_sw.result()
+                raw_links = fut_lk.result()
+                raw_hosts = fut_hs.result()
 
-            # Tập hợp các cặp (src_int, dst_int) để kiểm tra tính đối xứng 2 chiều (Bidirectional Link Validation)
-            link_pairs = set()
-            for lk in raw_links:
-                s_d = self._parse_dpid(lk.get("src", {}).get("dpid"))[1]
-                d_d = self._parse_dpid(lk.get("dst", {}).get("dpid"))[1]
-                link_pairs.add((s_d, d_d))
+            if raw_switches:
+                self.is_connected = True
+                normalized_switches = []
+                for sw in raw_switches:
+                    hex_dpid, int_dpid, sw_name = self._parse_dpid(sw.get("dpid"))
+                    ports = []
+                    for p in sw.get("ports", []):
+                        p_no = self._parse_port(p.get("port_no"))
+                        if p_no > 0:
+                            ports.append({
+                                "port_no": p_no,
+                                "name": p.get("name", f"{sw_name}-eth{p_no}"),
+                                "hw_addr": p.get("hw_addr", "")
+                            })
+                    normalized_switches.append({
+                        "dpid": hex_dpid,
+                        "dpid_int": int_dpid,
+                        "name": sw_name,
+                        "ports": ports
+                    })
 
-            normalized_links = []
-            for lk in raw_links:
-                src_obj = lk.get("src", {})
-                dst_obj = lk.get("dst", {})
-                src_hex, src_int, src_name = self._parse_dpid(src_obj.get("dpid"))
-                dst_hex, dst_int, dst_name = self._parse_dpid(dst_obj.get("dpid"))
-                src_port = self._parse_port(src_obj.get("port_no"))
-                dst_port = self._parse_port(dst_obj.get("port_no"))
+                # Tập hợp các cặp (src_int, dst_int) để kiểm tra tính đối xứng 2 chiều (Bidirectional Link Validation)
+                link_pairs = set()
+                for lk in raw_links:
+                    s_d = self._parse_dpid(lk.get("src", {}).get("dpid"))[1]
+                    d_d = self._parse_dpid(lk.get("dst", {}).get("dpid"))[1]
+                    link_pairs.add((s_d, d_d))
 
-                u = min(src_int, dst_int)
-                v = max(src_int, dst_int)
-                link_id = f"link_s{src_int}_p{src_port}_s{dst_int}_p{dst_port}"
-                is_bidirectional = (dst_int, src_int) in link_pairs
+                normalized_links = []
+                for lk in raw_links:
+                    src_obj = lk.get("src", {})
+                    dst_obj = lk.get("dst", {})
+                    src_hex, src_int, src_name = self._parse_dpid(src_obj.get("dpid"))
+                    dst_hex, dst_int, dst_name = self._parse_dpid(dst_obj.get("dpid"))
+                    src_port = self._parse_port(src_obj.get("port_no"))
+                    dst_port = self._parse_port(dst_obj.get("port_no"))
 
-                normalized_links.append({
-                    "id": link_id,
-                    "pair_key": f"{u}-{v}",
-                    "source": src_name,
-                    "target": dst_name,
-                    "src_dpid": src_hex,
-                    "src_dpid_int": src_int,
-                    "src_port": src_port,
-                    "src_name": src_obj.get("name", f"{src_name}-eth{src_port}"),
-                    "dst_dpid": dst_hex,
-                    "dst_dpid_int": dst_int,
-                    "dst_port": dst_port,
-                    "dst_name": dst_obj.get("name", f"{dst_name}-eth{dst_port}"),
-                    "is_bidirectional": is_bidirectional,
-                    "discovery_status": "DISCOVERED"
-                })
+                    u = min(src_int, dst_int)
+                    v = max(src_int, dst_int)
+                    link_id = f"link_s{src_int}_p{src_port}_s{dst_int}_p{dst_port}"
+                    is_bidirectional = (dst_int, src_int) in link_pairs
 
-            normalized_hosts = []
-            seen_macs = set()
-            for h in raw_hosts:
-                mac = h.get("mac", "")
-                if mac and mac in seen_macs:
-                    continue
-                if mac:
-                    seen_macs.add(mac)
+                    normalized_links.append({
+                        "id": link_id,
+                        "pair_key": f"{u}-{v}",
+                        "source": src_name,
+                        "target": dst_name,
+                        "src_dpid": src_hex,
+                        "src_dpid_int": src_int,
+                        "src_port": src_port,
+                        "src_name": src_obj.get("name", f"{src_name}-eth{src_port}"),
+                        "dst_dpid": dst_hex,
+                        "dst_dpid_int": dst_int,
+                        "dst_port": dst_port,
+                        "dst_name": dst_obj.get("name", f"{dst_name}-eth{dst_port}"),
+                        "is_bidirectional": is_bidirectional,
+                        "discovery_status": "DISCOVERED"
+                    })
 
-                ipv4 = h.get("ipv4", [])
-                p_info = h.get("port", {})
-                dp_hex, dp_int, dp_name = self._parse_dpid(p_info.get("dpid"))
-                p_no = self._parse_port(p_info.get("port_no"))
+                normalized_hosts = []
+                seen_macs = set()
+                for h in raw_hosts:
+                    mac = h.get("mac", "")
+                    if mac and mac in seen_macs:
+                        continue
+                    if mac:
+                        seen_macs.add(mac)
 
-                normalized_hosts.append({
-                    "mac": mac,
-                    "ipv4": ipv4,
-                    "attached_switch": dp_name,
-                    "attached_dpid": dp_hex,
-                    "attached_dpid_int": dp_int,
-                    "attached_port": p_no
-                })
+                    ipv4 = h.get("ipv4", [])
+                    p_info = h.get("port", {})
+                    dp_hex, dp_int, dp_name = self._parse_dpid(p_info.get("dpid"))
+                    p_no = self._parse_port(p_info.get("port_no"))
 
-            topo_data = {
-                "timestamp": now,
-                "is_live_connected": True,
-                "is_stale": False,
-                "switches": normalized_switches,
-                "links": normalized_links,
-                "hosts": normalized_hosts,
-                "raw_switches_count": len(normalized_switches),
-                "raw_links_count": len(normalized_links),
-                "raw_hosts_count": len(normalized_hosts)
-            }
+                    normalized_hosts.append({
+                        "mac": mac,
+                        "ipv4": ipv4,
+                        "attached_switch": dp_name,
+                        "attached_dpid": dp_hex,
+                        "attached_dpid_int": dp_int,
+                        "attached_port": p_no
+                    })
+
+                topo_data = {
+                    "timestamp": now,
+                    "is_live_connected": True,
+                    "is_stale": False,
+                    "switches": normalized_switches,
+                    "links": normalized_links,
+                    "hosts": normalized_hosts,
+                    "raw_switches_count": len(normalized_switches),
+                    "raw_links_count": len(normalized_links),
+                    "raw_hosts_count": len(normalized_hosts)
+                }
+                with self._topology_lock:
+                    self.cached_topology = topo_data
+                    self.last_topology_fetch = now
+                return topo_data
+
+            # Khi Ryu Controller chưa kết nối hoặc đang quá tải/khởi động lại
+            self.is_connected = False
+            self.cached_switches.clear()
+            self.last_switches_fetch = 0.0
             with self._topology_lock:
-                self.cached_topology = topo_data
                 self.last_topology_fetch = now
-            return topo_data
+                if self.cached_topology:
+                    stale_topo = dict(self.cached_topology)
+                    stale_topo["is_live_connected"] = False
+                    stale_topo["is_stale"] = True
+                    stale_topo["timestamp"] = now
+                    self.cached_topology = stale_topo
+                    return stale_topo
 
-        # Khi Ryu Controller chưa kết nối hoặc đang khởi động lại
-        self.is_connected = False
-        self.cached_switches.clear()
-        self.last_switches_fetch = 0.0
-        with self._topology_lock:
-            self.last_topology_fetch = 0.0
-            if self.cached_topology:
-                stale_topo = dict(self.cached_topology)
-                stale_topo["is_live_connected"] = False
-                stale_topo["is_stale"] = True
-                stale_topo["timestamp"] = now
-                self.cached_topology = stale_topo
-                return stale_topo
-
-        logger.warning(
-            "[Telemetry Warning] Ryu Controller chưa kết nối và không có dữ liệu topology trong cache. "
-            "Trả về đồ thị rỗng theo Principle VIII, từ chối nạp topology giả lập."
-        )
-        return {
-            "timestamp": now,
-            "is_live_connected": False,
-            "is_stale": False,
-            "switches": [],
-            "links": [],
-            "hosts": [],
-            "raw_switches_count": 0,
-            "raw_links_count": 0,
-            "raw_hosts_count": 0,
-        }
+            logger.warning(
+                "[Telemetry Warning] Ryu Controller chưa kết nối và không có dữ liệu topology trong cache. "
+                "Trả về đồ thị rỗng theo Principle VIII, từ chối nạp topology giả lập."
+            )
+            return {
+                "timestamp": now,
+                "is_live_connected": False,
+                "is_stale": False,
+                "switches": [],
+                "links": [],
+                "hosts": [],
+                "raw_switches_count": 0,
+                "raw_links_count": 0,
+                "raw_hosts_count": 0,
+            }
 
     def get_port_events(self) -> List[Dict[str, Any]]:
         """Lấy danh sách các sự kiện thay đổi trạng thái cổng (OFPT_PORT_STATUS) từ Ryu Controller."""
         url = f"{self.base_url}/v1.0/topology/port_events"
         try:
-            res = self.session.get(url, timeout=1.5)
+            res = self.session.get(url, timeout=self.ryu_request_timeout)
             if res.status_code == 200:
                 data = res.json()
                 if isinstance(data, list):
@@ -332,25 +353,51 @@ class ControllerMonitor:
     def get_active_probe_metrics(self) -> Dict[str, Any]:
         """
         Lấy các chỉ số đo RTT & Loss thực tế từ Active Probing Engine (/v1.0/probe/link_metrics).
-        Cung cấp dữ liệu đo kiểm khách quan trực tiếp từ các gói thăm dò Ethernet (0x07C3).
+        Dùng cache TTL ngắn hạn (0.4s) tránh tải lặp JSON ~33KB nhiều lần trong cùng 1 chu kỳ poll_once().
         """
-        url = f"{self.base_url}/v1.0/probe/link_metrics"
-        try:
-            res = self.session.get(url, timeout=1.5)
-            if res.status_code == 200:
-                data = res.json()
-                if isinstance(data, dict):
-                    return data
-        except Exception as e:
-            logger.error(f"[Telemetry Error] Không thể lấy probe link metrics từ {url}: {e}")
-        return {"timestamp": time.time(), "total_probed_links": 0, "links": {}}
+        now = time.time()
+        with self._probe_lock:
+            if (
+                self._cached_probe_metrics is not None
+                and self.probe_cache_ttl > 0.0
+                and (now - self._last_probe_fetch) < self.probe_cache_ttl
+            ):
+                return dict(self._cached_probe_metrics)
+
+        with self._probe_fetch_lock:
+            now = time.time()
+            with self._probe_lock:
+                if (
+                    self._cached_probe_metrics is not None
+                    and self.probe_cache_ttl > 0.0
+                    and (now - self._last_probe_fetch) < self.probe_cache_ttl
+                ):
+                    return dict(self._cached_probe_metrics)
+
+            url = f"{self.base_url}/v1.0/probe/link_metrics"
+            try:
+                res = self.session.get(url, timeout=self.ryu_request_timeout)
+                if res.status_code == 200:
+                    data = res.json()
+                    if isinstance(data, dict):
+                        with self._probe_lock:
+                            self._cached_probe_metrics = data
+                            self._last_probe_fetch = time.time()
+                        return data
+            except Exception as e:
+                logger.error(f"[Telemetry Error] Không thể lấy probe link metrics từ {url}: {e}")
+
+            with self._probe_lock:
+                self._cached_probe_metrics = None
+                self._last_probe_fetch = 0.0
+            return {"timestamp": time.time(), "total_probed_links": 0, "links": {}}
 
     def get_switches(self, force_refresh: bool = False) -> List[str]:
         """Lấy danh sách các DPID của Switch đang kết nối tới Ryu Controller."""
         # Thử lấy từ /v1.0/topology/switches trước
         url_topo = f"{self.base_url}/v1.0/topology/switches"
         try:
-            res = self.session.get(url_topo, timeout=1.5)
+            res = self.session.get(url_topo, timeout=self.ryu_request_timeout)
             if res.status_code == 200:
                 sw_list = res.json()
                 if isinstance(sw_list, list) and len(sw_list) > 0:
@@ -396,7 +443,7 @@ class ControllerMonitor:
         """
         url = f"{self.base_url}/v1.0/topology/active_routes"
         try:
-            res = self.session.get(url, timeout=1.5)
+            res = self.session.get(url, timeout=self.ryu_request_timeout)
             if res.status_code == 200:
                 data = res.json()
                 if isinstance(data, list):
@@ -461,7 +508,7 @@ class ControllerMonitor:
 
         url = f"{self.base_url}/v1.0/telemetry/summary"
         try:
-            res = self.session.get(url, timeout=1.5)
+            res = self.session.get(url, timeout=self.ryu_request_timeout)
             if res.status_code == 200:
                 data = res.json()
                 if isinstance(data, dict) and data.get("is_connected"):
@@ -478,16 +525,34 @@ class ControllerMonitor:
                         self.port_loss_map.update(p_loss)
 
                     # Top heavy flows đã được Controller tính toán sẵn hoặc lấy từ data;
-                    # nếu /v1.0/telemetry/summary chưa trả về top_heavy_flows thì chỉ quét các switch đang thực sự có lưu lượng > 0 Mbps
+                    # nếu /v1.0/telemetry/summary chưa trả về top_heavy_flows thì chỉ quét các switch đang có lưu lượng > 0 Mbps
+                    # theo nhịp TTL cache (1.5s) để tránh dội bom /stats/flow/* mỗi 0.5s vào Ryu WSGI đơn luồng.
                     top_flows = data.get("top_heavy_flows", [])
                     max_bw_val = float(data.get("max_bandwidth_mbps", 0.0) or 0.0)
-                    if not top_flows and p_bw and max_bw_val > 0.0:
-                        summary_dpids = sorted({
-                            k.split("_")[0] for k, v in p_bw.items()
-                            if "_" in k and k.split("_")[0].isdigit() and float(v or 0.0) > 0.0
-                        })
-                        if summary_dpids:
-                            top_flows = self.get_top_heavy_flows(top_n=5, dpids=summary_dpids)
+                    if max_bw_val <= 0.0:
+                        with self._top_flows_lock:
+                            self.last_top_flows = []
+                            self.last_top_flows_fetch = 0.0
+                    elif not top_flows and p_bw and max_bw_val > 0.0:
+                        now_tf = time.time()
+                        with self._top_flows_lock:
+                            should_refresh_tf = (
+                                self.last_top_flows_fetch <= 0.0
+                                or (now_tf - self.last_top_flows_fetch) >= self.top_flows_cache_ttl
+                            )
+                            cached_tf = list(self.last_top_flows)
+                        if should_refresh_tf:
+                            summary_dpids = sorted({
+                                k.split("_")[0] for k, v in p_bw.items()
+                                if "_" in k and k.split("_")[0].isdigit() and float(v or 0.0) > 0.0
+                            })
+                            if summary_dpids:
+                                top_flows = self.get_top_heavy_flows(top_n=5, dpids=summary_dpids)
+                                with self._top_flows_lock:
+                                    self.last_top_flows = list(top_flows)
+                                    self.last_top_flows_fetch = time.time()
+                        else:
+                            top_flows = cached_tf
 
                     return {
                         "max_bandwidth_mbps": float(data.get("max_bandwidth_mbps", 0.0)),
@@ -514,11 +579,16 @@ class ControllerMonitor:
             else:
                 logger.warning(f"[Telemetry Warning] /v1.0/telemetry/summary trả về HTTP {res.status_code}")
                 return None
-        except (requests.ConnectionError, requests.Timeout) as e:
-            # Lỗi sập kết nối thực sự: Controller đang tắt hoặc mạng lag
-            # Đánh dấu is_connected = False để fail-fast, tránh spam thêm 17 request port stats
+        except requests.Timeout as e:
+            # Timeout tạm thời: fail-fast chu kỳ này, giữ _has_summary_api=True để không dội thêm 17 request quét từng switch
+            logger.warning(f"[Telemetry Summary Timeout] Ryu phản hồi chậm vượt {self.ryu_request_timeout}s ({url}): {e}")
+            self.is_connected = False
+            return None
+        except requests.ConnectionError as e:
+            # Mất kết nối TCP thực sự: có thể Ryu vừa restart, reset sticky detection để lần nối lại tự kiểm tra lại
             logger.debug(f"[Telemetry Summary Connection Error] Không thể kết nối tới Ryu ({url}): {e}")
             self.is_connected = False
+            self._has_summary_api = None
             return None
         except Exception as e:
             logger.error(f"[Telemetry Summary Error] Lỗi ngoại lệ khi truy vấn /v1.0/telemetry/summary: {e}", exc_info=e)
@@ -535,10 +605,20 @@ class ControllerMonitor:
         if high_level_data is not None:
             return high_level_data
 
-        # Nếu lỗi mất kết nối hoàn toàn tới Controller (Connection refused), không tiếp tục quét 17 switch vô ích
-        if not self.is_connected and self._has_summary_api is not False:
-            # Thử kiểm tra switches xem có online không trước khi quét sâu
-            pass
+        # Nếu Controller đã xác nhận dùng summary API (_has_summary_api is True) nhưng vừa timeout/sập,
+        # fail-fast ngay không dội thêm 18 request quét từng switch lên Ryu đang bận.
+        if self._has_summary_api is True:
+            self.is_connected = False
+            return {
+                "max_bandwidth_mbps": 0.0,
+                "active_switches": 0,
+                "is_connected": False,
+                "packet_loss": 0.0,
+                "port_bandwidth_map": {},
+                "port_utilization_map": {},
+                "port_loss_map": {},
+                "top_heavy_flows": []
+            }
 
         # Fallback về quét per-switch port stats qua ThreadPoolExecutor
         now = time.time()
@@ -844,7 +924,7 @@ class ControllerMonitor:
         if len(parsed_targets) == 1:
             fetched_batches = [_fetch_entries(parsed_targets[0])]
         else:
-            with ThreadPoolExecutor(max_workers=min(len(parsed_targets), 16)) as executor:
+            with ThreadPoolExecutor(max_workers=min(len(parsed_targets), 4)) as executor:
                 fetched_batches = list(executor.map(_fetch_entries, parsed_targets))
 
         active_flows = []

@@ -253,6 +253,7 @@ def create_topology(metadata_path: Optional[str] = None, scenario_path: Optional
     parser.add_argument("--metadata", "-m", type=str, default=metadata_path, help="Đường dẫn file topology_metadata.json")
     parser.add_argument("--scenario", "-c", type=str, default=scenario_path, help="Đường dẫn file kịch bản YAML")
     parser.add_argument("--seed", type=int, default=seed, help="Cố định Random Seed")
+    parser.add_argument("--log-dir", type=str, default=None, help="Thư mục lưu log iPerf3 cho ScenarioEngine")
     parser.add_argument("--headless", action="store_true", default=headless, help="Chạy kịch bản tự động không mở CLI Mininet")
 
     # Parse chỉ các đối số đã biết để tránh xung đột khi gọi từ mn CLI
@@ -309,7 +310,12 @@ def create_topology(metadata_path: Optional[str] = None, scenario_path: Optional
             try:
                 from network.scenario_engine import ScenarioEngine
                 info(f'*** Khởi chạy Scenario Engine với kịch bản: {args.scenario}...\n')
-                engine = ScenarioEngine(scenario_path=args.scenario, seed=args.seed, dry_run=False)
+                engine = ScenarioEngine(
+                    scenario_path=args.scenario,
+                    seed=args.seed,
+                    dry_run=False,
+                    log_dir=args.log_dir,
+                )
 
                 if args.headless:
                     engine.run(net=net)

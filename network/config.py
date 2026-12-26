@@ -6,7 +6,9 @@ duy nhất tại Nguồn chân lý (SSOT): backend_ai/config/topology_metadata.j
 """
 
 import os
+import re
 from pathlib import Path
+from typing import Optional
 
 # Đường dẫn Nguồn chân lý duy nhất (Single Source of Truth) của Topology mạng
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -16,6 +18,41 @@ TOPOLOGY_METADATA_PATH = Path(
 SCENARIOS_DIR = Path(
     os.getenv("SCENARIOS_DIR", str(BASE_DIR / "scenarios"))
 )
+LOGS_DIR = Path(
+    os.getenv("LOGS_DIR", str(BASE_DIR / "logs"))
+)
+EXPERIMENT_LOG_DIR = Path(
+    os.getenv("EXPERIMENT_LOG_DIR", str(LOGS_DIR / "experiments"))
+)
+RECORD_RUN = os.getenv("RECORD_RUN", "").strip()
+
+
+def sanitize_run_name(raw_name: Optional[str]) -> str:
+    """Chuẩn hóa tên phiên ghi log thực nghiệm, chặn path traversal."""
+    cleaned = str(raw_name or "").strip()
+    if not cleaned:
+        return ""
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", cleaned).strip("._")
+    if not safe or safe in (".", ".."):
+        raise ValueError(f"Tên phiên RECORD_RUN không hợp lệ: {raw_name!r}")
+    return safe
+
+
+def resolve_experiment_run_dir(
+    run_name: Optional[str] = None,
+    base_dir: Optional[Path] = None,
+) -> Optional[Path]:
+    """
+    Trả về thư mục lưu log thực nghiệm nếu RECORD_RUN được bật; trả về None khi tắt (mặc định).
+    """
+    effective_name = run_name if run_name is not None else os.getenv("RECORD_RUN", "")
+    safe = sanitize_run_name(effective_name)
+    if not safe:
+        return None
+    root = (Path(base_dir) if base_dir is not None else Path(os.getenv("EXPERIMENT_LOG_DIR", str(EXPERIMENT_LOG_DIR)))).resolve()
+    run_dir = (root / safe).resolve()
+    run_dir.relative_to(root)
+    return run_dir
 
 # Cấu hình kết nối SDN Controller & Ryu REST API
 CONTROLLER_IP = os.getenv("CONTROLLER_IP", "127.0.0.1")

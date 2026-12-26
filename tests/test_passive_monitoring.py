@@ -505,6 +505,101 @@ class TestPassiveMonitoring(unittest.TestCase):
         self.assertEqual(top[0]["dpid"], "16")
         self.assertGreater(top[0]["bandwidth_mbps"], top[1]["bandwidth_mbps"])
 
+    def test_14_summary_throttles_top_heavy_flows_and_resets_when_idle(self):
+        """get_telemetry_summary() dùng TTL cache cho top_flows khi có tải và xóa sạch khi IDLE."""
+        active_resp = unittest.mock.MagicMock()
+        active_resp.status_code = 200
+        active_resp.json.return_value = {
+            "is_connected": True,
+            "active_switches": 17,
+            "max_bandwidth_mbps": 30.0,
+            "packet_loss": 0.0,
+            "port_bandwidth_map": {"12_3": 30.0},
+            "port_utilization_map": {},
+            "port_loss_map": {},
+            "top_heavy_flows": [],
+        }
+        idle_resp = unittest.mock.MagicMock()
+        idle_resp.status_code = 200
+        idle_resp.json.return_value = {
+            "is_connected": True,
+            "active_switches": 17,
+            "max_bandwidth_mbps": 0.0,
+            "packet_loss": 0.0,
+            "port_bandwidth_map": {"12_3": 0.0},
+            "port_utilization_map": {},
+            "port_loss_map": {},
+            "top_heavy_flows": [],
+        }
+        cached_flow = [{"src_ip": "10.0.1.10", "dst_ip": "10.0.4.11", "bandwidth_mbps": 30.0}]
+        self.monitor.top_flows_cache_ttl = 1.5
+
+        with patch.object(self.monitor.session, "get", side_effect=[active_resp, active_resp, idle_resp]), \
+             patch.object(self.monitor, "get_top_heavy_flows", return_value=cached_flow) as mock_top:
+            res1 = self.monitor.get_telemetry_summary()
+            res2 = self.monitor.get_telemetry_summary()
+            self.assertEqual(mock_top.call_count, 1)
+            self.assertEqual(res1["top_heavy_flows"], cached_flow)
+            self.assertEqual(res2["top_heavy_flows"], cached_flow)
+
+            res_idle = self.monitor.get_telemetry_summary()
+            self.assertEqual(res_idle["top_heavy_flows"], [])
+            self.assertEqual(self.monitor.last_top_flows, [])
+            self.assertEqual(self.monitor.last_top_flows_fetch, 0.0)
+
+    def test_15_raw_topology_single_flight_and_stale_cooldown(self):
+        """get_raw_topology() chống cache stampede giữa các thread đồng thời và có backoff khi Ryu timeout."""
+        import threading
+
+        call_count = 0
+        count_lock = threading.Lock()
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_switches():
+            nonlocal call_count
+            with count_lock:
+                call_count += 1
+            entered.set()
+            release.wait(timeout=2.0)
+            return [{"dpid": "000000000000000c", "ports": [{"port_no": 1, "name": "s12-eth1", "hw_addr": "00:00:00:00:00:0c"}]}]
+
+        self.monitor.cached_topology = None
+        self.monitor.last_topology_fetch = 0.0
+        self.monitor.topology_cache_ttl = 0.8
+
+        with patch.object(self.monitor, "get_topology_switches", side_effect=slow_switches), \
+             patch.object(self.monitor, "get_topology_links", return_value=[]), \
+             patch.object(self.monitor, "get_topology_hosts", return_value=[]):
+            results = []
+
+            def worker():
+                results.append(self.monitor.get_raw_topology(force_refresh=False))
+
+            t1 = threading.Thread(target=worker)
+            t1.start()
+            self.assertTrue(entered.wait(timeout=1.0))
+            t2 = threading.Thread(target=worker)
+            t2.start()
+            release.set()
+            t1.join(timeout=2.0)
+            t2.join(timeout=2.0)
+
+        self.assertEqual(call_count, 1)
+        self.assertEqual(len(results), 2)
+        self.assertTrue(all(r["is_live_connected"] for r in results))
+
+        # Khi Ryu timeout (trả về []), chuyển sang stale cache và giữ cooldown 0.5s tránh dội lại ngay
+        with patch.object(self.monitor, "get_topology_switches", return_value=[]) as mock_sw, \
+             patch.object(self.monitor, "get_topology_links", return_value=[]), \
+             patch.object(self.monitor, "get_topology_hosts", return_value=[]):
+            stale_res = self.monitor.get_raw_topology(force_refresh=True)
+            self.assertTrue(stale_res["is_stale"])
+            self.assertFalse(stale_res["is_live_connected"])
+            stale_res2 = self.monitor.get_raw_topology(force_refresh=False)
+            self.assertTrue(stale_res2["is_stale"])
+            self.assertEqual(mock_sw.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

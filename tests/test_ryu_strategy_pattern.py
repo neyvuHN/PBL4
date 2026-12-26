@@ -227,6 +227,46 @@ class TestRyuAppStrategyPattern(unittest.TestCase):
         self.controller.flow_removed_handler(ev_idle)
         self.assertNotIn(key, self.controller.installed_routes)
 
+    def test_09_packet_in_on_interswitch_port_does_not_overwrite_host_location(self):
+        """PacketIn trên cổng nối switch-switch không được ghi đè host_locations sang switch trung chuyển."""
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from ryu.lib.packet import packet, ethernet, ipv4
+
+        # Host h_b1 (00:00:00:00:06:10) nằm tại switch 13 (cổng truy cập biên)
+        src_mac = "00:00:00:00:06:10"
+        dst_mac = "00:00:00:00:04:22"
+        orig_loc = self.controller.host_locations.get(src_mac)
+        self.assertIsNotNone(orig_loc)
+        transit_port = self.controller.links[(10, 7)]
+        self.assertIn((10, transit_port), self.controller.inter_switch_ports)
+
+        # Dựng gói IPv4 giả lập PacketIn đi vào cổng inter-switch (s10 nối tới s7)
+        pkt = packet.Packet()
+        pkt.add_protocol(ethernet.ethernet(dst=dst_mac, src=src_mac, ethertype=0x0800))
+        pkt.add_protocol(ipv4.ipv4(src="10.0.6.10", dst="10.0.4.22"))
+        pkt.serialize()
+
+        ofproto = SimpleNamespace(OFPP_CONTROLLER=0xfffffffd, OFP_NO_BUFFER=0xffffffff, OFPFF_SEND_FLOW_REM=1)
+        parser = MagicMock()
+        dp10 = SimpleNamespace(id=10, ofproto=ofproto, ofproto_parser=parser, send_msg=MagicMock())
+        ev = SimpleNamespace(
+            msg=SimpleNamespace(
+                datapath=dp10,
+                match={"in_port": transit_port},
+                data=pkt.data,
+            )
+        )
+
+        with patch.object(self.controller, "install_path_flows") as mock_install:
+            self.controller._packet_in_handler(ev)
+
+        # host_locations của src_mac phải giữ nguyên vị trí biên gốc, tuyệt đối không bị ghi đè thành (10, transit_port)
+        self.assertEqual(self.controller.host_locations.get(src_mac), orig_loc)
+        mock_install.assert_called_once()
+        self.assertEqual(mock_install.call_args.kwargs["src_dpid"], orig_loc[0])
+        self.assertEqual(mock_install.call_args.kwargs["src_port"], orig_loc[1])
+
 
 if __name__ == "__main__":
     unittest.main()

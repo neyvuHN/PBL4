@@ -21,6 +21,7 @@ from typing import Dict, Any, List, Optional, Callable, Awaitable, Set, Tuple, U
 
 from backend_ai.adapters.sdn.controller_monitor import ControllerMonitor
 from backend_ai.adapters.sdn.flow_manager import FlowManager
+from backend_ai.services.experiment_recorder import experiment_recorder
 from backend_ai.services.topology_service import topology_service
 from network.config import TELEMETRY_POLL_INTERVAL_SEC
 
@@ -608,6 +609,11 @@ class TelemetryService:
                         f"(> {TELEMETRY_POLL_INTERVAL_SEC:.2f}s)."
                     )
 
+                try:
+                    experiment_recorder.record_snapshot(committed_snapshot)
+                except Exception as rec_err:
+                    logger.error(f"[TelemetryService] Lỗi ghi experiment telemetry CSV: {rec_err}", exc_info=True)
+
                 return committed_snapshot
             else:
                 # Ryu mất kết nối: Triệt tiêu hoàn toàn Stale Data (Zero Stale Data)
@@ -632,6 +638,11 @@ class TelemetryService:
                     self._measured_at = time.time()
                     self._build_atomic_snapshot_locked()
                     disconnected_snapshot = dict(self._latest_snapshot)
+
+                try:
+                    experiment_recorder.record_snapshot(disconnected_snapshot)
+                except Exception as rec_err:
+                    logger.error(f"[TelemetryService] Lỗi ghi experiment telemetry CSV khi disconnect: {rec_err}", exc_info=True)
 
                 return disconnected_snapshot
         except Exception as e:
@@ -697,8 +708,14 @@ class TelemetryService:
             self._telemetry_seq += 1
             self._measured_at = time.time()
             self._build_atomic_snapshot_locked()
+            external_snapshot = dict(self._latest_snapshot)
 
-        return self.get_latest_snapshot()
+        try:
+            experiment_recorder.record_snapshot(external_snapshot)
+        except Exception as rec_err:
+            logger.error(f"[TelemetryService] Lỗi ghi experiment telemetry CSV (external): {rec_err}", exc_info=True)
+
+        return external_snapshot
 
     async def start(self, shutdown_event: Optional[asyncio.Event] = None) -> None:
         """Alias cho start_polling phục vụ điều khiển lifespan chuẩn mực (Bước 6)."""

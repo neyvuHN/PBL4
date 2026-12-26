@@ -312,15 +312,54 @@ describe('useNocTelemetry state helpers (T009)', () => {
   });
 
   it('exports telemetry CSV, resolves topology-agnostic suggestedMax, and supports Pause/Resume on TrafficChart', () => {
+    const sampled = appendChartSample(
+      [],
+      createStatus({
+        telemetry_seq: 1,
+        current_bandwidth: 20,
+        predicted_bandwidth: 23.5,
+        surge_threshold_mbps: 42.5,
+        latency_ms: 21.4,
+        packet_loss: 0.25,
+        active_path_capacity_mbps: 50,
+        mode: 'AUTO_AI_STEER',
+        active_path_id: '16',
+        routing_state: 'DEFAULT',
+        scaling_state: {
+          is_scaled: true,
+          scaled_path_id: '16',
+          baseline_capacity_mbps: 50,
+          effective_capacity_mbps: 100,
+          scale_down_hold_sec: 30,
+          scale_down_elapsed_sec: 0,
+          last_scaling_action: 'SCALE_UP',
+          last_scaling_reason: 'Aggregate saturation',
+          last_scaling_error: null,
+        },
+      }),
+      1700000000000
+    );
+    expect(sampled[0].latencyMs).toBe(21.4);
+    expect(sampled[0].packetLossPct).toBe(0.25);
+    expect(sampled[0].isScaled).toBe(true);
+    expect(sampled[0].effectiveCapacityMbps).toBe(100);
+    expect(sampled[0].lastScalingAction).toBe('SCALE_UP');
+
     const p1: ChartSeriesPoint = {
       timestamp: '09:00:00',
       telemetrySeq: 1,
       actualBandwidth: 20,
       predictedBandwidth: 23.5,
       thresholdMbps: 42.5,
+      latencyMs: 21.4,
+      packetLossPct: 0.25,
+      activePathCapacityMbps: 50,
       mode: 'AUTO_AI_STEER',
       activePathId: '16',
       routingState: 'DEFAULT',
+      isScaled: false,
+      effectiveCapacityMbps: null,
+      lastScalingAction: 'NONE',
     };
     const p2: ChartSeriesPoint = {
       timestamp: '09:00:01',
@@ -328,15 +367,23 @@ describe('useNocTelemetry state helpers (T009)', () => {
       actualBandwidth: 0,
       predictedBandwidth: 3.7,
       thresholdMbps: null,
+      latencyMs: null,
+      packetLossPct: null,
+      activePathCapacityMbps: 0,
       mode: 'AUTO_AI_STEER',
       activePathId: 'IDLE',
       routingState: 'IDLE',
+      isScaled: null,
+      effectiveCapacityMbps: null,
+      lastScalingAction: null,
     };
 
     const csv = buildTelemetryCsv([p1, p2]);
-    expect(csv).toContain('timestamp,telemetry_seq,actual_mbps,predicted_mbps,threshold_mbps,mode,active_path_id,routing_state,disconnection_marker');
-    expect(csv).toContain('09:00:00,1,20,23.5,42.5,AUTO_AI_STEER,16,DEFAULT,false');
-    expect(csv).toContain('09:00:01,2,0,3.7,,AUTO_AI_STEER,IDLE,IDLE,false');
+    expect(csv).toContain(
+      'timestamp,telemetry_seq,actual_mbps,predicted_mbps,threshold_mbps,latency_ms,packet_loss_pct,active_path_capacity_mbps,mode,active_path_id,routing_state,is_scaled,effective_capacity_mbps,last_scaling_action,disconnection_marker'
+    );
+    expect(csv).toContain('09:00:00,1,20,23.5,42.5,21.4,0.25,50,AUTO_AI_STEER,16,DEFAULT,false,,NONE,false');
+    expect(csv).toContain('09:00:01,2,0,3.7,,,,0,AUTO_AI_STEER,IDLE,IDLE,,,,false');
 
     const idleArbitraryStatus = createStatus({
       active_path_id: 'IDLE',
