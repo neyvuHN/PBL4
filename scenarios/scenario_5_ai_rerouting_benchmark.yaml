@@ -28,7 +28,7 @@ servers:
   - host: "h_fileser"
     ports: [5201, 5202, 5203]
 
-# 2. Tải nền doanh nghiệp duy trì liên tục suốt 235 giây (~20 Mbps TCP)
+# 2. Tải nền doanh nghiệp duy trì liên tục suốt kịch bản (~20 Mbps TCP; kết thúc ở 233s để iPerf3 kịp xuất summary trước cleanup)
 normal_workload:
   enabled: true
   flows:
@@ -39,6 +39,7 @@ normal_workload:
       protocol: "tcp"
       base_rate_mbps: 12.0
       jitter_mbps: 1.5           # Dao động [10.5 - 13.5] Mbps
+      duration_sec: 233
       interval_sec: 30
 
     - name: "branch_b_erp_workload"
@@ -48,6 +49,7 @@ normal_workload:
       protocol: "tcp"
       base_rate_mbps: 8.0
       jitter_mbps: 1.0           # Dao động [7.0 - 9.0] Mbps
+      duration_sec: 233
       interval_sec: 30
 
 # 3. Dòng thời gian chuỗi sự kiện đối chứng (Timeline Events)
