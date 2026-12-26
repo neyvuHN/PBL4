@@ -206,11 +206,17 @@ export interface ChartSeriesPoint {
   actualBandwidth: number | null;
   predictedBandwidth: number | null;
   thresholdMbps: number | null;
+  latencyMs?: number | null;
+  packetLossPct?: number | null;
+  activePathCapacityMbps?: number | null;
   isDisconnectionMarker?: boolean;
   telemetrySeq?: number;
   mode?: string;
   activePathId?: string | null;
   routingState?: string;
+  isScaled?: boolean | null;
+  effectiveCapacityMbps?: number | null;
+  lastScalingAction?: string | null;
 }
 
 export type EventCategory = 'CONTROL' | 'PORT' | 'WARNING' | 'ERROR';

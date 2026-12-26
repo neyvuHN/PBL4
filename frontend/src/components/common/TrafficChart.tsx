@@ -54,9 +54,15 @@ export function buildTelemetryCsv(points: ChartSeriesPoint[]): string {
     'actual_mbps',
     'predicted_mbps',
     'threshold_mbps',
+    'latency_ms',
+    'packet_loss_pct',
+    'active_path_capacity_mbps',
     'mode',
     'active_path_id',
     'routing_state',
+    'is_scaled',
+    'effective_capacity_mbps',
+    'last_scaling_action',
     'disconnection_marker',
   ].join(',');
 
@@ -67,9 +73,17 @@ export function buildTelemetryCsv(points: ChartSeriesPoint[]): string {
       escapeCsvCell(pt.actualBandwidth ?? ''),
       escapeCsvCell(pt.predictedBandwidth ?? ''),
       escapeCsvCell(pt.thresholdMbps ?? ''),
+      escapeCsvCell(pt.latencyMs ?? ''),
+      escapeCsvCell(pt.packetLossPct ?? ''),
+      escapeCsvCell(pt.activePathCapacityMbps ?? ''),
       escapeCsvCell(pt.mode ?? ''),
       escapeCsvCell(pt.activePathId ?? ''),
       escapeCsvCell(pt.routingState ?? ''),
+      escapeCsvCell(
+        pt.isScaled === null || pt.isScaled === undefined ? '' : pt.isScaled ? 'true' : 'false'
+      ),
+      escapeCsvCell(pt.effectiveCapacityMbps ?? ''),
+      escapeCsvCell(pt.lastScalingAction ?? ''),
       escapeCsvCell(pt.isDisconnectionMarker ? 'true' : 'false'),
     ].join(',')
   );

@@ -58,16 +58,33 @@ export function deriveConnectionState(params: {
   return isIdle ? 'LIVE_IDLE' : 'LIVE_ACTIVE';
 }
 
+function extractSnapshotChartFields(snapshot: NetworkStatusPayload) {
+  const hasActiveThreshold =
+    snapshot.routing_state !== 'IDLE' &&
+    snapshot.active_path_id !== 'IDLE' &&
+    snapshot.surge_threshold_mbps > 0;
+  return {
+    actualBandwidth: snapshot.current_bandwidth,
+    predictedBandwidth: snapshot.predicted_bandwidth,
+    thresholdMbps: hasActiveThreshold ? snapshot.surge_threshold_mbps : null,
+    latencyMs: snapshot.latency_ms ?? null,
+    packetLossPct: snapshot.packet_loss ?? null,
+    activePathCapacityMbps: snapshot.active_path_capacity_mbps ?? null,
+    mode: snapshot.mode,
+    activePathId: snapshot.active_path_id,
+    routingState: snapshot.routing_state,
+    isScaled: snapshot.scaling_state ? Boolean(snapshot.scaling_state.is_scaled) : null,
+    effectiveCapacityMbps: snapshot.scaling_state?.effective_capacity_mbps ?? null,
+    lastScalingAction: snapshot.scaling_state?.last_scaling_action ?? null,
+  };
+}
+
 export function appendChartSample(
   history: ChartSeriesPoint[],
   snapshot: NetworkStatusPayload,
   nowMs?: number
 ): ChartSeriesPoint[] {
-  const hasActiveThreshold =
-    snapshot.routing_state !== 'IDLE' &&
-    snapshot.active_path_id !== 'IDLE' &&
-    snapshot.surge_threshold_mbps > 0;
-  const nextThreshold = hasActiveThreshold ? snapshot.surge_threshold_mbps : null;
+  const fields = extractSnapshotChartFields(snapshot);
   const incomingSeq =
     typeof snapshot.telemetry_seq === 'number' && Number.isFinite(snapshot.telemetry_seq)
       ? snapshot.telemetry_seq
@@ -77,17 +94,21 @@ export function appendChartSample(
     const last = history[history.length - 1];
     if (!last.isDisconnectionMarker && last.telemetrySeq === incomingSeq) {
       if (
-        last.thresholdMbps === nextThreshold &&
-        last.predictedBandwidth === snapshot.predicted_bandwidth &&
-        last.actualBandwidth === snapshot.current_bandwidth
+        last.thresholdMbps === fields.thresholdMbps &&
+        last.predictedBandwidth === fields.predictedBandwidth &&
+        last.actualBandwidth === fields.actualBandwidth &&
+        last.latencyMs === fields.latencyMs &&
+        last.packetLossPct === fields.packetLossPct &&
+        last.activePathCapacityMbps === fields.activePathCapacityMbps &&
+        last.isScaled === fields.isScaled &&
+        last.effectiveCapacityMbps === fields.effectiveCapacityMbps &&
+        last.lastScalingAction === fields.lastScalingAction
       ) {
         return history;
       }
       const updatedLast: ChartSeriesPoint = {
         ...last,
-        actualBandwidth: snapshot.current_bandwidth,
-        predictedBandwidth: snapshot.predicted_bandwidth,
-        thresholdMbps: nextThreshold,
+        ...fields,
       };
       return [...history.slice(0, -1), updatedLast];
     }
@@ -102,12 +123,7 @@ export function appendChartSample(
 
   const nextPoint: ChartSeriesPoint = {
     timestamp: formatClock(resolvedTimeMs),
-    actualBandwidth: snapshot.current_bandwidth,
-    predictedBandwidth: snapshot.predicted_bandwidth,
-    thresholdMbps: nextThreshold,
-    mode: snapshot.mode,
-    activePathId: snapshot.active_path_id,
-    routingState: snapshot.routing_state,
+    ...fields,
     ...(incomingSeq !== undefined ? { telemetrySeq: incomingSeq } : {}),
   };
   return [...history, nextPoint].slice(-MAX_CHART_POINTS);
@@ -129,6 +145,12 @@ export function freezeChartOnDisconnect(
     actualBandwidth: null,
     predictedBandwidth: null,
     thresholdMbps: null,
+    latencyMs: null,
+    packetLossPct: null,
+    activePathCapacityMbps: null,
+    isScaled: null,
+    effectiveCapacityMbps: null,
+    lastScalingAction: null,
     isDisconnectionMarker: true,
   };
   return [...history, marker].slice(-MAX_CHART_POINTS);
