@@ -57,7 +57,15 @@ class TelemetryService:
         default_ratio = float(policy_cfg["congestion_ratio"])
 
         raw_mode = os.getenv("BACKEND_MODE", "AUTO_AI").strip().upper() or "AUTO_AI"
-        valid_modes = ("AUTO_AI", "MANUAL", "BASELINE_0", "BASELINE_1")
+        valid_modes = (
+            "AUTO_AI",
+            "AUTO_AI_SCALE",
+            "AUTO_AI_STEER",
+            "MANUAL",
+            "BASELINE_0",
+            "BASELINE_LEAST_LOADED",
+            "BASELINE_1",
+        )
         if raw_mode not in valid_modes:
             raise ValueError(
                 f"[TelemetryService ERROR] BACKEND_MODE='{raw_mode}' không hợp lệ! "

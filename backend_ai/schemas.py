@@ -25,7 +25,7 @@ class ControlRequest(BaseModel):
     action: Optional[str] = Field(None, description="Tên hành động (REROUTE / RESTORE / TOGGLE_SURGE / SET_THRESHOLD / SET_SCALING_COSTS)")
     target_path_id: Optional[str] = Field(None, description="ID tuyến đích muốn bẻ sang (vd: '15', '17', 's102')")
     value: Optional[bool] = Field(None, description="Giá trị bật/tắt (true/false)")
-    mode: Optional[str] = Field(None, description="Chế độ vận hành (MANUAL / BASELINE_0 / BASELINE_1 / AUTO_AI_STEER / AUTO_AI_SCALE / AUTO_AI)")
+    mode: Optional[str] = Field(None, description="Chế độ vận hành (MANUAL / BASELINE_0 / BASELINE_LEAST_LOADED / BASELINE_1 / AUTO_AI_STEER / AUTO_AI_SCALE / AUTO_AI)")
     policy: Optional[str] = Field(None, description="Chính sách điều phối")
     surge_threshold_ratio: Optional[float] = Field(None, description="Tỷ lệ ngưỡng kích hoạt bẻ tuyến (0.1 - 1.0)")
     scaling_costs: Optional[Dict[str, float]] = Field(None, description="Bản đồ {path_id: scaling_cost_per_mbps} để cập nhật đơn giá mở rộng động")

@@ -1092,16 +1092,31 @@ class AutonomousPolicyEngine:
         self.surge_threshold_mbps = round(self.capacity_mbps * self.surge_threshold_ratio, 2)
         logger.info(f"[PolicyEngine] Đã cập nhật ngưỡng kích hoạt: {self.surge_threshold_ratio * 100:.1f}%")
 
+    def _resolve_strategy_weights(self, strategy: str) -> Tuple[str, Tuple[float, float, float]]:
+        """Chuẩn hóa và trả về (strategy_name, (alpha, beta, gamma)); fail-fast nếu strategy không hợp lệ."""
+        normalized_strategy = str(strategy).strip().upper()
+        if normalized_strategy == "COST_BASED":
+            return normalized_strategy, (self.alpha, self.beta, self.gamma)
+        if normalized_strategy == "LEAST_LOADED":
+            return normalized_strategy, (1.0, 0.0, 0.0)
+        raise ValueError(
+            f"[PolicyEngine ERROR] strategy='{strategy}' không hợp lệ! "
+            f"Chỉ hỗ trợ 'COST_BASED' hoặc 'LEAST_LOADED'."
+        )
+
     def calculate_path_cost(
         self,
         candidate: Dict[str, Any],
         traffic_demand_mbps: float,
-        live_metrics: Optional[Dict[str, Any]] = None
+        live_metrics: Optional[Dict[str, Any]] = None,
+        strategy: str = "COST_BASED",
     ) -> float:
         """
-        Tính toán hàm chi phí tổng hợp đa mục tiêu (Multi-Objective Cost):
-        Cost(p) = alpha * U_p + beta * D'_p + gamma * L_p
+        Tính toán hàm chi phí tuyến đường:
+        - "COST_BASED" (mặc định): Cost(p) = alpha * U_p + beta * D'_p + gamma * L_p
+        - "LEAST_LOADED": Thuần tải nghẽn U_p (alpha=1.0, beta=0.0, gamma=0.0; bỏ qua delay và loss).
         """
+        _, (alpha, beta, gamma) = self._resolve_strategy_weights(strategy)
         if "capacity_mbps" not in candidate:
             raise KeyError(
                 f"[PolicyEngine ERROR] Candidate path '{candidate.get('path_id')}' thiếu trường bắt buộc 'capacity_mbps'! (Principle VIII.2 & VIII.8)"
@@ -1155,9 +1170,9 @@ class AutonomousPolicyEngine:
             utilization=raw_util,
             delay_ms=effective_delay,
             loss_ratio=loss_ratio,
-            alpha=self.alpha,
-            beta=self.beta,
-            gamma=self.gamma,
+            alpha=alpha,
+            beta=beta,
+            gamma=gamma,
             sla_max_delay_ms=self.sla_max_delay_ms
         )
 
@@ -1173,6 +1188,7 @@ class AutonomousPolicyEngine:
         candidate_path_bws: Optional[Dict[str, float]] = None,
         steered_flow_bw: Optional[float] = None,
         now_monotonic: Optional[float] = None,
+        strategy: str = "COST_BASED",
     ) -> Tuple[str, Dict[str, Any]]:
         """
         Đánh giá ngưỡng tải và chọn tuyến điều khiển tối ưu:
@@ -1182,7 +1198,8 @@ class AutonomousPolicyEngine:
           Tự động đưa luồng trở về tuyến mặc định (default_path_id).
         - "NONE": Giữ nguyên trạng thái hiện tại.
         """
-        # Khắc phục Mục 6.31: Kiểm tra fail-fast miền giá trị vật lý của băng thông đầu vào (Principle II & VIII.2)
+        # Khắc phục Mục 6.31: Kiểm tra fail-fast miền giá trị vật lý của băng thông đầu vào và strategy (Principle II & VIII.2)
+        norm_strategy, _ = self._resolve_strategy_weights(strategy)
         if current_bw < 0 or predicted_bw < 0:
             raise ValueError(
                 f"[PolicyEngine ERROR] Băng thông không thể âm! (current_bw={current_bw}, predicted_bw={predicted_bw})"
@@ -1373,7 +1390,7 @@ class AutonomousPolicyEngine:
 
             is_steered_on_alt = bool(default_path_id and curr_path != str(default_path_id))
             moved_bw = float(steered_flow_bw) if steered_flow_bw is not None else max_bw
-            curr_cost = self.calculate_path_cost(curr_obj, max_bw, live_metrics)
+            curr_cost = self.calculate_path_cost(curr_obj, max_bw, live_metrics, strategy=strategy)
 
             # Chấm điểm toàn bộ các tuyến thay thế trên tải dự kiến (existing_bw + moved_bw)
             scored_candidates = []
@@ -1393,7 +1410,7 @@ class AutonomousPolicyEngine:
                         if projected_bw >= cand_cap * self.surge_threshold_ratio:
                             continue
 
-                cost_val = self.calculate_path_cost(cand, projected_bw, live_metrics)
+                cost_val = self.calculate_path_cost(cand, projected_bw, live_metrics, strategy=strategy)
                 scored_candidates.append({
                     "candidate": cand,
                     "cost": cost_val,
@@ -1445,15 +1462,17 @@ class AutonomousPolicyEngine:
                     )
                 }
 
+            metric_label = "U_p (Least-Loaded)" if norm_strategy == "LEAST_LOADED" else "Cost"
             return "REROUTE", {
                 "action": "REROUTE",
                 "target_path_id": best_path_id,
                 "target_capacity_mbps": float(best_candidate["capacity_mbps"]),
                 "cost": best_cost,
+                "strategy": norm_strategy,
                 "reason": (
-                    f"Lưu lượng dự báo ({max_bw:.1f} Mbps) vượt quá ngưỡng an toàn "
-                    f"{int(self.surge_threshold_ratio * 100)}% ({surge_trigger_bw:.1f} Mbps của tuyến {curr_path}). "
-                    f"Tự động nắn luồng sang tuyến tối ưu {best_path_id} (Cost={best_cost:.3f}, "
+                    f"Lưu lượng {'hiện tại' if norm_strategy == 'LEAST_LOADED' else 'dự báo'} ({max_bw:.1f} Mbps) "
+                    f"vượt quá ngưỡng an toàn {int(self.surge_threshold_ratio * 100)}% ({surge_trigger_bw:.1f} Mbps của tuyến {curr_path}). "
+                    f"Tự động nắn luồng sang tuyến tối ưu {best_path_id} ({metric_label}={best_cost:.3f}, "
                     f"Cap={best_candidate['capacity_mbps']}M, Delay={best_candidate['base_delay_ms']}ms)."
                 )
             }

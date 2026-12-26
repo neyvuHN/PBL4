@@ -689,9 +689,10 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
         # - Case 3 (AUTO_AI / AUTO_AI_SCALE): GRU Forecast + Cost Steering + Dynamic Bandwidth Scaling
         # - Case 2 (AUTO_AI_STEER): GRU Forecast + Cost Steering ONLY (tắt Dynamic Bandwidth Scaling)
         # - Case 1 (BASELINE_1): Reactive Cost Steering theo current_bw (bỏ qua GRU & tắt Scaling)
+        # - Least-Loaded (BASELINE_LEAST_LOADED): Reactive thuần tải nghẽn U_p theo current_bw (alpha=1, beta=0, gamma=0; bỏ qua GRU & tắt Scaling)
         # - Case 0 (BASELINE_0) & MANUAL: Tắt hoàn toàn cả auto-scaling lẫn auto-steering
         mode = str(system_state.get("mode", "MANUAL")).strip().upper()
-        if mode in ("AUTO_AI", "AUTO_AI_SCALE", "AUTO_AI_STEER", "BASELINE_1"):
+        if mode in ("AUTO_AI", "AUTO_AI_SCALE", "AUTO_AI_STEER", "BASELINE_1", "BASELINE_LEAST_LOADED"):
             transit_disc = await asyncio.to_thread(topology_service.discover_transit_paths)
             available_paths = transit_disc.get("sorted_paths", [])
             default_path_id = str(transit_disc.get("default_path_id", ""))
@@ -736,7 +737,9 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
                 policy_engine.pause_scaling_non_auto()
 
             if not scaled_handled:
-                eval_predicted = curr_bw if mode == "BASELINE_1" else predicted
+                is_reactive_mode = mode in ("BASELINE_1", "BASELINE_LEAST_LOADED")
+                eval_predicted = curr_bw if is_reactive_mode else predicted
+                eval_strategy = "LEAST_LOADED" if mode == "BASELINE_LEAST_LOADED" else "COST_BASED"
                 candidate_path_bws = _compute_candidate_path_bws(
                     available_paths,
                     eval_path_id,
@@ -754,6 +757,7 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
                     "active_path_id": eval_path_id,
                     "candidate_paths": available_paths,
                     "default_path_id": default_path_id,
+                    "strategy": eval_strategy,
                 }
                 if candidate_path_bws:
                     eval_kwargs["candidate_path_bws"] = candidate_path_bws
@@ -869,7 +873,7 @@ async def receive_telemetry(telemetry: TelemetryData):
     # Đánh giá Policy đồng bộ theo chế độ vận hành hiện tại
     action, decision_meta = "NONE", {}
     curr_mode = str(system_state.get("mode", "MANUAL")).strip().upper()
-    if (curr_mode == "BASELINE_1") or (
+    if (curr_mode in ("BASELINE_1", "BASELINE_LEAST_LOADED")) or (
         predicted is not None and curr_mode in ("AUTO_AI", "AUTO_AI_SCALE", "AUTO_AI_STEER")
     ):
         transit_disc = topology_service.discover_transit_paths()
@@ -879,7 +883,8 @@ async def receive_telemetry(telemetry: TelemetryData):
         if curr_path_id == "IDLE":
             curr_path_id = default_path_id
 
-        eval_pred = telemetry.bandwidth_mbps if curr_mode == "BASELINE_1" else predicted
+        eval_pred = telemetry.bandwidth_mbps if curr_mode in ("BASELINE_1", "BASELINE_LEAST_LOADED") else predicted
+        eval_strategy = "LEAST_LOADED" if curr_mode == "BASELINE_LEAST_LOADED" else "COST_BASED"
         candidate_path_bws = _compute_candidate_path_bws(available_paths, curr_path_id)
         default_path_bw = _compute_default_path_bw(
             available_paths,
@@ -900,6 +905,7 @@ async def receive_telemetry(telemetry: TelemetryData):
             "active_path_id": curr_path_id,
             "candidate_paths": available_paths,
             "default_path_id": default_path_id,
+            "strategy": eval_strategy,
         }
         if candidate_path_bws:
             eval_kwargs["candidate_path_bws"] = candidate_path_bws
@@ -924,6 +930,7 @@ async def receive_telemetry(telemetry: TelemetryData):
 VALID_ORCHESTRATION_MODES = (
     "MANUAL",
     "BASELINE_0",
+    "BASELINE_LEAST_LOADED",
     "BASELINE_1",
     "AUTO_AI_STEER",
     "AUTO_AI_SCALE",

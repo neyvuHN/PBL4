@@ -185,6 +185,7 @@ export interface TopologyData {
 export type PolicyMode =
   | 'MANUAL'
   | 'BASELINE_0'
+  | 'BASELINE_LEAST_LOADED'
   | 'BASELINE_1'
   | 'AUTO_AI_STEER'
   | 'AUTO_AI_SCALE'

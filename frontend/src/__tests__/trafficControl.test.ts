@@ -280,6 +280,7 @@ describe('AiTrafficControlView (T021)', () => {
     expect(screen.getByRole('button', { name: /RESTORE/i })).toBeDisabled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Case 0 · OSPF' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Least-Loaded' }));
     fireEvent.click(screen.getByRole('button', { name: 'Case 1 · Reactive' }));
     fireEvent.click(screen.getByRole('button', { name: 'Case 2 · AI Steer' }));
     fireEvent.click(screen.getByRole('button', { name: 'Case 3 · AI + Scale' }));
@@ -287,6 +288,7 @@ describe('AiTrafficControlView (T021)', () => {
 
     expect(onSetMode.mock.calls.map((c) => c[0])).toEqual([
       'BASELINE_0',
+      'BASELINE_LEAST_LOADED',
       'BASELINE_1',
       'AUTO_AI_STEER',
       'AUTO_AI_SCALE',

@@ -731,6 +731,90 @@ class TestCase2VsCase3Orchestration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mock_policy.evaluate.call_args.kwargs["predicted_bw"], 22.0)
 
     @patch("backend_ai.api.routes.policy_engine")
+    @patch("backend_ai.api.routes.topology_service")
+    @patch("backend_ai.api.routes.predictor_instance")
+    async def test_least_loaded_baseline_ignores_gru_and_uses_least_loaded_strategy(self, mock_pred, mock_topo, mock_policy):
+        system_state["mode"] = "BASELINE_LEAST_LOADED"
+        system_state["current_bandwidth"] = 22.0
+        mock_pred.predict.return_value = 49.0
+        mock_topo.discover_transit_paths.return_value = {
+            "sorted_paths": [{"path_id": "16", "capacity_mbps": 50.0, "base_delay_ms": 10.0}],
+            "default_path_id": "16",
+        }
+        mock_policy.evaluate.return_value = ("NONE", {})
+
+        await on_telemetry_cycle({"current_bandwidth": 22.0})
+
+        mock_policy.pause_scaling_non_auto.assert_called_once()
+        mock_policy.evaluate_scaling.assert_not_called()
+        mock_policy.evaluate.assert_called_once()
+        self.assertEqual(mock_policy.evaluate.call_args.kwargs["predicted_bw"], 22.0)
+        self.assertEqual(mock_policy.evaluate.call_args.kwargs["strategy"], "LEAST_LOADED")
+
+    def test_least_loaded_strategy_ignores_delay_and_loss_unlike_cost_based(self):
+        engine = AutonomousPolicyEngine(
+            capacity_mbps=50.0,
+            surge_threshold_ratio=0.7,
+            restore_ratio=0.4,
+            alpha=0.5,
+            beta=0.3,
+            gamma=0.2,
+            consecutive_normal_count=1,
+            cooldown_sec=0.0,
+        )
+        candidates = [
+            {"path_id": "16", "capacity_mbps": 50.0, "base_delay_ms": 10.0, "ospf_cost": 30.0},
+            {"path_id": "15", "capacity_mbps": 50.0, "base_delay_ms": 120.0, "ospf_cost": 70.0},
+            {"path_id": "17", "capacity_mbps": 20.0, "base_delay_ms": 5.0, "ospf_cost": 130.0},
+        ]
+        live_metrics = {
+            "15": {"latency_ms": 120.0, "loss_pct": 10.0},
+            "17": {"latency_ms": 5.0, "loss_pct": 0.0},
+        }
+        cand_bws = {"15": 10.0, "17": 6.0}
+
+        # COST_BASED tránh tuyến 15 trễ cao/rớt gói cao -> chọn tuyến 17
+        action_cost, meta_cost = engine.evaluate(
+            current_bw=40.0,
+            predicted_bw=40.0,
+            active_path_id="16",
+            candidate_paths=candidates,
+            default_path_id="16",
+            live_metrics=live_metrics,
+            candidate_path_bws=cand_bws,
+            steered_flow_bw=5.0,
+            strategy="COST_BASED",
+        )
+        self.assertEqual(action_cost, "REROUTE")
+        self.assertEqual(meta_cost["target_path_id"], "17")
+
+        # LEAST_LOADED chỉ xét tải U_p (15+5=15/50=0.30 < (6+5)/20=0.55) -> chọn tuyến 15 dù trễ/rớt gói cao
+        action_ll, meta_ll = engine.evaluate(
+            current_bw=40.0,
+            predicted_bw=40.0,
+            active_path_id="16",
+            candidate_paths=candidates,
+            default_path_id="16",
+            live_metrics=live_metrics,
+            candidate_path_bws=cand_bws,
+            steered_flow_bw=5.0,
+            strategy="LEAST_LOADED",
+        )
+        self.assertEqual(action_ll, "REROUTE")
+        self.assertEqual(meta_ll["target_path_id"], "15")
+        self.assertEqual(meta_ll["strategy"], "LEAST_LOADED")
+
+        with self.assertRaises(ValueError):
+            engine.evaluate(
+                current_bw=10.0,
+                predicted_bw=10.0,
+                active_path_id="16",
+                candidate_paths=candidates,
+                default_path_id="16",
+                strategy="UNKNOWN_STRATEGY",
+            )
+
+    @patch("backend_ai.api.routes.policy_engine")
     @patch("backend_ai.api.routes.predictor_instance")
     async def test_case0_baseline0_disables_scaling_and_steering(self, mock_pred, mock_policy):
         system_state["mode"] = "BASELINE_0"
@@ -744,6 +828,10 @@ class TestCase2VsCase3Orchestration(unittest.IsolatedAsyncioTestCase):
 
     async def test_control_network_mode_validation(self):
         from fastapi import HTTPException
+        res_ll = await control_network(ControlRequest(action="SET_MODE", mode="BASELINE_LEAST_LOADED"))
+        self.assertTrue(res_ll["success"])
+        self.assertEqual(system_state["mode"], "BASELINE_LEAST_LOADED")
+
         res_steer = await control_network(ControlRequest(action="SET_MODE", mode="AUTO_AI_STEER"))
         self.assertTrue(res_steer["success"])
         self.assertEqual(system_state["mode"], "AUTO_AI_STEER")

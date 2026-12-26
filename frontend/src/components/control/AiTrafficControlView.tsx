@@ -173,6 +173,12 @@ const ORCHESTRATION_MODE_OPTIONS: ReadonlyArray<{
     activeClass: 'bg-slate-600 text-white border-slate-500',
   },
   {
+    value: 'BASELINE_LEAST_LOADED',
+    label: 'Least-Loaded',
+    detail: 'Reactive Least-Loaded U_p only (α=1, β=0, γ=0; no GRU, no scaling)',
+    activeClass: 'bg-amber-600 text-white border-amber-500',
+  },
+  {
     value: 'BASELINE_1',
     label: 'Case 1 · Reactive',
     detail: 'Reactive Cost(p) reroute on current_bw (No GRU, no scaling)',
