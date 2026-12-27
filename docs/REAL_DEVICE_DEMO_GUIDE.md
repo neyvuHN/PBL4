@@ -158,41 +158,58 @@ h_a1 (10.0.5.10) ─► s11 ─► s12 ─► WAN2 (50M) / WAN1 (20M) ─► s7 
 3. **Khởi động hệ thống PBL4 (nếu chưa bật):**
    `make clean-mn` (nếu cần dọn bridge cũ) → bật 4 terminal: `make ryu`, `make topo`, `make backend`, `make frontend`.
 
-4. **Làm ấm ARP & mở server tải cạnh tranh trong `mininet>`:**
+4. **Làm ấm ARP (cho đủ cả 4 cổng client) & mở server tải cạnh tranh trong `mininet>`:**
    ```text
-   mininet> h_a1 ping -c 2 10.0.4.11
+   mininet> h_a1 ping -c 1 10.0.4.11
+   mininet> h_a2 ping -c 1 10.0.4.11
+   mininet> h_b1 ping -c 1 10.0.4.11
+   mininet> ext_usr ping -c 1 10.0.4.11
    mininet> h_erp iperf3 -s -p 5201 &
    ```
 
-5. **Bật cầu nối `socat` tại Terminal 5 — CHỈ SỬA ĐÚNG DÒNG `IP_NHU="..."`:**
+5. **Bật cầu nối đa Client `socat` tại Terminal 5 (`9001: h_a1`, `9003: ext_usr`, `9004: h_b1`, `9005: h_a2`) — CHỈ SỬA ĐÚNG DÒNG `IP_NHU="..."`:**
    ```bash
    sudo -v
-   IP_NHU="<DIEN_IP_NHU_VAO_DAY>"   # <-- Ví dụ ở nhà: 192.168.1.7 | lên trường: IP mới của Như
-   PID_A=$(pgrep -f 'mininet:h_a1$' | head -n 1)
-   PID_W=$(pgrep -f 'mininet:h_web1$' | head -n 1)
-   echo "PID_A=$PID_A PID_W=$PID_W"
-   sudo rm -f /tmp/pbl4_in.sock /tmp/pbl4_out.sock
+   IP_NHU="<DIEN_IP_NHU_VAO_DAY>"   # <-- vd: 192.168.1.7
 
-   socat TCP-LISTEN:9001,fork,reuseaddr UNIX-CONNECT:/tmp/pbl4_in.sock &
-   sudo nsenter -t "$PID_A" -n socat UNIX-LISTEN:/tmp/pbl4_in.sock,fork,mode=666 TCP:10.0.4.11:9002 &
+   # 1. Dọn sạch cầu nối cũ (nếu đang chạy) để tránh trùng cổng 9001/9002
+   sudo pkill -f "socat.*900[1-5]|socat.*pbl4_" 2>/dev/null || true
+
+   # 2. Mở ĐẦU RA từ h_web1 (10.0.4.11:9002) -> máy Như (:9000)
+   PID_W=$(pgrep -f "mininet:h_web1$" | head -n 1)
+   sudo rm -f /tmp/pbl4_out.sock
    sudo nsenter -t "$PID_W" -n socat TCP-LISTEN:9002,fork,reuseaddr UNIX-CONNECT:/tmp/pbl4_out.sock &
    socat UNIX-LISTEN:/tmp/pbl4_out.sock,fork,mode=666 TCP:${IP_NHU}:9000 &
+
+   # 3. Mở 4 CỔNG NHẬN CLIENT (h_a1, ext_usr, h_b1, h_a2) -> h_web1 (10.0.4.11:9002)
+   for pair in "9001:h_a1" "9003:ext_usr" "9004:h_b1" "9005:h_a2"; do
+     PORT="${pair%%:*}"
+     HOST="${pair##*:}"
+     HPID=$(pgrep -f "mininet:${HOST}$" | head -n 1)
+     SOCK="/tmp/pbl4_${HOST}.sock"
+     sudo rm -f "$SOCK"
+     socat "TCP-LISTEN:${PORT},fork,reuseaddr" "UNIX-CONNECT:${SOCK}" &
+     sudo nsenter -t "$HPID" -n socat "UNIX-LISTEN:${SOCK},fork,mode=666" TCP:10.0.4.11:9002 &
+   done
    ```
-   Kiểm tra lại cầu nối bằng `<IP_VM_HUYEN>`:
+   Kiểm tra lại cầu nối bằng `<IP_VM_HUYEN>` (vd `9001`, `9003`, `9004`, `9005`):
    ```bash
    curl -I http://<IP_VM_HUYEN>:9001
    ```
-   → Thấy `200 OK` là cầu nối sẵn sàng! Huyền mở Dashboard **`http://localhost:3000`** và đọc địa chỉ **`http://<IP_VM_HUYEN>:9001`** cho Trinh.
+   → Thấy `200 OK` là cầu nối sẵn sàng! Huyền mở Dashboard **`http://localhost:3000`** và đọc các cổng tương ứng của `<IP_VM_HUYEN>` cho Trinh / điện thoại.
 
 6. **Tạo tải cạnh tranh từ Branch B khi cần (gõ tại `mininet>`):**
    - Bẻ tuyến sang `WAN1`: `h_traf_b iperf3 -c 10.0.4.22 -p 5201 -u -b 35M -t 45 &`
    - Ép `SCALE_UP` ở `AUTO_AI`: `h_traf_b iperf3 -c 10.0.4.22 -p 5201 -u -b 55M -t 45 &`
-   *(Dọn cầu nối sau khi demo xong: `sudo pkill -f "socat.*9001|socat.*9002|socat.*pbl4_"`.)*
+   *(Dọn cầu nối sau khi demo xong: `sudo pkill -f "socat.*900[1-5]|socat.*pbl4_"`.)*
 
 ---
 
-### Bước 3 — Máy **Trinh** (Mở bằng `<IP_VM_HUYEN>` mới)
+### Bước 3 — Máy **Trinh** & các thiết bị khác (Mở bằng `<IP_VM_HUYEN>` mới)
 1. Kết nối cùng Wi-Fi / Hotspot với Huyền và Như.
-2. Mở trình duyệt vào đúng địa chỉ Huyền vừa đọc: **`http://<IP_VM_HUYEN>:9001`**.
-   *(Không truy cập thẳng `<IP_NHU>:9000` để đảm bảo dữ liệu đi xuyên qua mạng SDN trên máy Huyền.)*
+2. Mở trình duyệt vào đúng địa chỉ Huyền vừa đọc (tuyệt đối không dùng `127.0.0.1` trên máy Trinh/điện thoại và không gọi thẳng `<IP_NHU>:9000`):
+   - `http://<IP_VM_HUYEN>:9001` → vào từ **`h_a1` (Employee A1)** qua `WAN2/WAN1`
+   - `http://<IP_VM_HUYEN>:9003` → vào từ **`ext_usr` (External User)** qua vùng DMZ/Firewall
+   - `http://<IP_VM_HUYEN>:9004` → vào từ **`h_b1` (Employee B1)** qua `WAN2/WAN1`
+   - `http://<IP_VM_HUYEN>:9005` → vào từ **`h_a2` (Employee A2)** qua `WAN2/WAN1`
 3. Chọn **Phát/Tua Video** hoặc **Tải File `test_500MB.bin`** trong lúc Huyền ngắt/nối cáp `s12 <-> s16` hoặc bơm tải cạnh tranh Branch B.
