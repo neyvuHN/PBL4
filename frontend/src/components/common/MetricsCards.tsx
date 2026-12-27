@@ -34,8 +34,21 @@ export function MetricsCards({ status, connectionState }: MetricsCardsProps) {
           ? `Path #${status.active_path_id}`
           : 'N/A';
 
+  const isWarmingUp = !isDisconnected && Boolean(status.is_ai_warmup);
+  const historyLen = status?.ai_history_len;
+  const lookback = status?.ai_lookback;
+  const warmupSuffix =
+    typeof historyLen === 'number' && typeof lookback === 'number' && lookback > 0
+      ? ` (${historyLen}/${lookback})`
+      : '';
   const actualBw = isDisconnected ? 'N/A' : `${status.current_bandwidth.toFixed(2)} Mbps`;
-  const predictedBw = isDisconnected ? 'N/A' : `${status.predicted_bandwidth.toFixed(2)} Mbps`;
+  const predictedBw = isDisconnected
+    ? 'N/A'
+    : isWarmingUp
+      ? `Warming up${warmupSuffix}`
+      : status.predicted_bandwidth !== null && status.predicted_bandwidth !== undefined
+        ? `${status.predicted_bandwidth.toFixed(2)} Mbps`
+        : 'N/A';
 
   const thresholdLabel = isDisconnected
     ? 'Threshold: N/A'

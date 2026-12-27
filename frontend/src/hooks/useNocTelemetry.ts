@@ -63,9 +63,11 @@ function extractSnapshotChartFields(snapshot: NetworkStatusPayload) {
     snapshot.routing_state !== 'IDLE' &&
     snapshot.active_path_id !== 'IDLE' &&
     snapshot.surge_threshold_mbps > 0;
+  const isAiWarmup = Boolean(snapshot.is_ai_warmup) || snapshot.predicted_bandwidth === null;
   return {
     actualBandwidth: snapshot.current_bandwidth,
-    predictedBandwidth: snapshot.predicted_bandwidth,
+    predictedBandwidth: isAiWarmup ? null : snapshot.predicted_bandwidth,
+    isAiWarmup,
     thresholdMbps: hasActiveThreshold ? snapshot.surge_threshold_mbps : null,
     latencyMs: snapshot.latency_ms ?? null,
     packetLossPct: snapshot.packet_loss ?? null,
@@ -112,6 +114,7 @@ export function appendChartSample(
       if (
         last.thresholdMbps === fields.thresholdMbps &&
         last.predictedBandwidth === fields.predictedBandwidth &&
+        last.isAiWarmup === fields.isAiWarmup &&
         last.actualBandwidth === fields.actualBandwidth &&
         last.latencyMs === fields.latencyMs &&
         last.packetLossPct === fields.packetLossPct &&
@@ -157,6 +160,7 @@ export function freezeChartOnDisconnect(
     measuredAtMs: nowMs,
     actualBandwidth: null,
     predictedBandwidth: null,
+    isAiWarmup: null,
     thresholdMbps: null,
     latencyMs: null,
     packetLossPct: null,

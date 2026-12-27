@@ -365,7 +365,8 @@ describe('useNocTelemetry state helpers (T009)', () => {
       timestamp: '09:00:01',
       telemetrySeq: 2,
       actualBandwidth: 0,
-      predictedBandwidth: 3.7,
+      predictedBandwidth: null,
+      isAiWarmup: true,
       thresholdMbps: null,
       latencyMs: null,
       packetLossPct: null,
@@ -380,10 +381,10 @@ describe('useNocTelemetry state helpers (T009)', () => {
 
     const csv = buildTelemetryCsv([p1, p2]);
     expect(csv).toContain(
-      'timestamp,telemetry_seq,actual_mbps,predicted_mbps,threshold_mbps,latency_ms,packet_loss_pct,active_path_capacity_mbps,mode,active_path_id,routing_state,is_scaled,effective_capacity_mbps,last_scaling_action,disconnection_marker'
+      'timestamp,telemetry_seq,actual_mbps,predicted_mbps,is_ai_warmup,threshold_mbps,latency_ms,packet_loss_pct,active_path_capacity_mbps,mode,active_path_id,routing_state,is_scaled,effective_capacity_mbps,last_scaling_action,disconnection_marker'
     );
-    expect(csv).toContain('09:00:00,1,20,23.5,42.5,21.4,0.25,50,AUTO_AI_STEER,16,DEFAULT,false,,NONE,false');
-    expect(csv).toContain('09:00:01,2,0,3.7,,,,0,AUTO_AI_STEER,IDLE,IDLE,,,,false');
+    expect(csv).toContain('09:00:00,1,20,23.5,,42.5,21.4,0.25,50,AUTO_AI_STEER,16,DEFAULT,false,,NONE,false');
+    expect(csv).toContain('09:00:01,2,0,,true,,,,0,AUTO_AI_STEER,IDLE,IDLE,,,,false');
 
     const idleArbitraryStatus = createStatus({
       active_path_id: 'IDLE',

@@ -329,7 +329,13 @@ export function AiTrafficControlView({
                       typeof status.forecast_horizon_seconds === 'number' && status.forecast_horizon_seconds > 0
                         ? ` (T+${status.forecast_horizon_seconds}s)`
                         : ''
-                    } · Forecast ${status.predicted_bandwidth.toFixed(2)} Mbps vs Threshold ${status.surge_threshold_mbps.toFixed(1)} Mbps`
+                    } · ${
+                      status.is_ai_warmup
+                        ? `Warming up (${status.ai_history_len ?? 0}/${status.ai_lookback ?? '?'})`
+                        : status.predicted_bandwidth !== null && status.predicted_bandwidth !== undefined
+                          ? `Forecast ${status.predicted_bandwidth.toFixed(2)} Mbps`
+                          : 'Forecast N/A'
+                    } vs Threshold ${status.surge_threshold_mbps.toFixed(1)} Mbps`
                   : `Heuristic Predictor Active (No AI checkpoint) · Threshold ${status.surge_threshold_mbps.toFixed(1)} Mbps`}
             </p>
             {activeModeOption && (

@@ -88,7 +88,10 @@ export interface NetworkStatusPayload {
   has_ai_checkpoint: boolean;
   forecast_horizon_seconds?: number | null;
   current_bandwidth: number;
-  predicted_bandwidth: number;
+  predicted_bandwidth: number | null;
+  is_ai_warmup?: boolean;
+  ai_history_len?: number;
+  ai_lookback?: number | null;
   latency_ms: number | null;
   packet_loss: number | null;
   active_path_id: string | null;
@@ -206,6 +209,7 @@ export interface ChartSeriesPoint {
   timestamp: string;
   actualBandwidth: number | null;
   predictedBandwidth: number | null;
+  isAiWarmup?: boolean | null;
   thresholdMbps: number | null;
   latencyMs?: number | null;
   packetLossPct?: number | null;

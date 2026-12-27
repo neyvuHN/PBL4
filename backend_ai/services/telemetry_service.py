@@ -79,6 +79,9 @@ class TelemetryService:
             "active_switches": 0,
             "current_bandwidth": 0.0,
             "predicted_bandwidth": 0.0,
+            "is_ai_warmup": False,
+            "ai_history_len": 0,
+            "ai_lookback": None,
             "latency_ms": None,
             "packet_loss": None,
             "active_path_id": None,          # Dynamic path ID (e.g. '16', '17', 'IDLE')
@@ -159,13 +162,56 @@ class TelemetryService:
         with self._state_lock:
             return self._snapshot_version
 
-    def set_predicted_bandwidth(self, predicted: float) -> None:
+    def set_predicted_bandwidth(
+        self,
+        predicted: float,
+        history_len: Optional[int] = None,
+        lookback: Optional[int] = None,
+    ) -> None:
         """Cập nhật giá trị băng thông AI dự báo từ tầng Prediction độc lập."""
         with self._state_lock:
             self._state["predicted_bandwidth"] = float(predicted)
+            self._state["is_ai_warmup"] = False
+            if history_len is not None:
+                self._state["ai_history_len"] = int(history_len)
+            if lookback is not None:
+                self._state["ai_lookback"] = int(lookback)
             if not self._in_poll_commit_pending and self._latest_snapshot is not None:
                 self._snapshot_version += 1
                 self._latest_snapshot["predicted_bandwidth"] = float(predicted)
+                self._latest_snapshot["is_ai_warmup"] = False
+                if history_len is not None:
+                    self._latest_snapshot["ai_history_len"] = int(history_len)
+                if lookback is not None:
+                    self._latest_snapshot["ai_lookback"] = int(lookback)
+                self._latest_snapshot["snapshot_version"] = self._snapshot_version
+                self._notify_waiters_locked()
+
+    def set_ai_warmup(self, history_len: int, lookback: int) -> None:
+        """Đánh dấu trạng thái AI warm-up (chưa đủ lookback), không gán giả số dự báo (Way B)."""
+        with self._state_lock:
+            self._state["predicted_bandwidth"] = None
+            self._state["is_ai_warmup"] = True
+            self._state["ai_history_len"] = int(history_len)
+            self._state["ai_lookback"] = int(lookback)
+            if not self._in_poll_commit_pending and self._latest_snapshot is not None:
+                self._snapshot_version += 1
+                self._latest_snapshot["predicted_bandwidth"] = None
+                self._latest_snapshot["is_ai_warmup"] = True
+                self._latest_snapshot["ai_history_len"] = int(history_len)
+                self._latest_snapshot["ai_lookback"] = int(lookback)
+                self._latest_snapshot["snapshot_version"] = self._snapshot_version
+                self._notify_waiters_locked()
+
+    def set_ai_prediction_unavailable(self) -> None:
+        """Xóa giá trị dự báo khi suy luận AI gặp lỗi thật, không phát tán số cũ (Principle VIII)."""
+        with self._state_lock:
+            self._state["predicted_bandwidth"] = None
+            self._state["is_ai_warmup"] = False
+            if not self._in_poll_commit_pending and self._latest_snapshot is not None:
+                self._snapshot_version += 1
+                self._latest_snapshot["predicted_bandwidth"] = None
+                self._latest_snapshot["is_ai_warmup"] = False
                 self._latest_snapshot["snapshot_version"] = self._snapshot_version
                 self._notify_waiters_locked()
 
@@ -186,7 +232,9 @@ class TelemetryService:
                 # Xóa chuỗi lịch sử của tuyến cũ để tránh GRU dự báo sai trên dữ liệu trộn lẫn 2 tuyến
                 self._history.clear()
                 self._state["history"] = []
-                self._state["predicted_bandwidth"] = float(self._state.get("current_bandwidth", 0.0) or 0.0)
+                self._state["predicted_bandwidth"] = None
+                self._state["is_ai_warmup"] = True
+                self._state["ai_history_len"] = 0
             self._state["active_path_id"] = active_path_id
             self._state["routing_state"] = routing_state
             self._state["steered_match"] = steered_match
@@ -206,6 +254,8 @@ class TelemetryService:
             self._history.clear()
             self._state["history"] = []
             self._state["predicted_bandwidth"] = 0.0
+            self._state["is_ai_warmup"] = False
+            self._state["ai_history_len"] = 0
             self._state["active_path_id"] = default_path_id
             self._state["routing_state"] = "DEFAULT"
             self._state["steered_match"] = None
@@ -406,6 +456,9 @@ class TelemetryService:
             "forecast_horizon_seconds": None,
             "current_bandwidth": self._state["current_bandwidth"],
             "predicted_bandwidth": self._state["predicted_bandwidth"],
+            "is_ai_warmup": bool(self._state.get("is_ai_warmup", False)),
+            "ai_history_len": int(self._state.get("ai_history_len", len(self._history))),
+            "ai_lookback": self._state.get("ai_lookback"),
             "latency_ms": self._state["latency_ms"],
             "packet_loss": self._state["packet_loss"],
             "active_path_id": active_id,
@@ -461,6 +514,9 @@ class TelemetryService:
                     and self._latest_snapshot.get("status") == self._state.get("status")
                     and self._latest_snapshot.get("current_bandwidth") == self._state.get("current_bandwidth")
                     and self._latest_snapshot.get("predicted_bandwidth") == self._state.get("predicted_bandwidth")
+                    and self._latest_snapshot.get("is_ai_warmup") == self._state.get("is_ai_warmup")
+                    and self._latest_snapshot.get("ai_history_len") == self._state.get("ai_history_len")
+                    and self._latest_snapshot.get("ai_lookback") == self._state.get("ai_lookback")
                     and self._latest_snapshot.get("active_path_id") == self._state.get("active_path_id")
                     and self._latest_snapshot.get("routing_state") == self._state.get("routing_state")
                     and self._latest_snapshot.get("latency_ms") == self._state.get("latency_ms")
@@ -523,6 +579,7 @@ class TelemetryService:
 
                 # Cập nhật lịch sử quan sát bằng deque an toàn luồng
                 self._history.append(bw)
+                self._state["ai_history_len"] = len(self._history)
 
                 # Độ trễ và mất gói thực tế theo tuyến
                 latency_ms = self.monitor.calculate_latency_ms(
@@ -632,6 +689,8 @@ class TelemetryService:
                     self._state["active_switches"] = 0
                     self._state["current_bandwidth"] = 0.0
                     self._state["predicted_bandwidth"] = 0.0
+                    self._state["is_ai_warmup"] = False
+                    self._state["ai_history_len"] = 0
                     self._state["latency_ms"] = None
                     self._state["packet_loss"] = None
                     self._state["bottleneck_dpid"] = None
@@ -713,6 +772,7 @@ class TelemetryService:
 
             # Đẩy vào deque lịch sử
             self._history.append(bw)
+            self._state["ai_history_len"] = len(self._history)
             self._telemetry_seq += 1
             self._measured_at = time.time()
             self._build_atomic_snapshot_locked()

@@ -21,7 +21,7 @@ from backend_ai.schemas import (
     ScenarioRunRequest,
     LinkStatusControlRequest,
 )
-from backend_ai.ai.predictor import predictor_instance
+from backend_ai.ai.predictor import predictor_instance, InsufficientHistoryError
 from backend_ai.decision.policy import policy_engine
 from backend_ai.services.topology_service import topology_service
 from backend_ai.services.telemetry_service import telemetry_service
@@ -680,9 +680,29 @@ async def on_telemetry_cycle(snapshot: Dict[str, Any]) -> None:
         history = telemetry_service.get_history()
         try:
             predicted = await asyncio.to_thread(predictor_instance.predict, history)
-            telemetry_service.set_predicted_bandwidth(predicted)
+            raw_lb = getattr(predictor_instance, "lookback", None)
+            lb_val = int(raw_lb) if isinstance(raw_lb, (int, float)) and not isinstance(raw_lb, bool) and int(raw_lb) > 0 else None
+            telemetry_service.set_predicted_bandwidth(
+                predicted,
+                history_len=len(history),
+                lookback=lb_val,
+            )
+        except InsufficientHistoryError as warmup_err:
+            logger.info(
+                f"[Backend AI Warmup] {warmup_err}; "
+                f"tạm đánh giá policy theo current_bandwidth={curr_bw:.2f} Mbps."
+            )
+            telemetry_service.set_ai_warmup(
+                history_len=warmup_err.history_len,
+                lookback=warmup_err.lookback,
+            )
+            predicted = curr_bw
         except (FileNotFoundError, ValueError, KeyError) as pred_err:
-            logger.warning(f"[Backend AI Prediction Skipped] Không thể suy luận GRU ({pred_err}); đánh giá policy theo current_bandwidth={curr_bw:.2f} Mbps.")
+            logger.error(
+                f"[Backend AI Prediction Error] Không thể suy luận GRU ({pred_err}); "
+                f"từ chối gán giá trị dự báo giả, tạm đánh giá policy theo current_bandwidth={curr_bw:.2f} Mbps."
+            )
+            telemetry_service.set_ai_prediction_unavailable()
             predicted = curr_bw
 
         # 2. Đánh giá chính sách điều phối tách biệt từng Case:
@@ -805,10 +825,14 @@ def _has_gru_checkpoint() -> bool:
 
 
 def _attach_ai_checkpoint_fields(snapshot: Dict[str, Any]) -> Dict[str, Any]:
-    """Gắn trạng thái checkpoint GRU và horizon_seconds thực tế vào bản chụp."""
+    """Gắn trạng thái checkpoint GRU, horizon_seconds và lookback thực tế vào bản chụp."""
     has_ckpt, horizon_sec = _get_gru_checkpoint_metadata()
     snapshot["has_ai_checkpoint"] = has_ckpt
     snapshot["forecast_horizon_seconds"] = horizon_sec
+    if snapshot.get("ai_lookback") is None and has_ckpt:
+        raw_lb = getattr(predictor_instance, "lookback", None)
+        if isinstance(raw_lb, (int, float)) and not isinstance(raw_lb, bool) and int(raw_lb) > 0:
+            snapshot["ai_lookback"] = int(raw_lb)
     return snapshot
 
 
@@ -864,11 +888,25 @@ async def receive_telemetry(telemetry: TelemetryData):
 
     # Chạy AI Predictor GRU thuần túy trên chuỗi lịch sử sạch của TelemetryService (Zero Fallback)
     predicted: Optional[float] = None
+    hist = telemetry_service.get_history()
     try:
-        predicted = await asyncio.to_thread(predictor_instance.predict, telemetry_service.get_history())
-        telemetry_service.set_predicted_bandwidth(predicted)
+        predicted = await asyncio.to_thread(predictor_instance.predict, hist)
+        raw_lb = getattr(predictor_instance, "lookback", None)
+        lb_val = int(raw_lb) if isinstance(raw_lb, (int, float)) and not isinstance(raw_lb, bool) and int(raw_lb) > 0 else None
+        telemetry_service.set_predicted_bandwidth(
+            predicted,
+            history_len=len(hist),
+            lookback=lb_val,
+        )
+    except InsufficientHistoryError as warmup_err:
+        logger.info(f"[Backend AI Warmup] {warmup_err}")
+        telemetry_service.set_ai_warmup(
+            history_len=warmup_err.history_len,
+            lookback=warmup_err.lookback,
+        )
     except (FileNotFoundError, ValueError, KeyError) as e:
-        logger.warning(f"[Backend AI Prediction Skipped] Không thể suy luận GRU: {e}")
+        logger.error(f"[Backend AI Prediction Error] Không thể suy luận GRU: {e}")
+        telemetry_service.set_ai_prediction_unavailable()
 
     # Đánh giá Policy đồng bộ theo chế độ vận hành hiện tại
     action, decision_meta = "NONE", {}

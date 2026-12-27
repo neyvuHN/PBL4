@@ -296,10 +296,12 @@ class TestTelemetryService(unittest.IsolatedAsyncioTestCase):
         self.service._state["predicted_bandwidth"] = 48.0
         self.service._history.extend([45.0, 47.0, 49.0])
 
-        # Chuyển sang tuyến mới "15": phải xóa history cũ và đồng bộ predicted_bandwidth
+        # Chuyển sang tuyến mới "15": phải xóa history cũ và chuyển sang trạng thái warm-up (predicted=None, is_ai_warmup=True)
         self.service.update_routing_state("15", "STEERED", {"ipv4_src": "10.0.5.10", "ipv4_dst": "10.0.4.11"})
         self.assertEqual(self.service.get_history(), [])
-        self.assertEqual(self.service._state["predicted_bandwidth"], 14.0)
+        self.assertIsNone(self.service._state["predicted_bandwidth"])
+        self.assertTrue(self.service._state["is_ai_warmup"])
+        self.assertEqual(self.service._state["ai_history_len"], 0)
 
         # Thêm số đo tuyến mới rồi cập nhật cùng path "15": không được xóa history
         self.service._history.append(15.5)

@@ -247,5 +247,19 @@ describe('NetworkOverviewPanels (Dashboard Top-N & Health)', () => {
     );
     expect(screen.getByText('AI Forecast')).toBeInTheDocument();
     expect(screen.queryByText(/T\+5s/)).not.toBeInTheDocument();
+
+    rerender(
+      React.createElement(MetricsCards, {
+        status: {
+          ...baseStatus,
+          predicted_bandwidth: null,
+          is_ai_warmup: true,
+          ai_history_len: 4,
+          ai_lookback: 20,
+        },
+        connectionState: 'LIVE_ACTIVE',
+      })
+    );
+    expect(screen.getByText('Warming up (4/20)')).toBeInTheDocument();
   });
 });

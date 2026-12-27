@@ -826,6 +826,31 @@ class TestCase2VsCase3Orchestration(unittest.IsolatedAsyncioTestCase):
         mock_policy.evaluate_scaling.assert_not_called()
         mock_policy.evaluate.assert_not_called()
 
+    @patch("backend_ai.api.routes.policy_engine")
+    @patch("backend_ai.api.routes.topology_service")
+    @patch("backend_ai.api.routes.predictor_instance")
+    async def test_on_telemetry_cycle_sets_warmup_instead_of_stale_prediction(self, mock_pred, mock_topo, mock_policy):
+        """Way B: Khi chưa đủ lookback sau chuyển tuyến, cập nhật is_ai_warmup=True & predicted_bandwidth=None."""
+        from backend_ai.ai.predictor import InsufficientHistoryError
+
+        system_state["mode"] = "AUTO_AI_STEER"
+        system_state["current_bandwidth"] = 117.0
+        system_state["predicted_bandwidth"] = 27.04
+        mock_pred.predict.side_effect = InsufficientHistoryError(history_len=4, lookback=20, feature_mode="bw_delta")
+        mock_topo.discover_transit_paths.return_value = {
+            "sorted_paths": [{"path_id": "16", "capacity_mbps": 50.0, "base_delay_ms": 10.0}],
+            "default_path_id": "16",
+        }
+        mock_policy.evaluate.return_value = ("HOLD", {})
+
+        await on_telemetry_cycle({"current_bandwidth": 117.0})
+
+        self.assertIsNone(system_state["predicted_bandwidth"])
+        self.assertTrue(system_state["is_ai_warmup"])
+        self.assertEqual(system_state["ai_history_len"], 4)
+        self.assertEqual(system_state["ai_lookback"], 20)
+        self.assertEqual(mock_policy.evaluate.call_args.kwargs["predicted_bw"], 117.0)
+
     async def test_control_network_mode_validation(self):
         from fastapi import HTTPException
         res_ll = await control_network(ControlRequest(action="SET_MODE", mode="BASELINE_LEAST_LOADED"))

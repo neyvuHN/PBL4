@@ -53,6 +53,7 @@ export function buildTelemetryCsv(points: ChartSeriesPoint[]): string {
     'telemetry_seq',
     'actual_mbps',
     'predicted_mbps',
+    'is_ai_warmup',
     'threshold_mbps',
     'latency_ms',
     'packet_loss_pct',
@@ -72,6 +73,9 @@ export function buildTelemetryCsv(points: ChartSeriesPoint[]): string {
       escapeCsvCell(pt.telemetrySeq ?? ''),
       escapeCsvCell(pt.actualBandwidth ?? ''),
       escapeCsvCell(pt.predictedBandwidth ?? ''),
+      escapeCsvCell(
+        pt.isAiWarmup === null || pt.isAiWarmup === undefined ? '' : pt.isAiWarmup ? 'true' : 'false'
+      ),
       escapeCsvCell(pt.thresholdMbps ?? ''),
       escapeCsvCell(pt.latencyMs ?? ''),
       escapeCsvCell(pt.packetLossPct ?? ''),

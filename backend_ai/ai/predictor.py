@@ -30,6 +30,19 @@ from backend_ai.ai.model import GRUForecaster
 logger = logging.getLogger("backend_ai.ai.predictor")
 
 
+class InsufficientHistoryError(ValueError):
+    """Ngoại lệ warm-up khi chuỗi quan sát chưa tích lũy đủ độ dài lookback của GRU."""
+
+    def __init__(self, history_len: int, lookback: int, feature_mode: str) -> None:
+        self.history_len = int(history_len)
+        self.lookback = int(lookback)
+        self.feature_mode = str(feature_mode)
+        super().__init__(
+            f"[AI Predictor Warmup] Chuỗi lịch sử ({self.history_len}/{self.lookback}) "
+            f"chưa đủ lookback={self.lookback} của mô hình GRU ({self.feature_mode})."
+        )
+
+
 class TrafficPredictor:
     """Class quản lý dự đoán lưu lượng mạng thời gian thực dùng GRU thuần túy (PredictionService)."""
 
@@ -131,13 +144,10 @@ class TrafficPredictor:
         Thực hiện suy luận GRU thuần túy từ chuỗi băng thông gần nhất (Fail-Fast).
         """
         if not recent_sequence:
-            raise ValueError("[AI Predictor ERROR] Chuỗi recent_sequence rỗng, không thể suy luận GRU.")
+            raise InsufficientHistoryError(0, self.lookback, self.feature_mode)
 
         if len(recent_sequence) < self.lookback:
-            raise ValueError(
-                f"[AI Predictor ERROR] Chuỗi lịch sử ({len(recent_sequence)}) nhỏ hơn "
-                f"lookback={self.lookback} của mô hình GRU ({self.feature_mode})."
-            )
+            raise InsufficientHistoryError(len(recent_sequence), self.lookback, self.feature_mode)
 
         try:
             window = recent_sequence[-self.lookback :]

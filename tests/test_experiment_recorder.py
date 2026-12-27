@@ -95,6 +95,9 @@ class TestExperimentRecorder(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(rows[0]["is_scaled"], "True")
             self.assertEqual(rows[0]["effective_capacity_mbps"], "150.0")
             self.assertEqual(rows[0]["last_scaling_action"], "SCALE_UP")
+            self.assertIn("is_ai_warmup", rows[0])
+            self.assertIn("ai_history_len", rows[0])
+            self.assertIn("ai_lookback", rows[0])
 
             log_text = log_path.read_text(encoding="utf-8")
             self.assertIn("Sample backend event during experiment", log_text)

@@ -1,5 +1,6 @@
 .PHONY: help ryu ryu-stp topo backend backend-manual client frontend validate-topo \
         ryu-leaf-spine backend-leaf-spine topo-leaf-spine scenario-leaf-spine \
+        plot-ui-csv plot-ui-compare \
         clean-mn clean-ryu clean-iperf clean-all \
         case-0 case-1 case-2 case-3 \
         scenario-1 scenario-2 scenario-3 scenario-4 scenario-5
@@ -66,6 +67,9 @@ help:
 	@echo "   make ryu TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_large.json"
 	@echo "   make backend TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_large.json"
 	@echo "   make topo TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_large.json"
+	@echo "7. Vẽ biểu đồ nhanh từ file CSV xuất trên Web NOC (Export CSV):"
+	@echo "   make plot-ui-csv CSV=logs/experiments/sdn-telemetry-history-AI_warmup.csv Y_MAX=170"
+	@echo "   make plot-ui-compare CSVS=\"c1.csv c2.csv c3.csv\" LABELS='\"Case 1\" \"Case 2\" \"Case 3\"' OUT=compare.svg Y_MAX=170"
 	@echo "=================================================================="
 
 # ==============================================================================
@@ -174,6 +178,31 @@ topo-leaf-spine:
 
 scenario-leaf-spine:
 	sudo TOPOLOGY_METADATA_PATH=$(LEAF_SPINE_META) RECORD_RUN="$(strip $(RECORD_RUN))" PYTHONPATH=. $(PYTHON) network/topo_v1.py -c scenarios/scenario_leaf_spine_demo.yaml $(SEED_ARG)
+
+# ==============================================================================
+# 5. VẼ BIỂU ĐỒ NHANH TỪ FILE CSV XUẤT TRÊN WEB NOC (EXPORT CSV)
+# ==============================================================================
+PLOT_PYTHON = $(if $(wildcard .venv/bin/python),.venv/bin/python,$(PYTHON))
+Y_MAX_ARG = $(if $(strip $(Y_MAX)),--y-max $(strip $(Y_MAX)),)
+OUT_ARG = $(if $(strip $(OUT)),-o "$(strip $(OUT))",)
+TITLE_ARG = $(if $(strip $(TITLE)),--title "$(strip $(TITLE))",)
+LABELS_ARG = $(if $(strip $(LABELS)),--labels $(LABELS),)
+
+plot-ui-csv:
+	@if [ -z "$(strip $(CSV))" ]; then \
+		echo "[ERROR] Thiếu tham số CSV=... (Principle VIII: không dùng file mặc định)." >&2; \
+		echo "Ví dụ: make plot-ui-csv CSV=logs/experiments/sdn-telemetry-history-AI_warmup.csv Y_MAX=170" >&2; \
+		exit 1; \
+	fi
+	$(PLOT_PYTHON) scripts/plot_ui_telemetry_csv.py "$(strip $(CSV))" $(Y_MAX_ARG) $(OUT_ARG) $(TITLE_ARG)
+
+plot-ui-compare:
+	@if [ -z "$(strip $(CSVS))" ]; then \
+		echo "[ERROR] Thiếu tham số CSVS=... (Principle VIII: không dùng file mặc định)." >&2; \
+		echo "Ví dụ: make plot-ui-compare CSVS=\"case1.csv case2.csv case3.csv\" LABELS='\"Case 1\" \"Case 2\" \"Case 3\"' OUT=compare.svg Y_MAX=170" >&2; \
+		exit 1; \
+	fi
+	$(PLOT_PYTHON) scripts/plot_ui_telemetry_csv.py $(CSVS) $(LABELS_ARG) $(OUT_ARG) $(Y_MAX_ARG) $(TITLE_ARG)
 
 clean-mn:
 	sudo mn -c
