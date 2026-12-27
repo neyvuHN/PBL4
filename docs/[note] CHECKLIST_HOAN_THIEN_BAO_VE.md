@@ -12,7 +12,8 @@
     2. `BASELINE_1` (Case 1 — Reactive Cost Steering theo tải hiện tại)
     3. `AUTO_AI_STEER` (Case 2 — Proactive AI-SDN Steering theo GRU `T+2s`)
     4. `AUTO_AI_SCALE` / `AUTO_AI` (Case 3 — Proactive AI Steering + Dynamic Bandwidth Scaling)
-  - **Bổ sung hoặc chạy thêm 1 kịch bản tải tăng dốc theo dạng ramp** (tăng dần đều thay vì chỉ step-burst tức thời) để chứng minh rõ lợi thế dự báo sớm `T+2s` của mô hình GRU trước khi đường tải thực tế chạm ngưỡng nghẽn so với Reactive (`Case 1`).
+  - [ ] **Chạy thêm kịch bản tải tăng dốc (`ramp-load`) + bộ đối chứng 4 Case:**
+    - Bổ sung 1 file kịch bản ramp trong `scenarios/` (tăng dần đều thay vì chỉ step-burst tức thời) để thấy rõ trên biểu đồ Web NOC: đường dự báo GRU `T+2s` vượt ngưỡng **trước** đường tải thực tế, giúp hệ thống chuyển sang `STEERED` **trước khi nghẽn xảy ra** — khắc phục lập luận *"chỉ tốt trên step-burst thì không khác reactive"* so với `Case 1`.
   - Dùng nút **Export CSV** trên biểu đồ `TrafficChart` ở Web NOC (hoặc bật công tắc `RECORD_RUN=case0`..`case3` khi chạy `make ryu` / `make backend` / `make topo` để tự động lưu `telemetry.csv`, `backend.log`, `ryu.log`, và `iperf/` dưới `logs/experiments/<ten_phien>/`) để tổng hợp thành bảng và biểu đồ so sánh đưa vào báo cáo/slide:
     - Thời gian mạng bị nghẽn (`>= 85%` utilization)
     - Tỷ lệ mất gói (`Packet Loss %`) & Độ trễ (`RTT` trung bình / P95)
@@ -76,6 +77,16 @@
     - `make backend TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_leaf_spine.json`
     - `make topo TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_leaf_spine.json` (rồi chạy `scenario_leaf_spine_demo.yaml` từ UI hoặc `sudo TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_leaf_spine.json PYTHONPATH=. python3 network/topo_v1.py -c scenarios/scenario_leaf_spine_demo.yaml`)
 - [ ] **Chạy demo live chuyển đổi `TOPOLOGY_METADATA_PATH` trên Mininet + Ryu + Web NOC trước khi bảo vệ.**
+- [ ] **Chạy kiểm chứng & đo 3 chỉ số trên Topology quy mô lớn (`backend_ai/config/topology_metadata_large.json` — 59 thiết bị: 25 switch + 34 host, 84 liên kết):**
+  - *Cấu trúc:* `DMZ` + 4 chi nhánh (`BRANCH_A..D`) + `Regional Agg` (`19, 20`) + 4 tuyến `WAN` (`21..24`, hỗ trợ `Dynamic Bandwidth Scaling`) + `HQ Dual Core` (`7, 8`) + `Data Center` (`3, 4, 9, 10, 25`). Tạo qua `TOPOLOGY_METADATA_PATH` không sửa code Python/TypeScript, vừa chứng minh mở rộng trên cụm 2 Server (Server 1: Mininet/OVS, Server 2: Ryu + Backend AI) vừa đạt dư tiêu chí `>= 35 nodes / >= 50 links` của `T033`.
+  - *Lệnh chạy nhanh:*
+    - `make ryu TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_large.json`
+    - `make backend TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_large.json`
+    - `make topo TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_large.json`
+  - **3 chỉ số cần đo & ghi nhận khi chạy topo lớn:**
+    1. **Thời gian khám phá đồ thị của Ryu + Backend:** thời gian từ lúc Mininet kết nối tới khi Ryu/LLDP và `TopologyService` đồng bộ đủ 59 thiết bị & 84 liên kết lên Web NOC.
+    2. **Độ ổn định chu kỳ `poll_once()` (~`0.5s`):** đo phân bố chu kỳ polling trong `backend.log`, **so sánh trực tiếp** với lúc chạy 1 VM đơn lẻ từng bị vọt lên `1.24–2.54s` (xem `docs/MONITORING_SC4_EVALUATION.md`).
+    3. **Độ mượt pan/zoom/drag trên `@xyflow/react`:** kiểm tra trực quan trên trình duyệt (Laptop Windows) khi dựng toàn bộ 59 nodes / 84 links kèm animation luồng.
 - [ ] **Kiểm tra trạng thái các lỗi tooling/test phụ (nếu cần chạy full CI):**
   - Cài `httpx` trong `.venv` nếu chạy nhóm `tests/e2e_layer2/` dùng `TestClient` (`test_e2e_01`, `test_e2e_02`, `test_e2e_06`, `test_layer2_independent_acceptance.py`).
   - Cài `eslint` + `eslint-config-next` trong `frontend/` nếu cần chạy `npm run lint` tự động.

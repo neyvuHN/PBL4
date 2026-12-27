@@ -998,6 +998,28 @@ class TestTopologyValidator(unittest.TestCase):
         self.assertFalse(is_valid)
         self.assertTrue(any("TUYỆT ĐỐI CẤM liên kết trực tiếp giữa Host và Host" in e for e in errors))
 
+    def test_34_reject_oversized_linux_interface_name(self):
+        """Invariant 14: Chặn tên thiết bị làm '<node>-eth<port>' vượt 15 ký tự của Linux IFNAMSIZ."""
+        topo = {
+            "version": "1.0.0",
+            "devices": {
+                "1": {"dpid": "0000000000000001", "type": "switch", "tier": 1, "is_critical": False, "zone": "LAN", "label": "S1", "sublabel": "S1"},
+                "lg_cloud_gw": {
+                    "ip": "10.0.1.10/24", "mac": "00:00:00:00:01:10", "bandwidth": "100M",
+                    "label": "Cloud GW", "sublabel": "GW", "type": "host", "zone": "LAN",
+                    "attached_switch": "1", "attached_port": 1
+                }
+            },
+            "links": [
+                {"src": "1", "src_port": 1, "dst": "lg_cloud_gw", "dst_port": 1, "capacity": "100M", "delay": "1ms", "max_queue_size": 1000}
+            ],
+            "zones": {"LAN": {"display_name": "LAN", "order": 1, "color_theme": "blue", "color_hex": "#3b82f6"}},
+            "policy_thresholds": {"congestion_ratio": 0.85, "restore_ratio": 0.60}
+        }
+        is_valid, errors = validate_topology_metadata(topo)
+        self.assertFalse(is_valid)
+        self.assertTrue(any("lg_cloud_gw-eth1" in e and "15 ký tự" in e for e in errors))
+
 
 if __name__ == "__main__":
     unittest.main()

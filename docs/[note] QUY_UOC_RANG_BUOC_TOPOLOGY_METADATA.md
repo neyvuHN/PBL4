@@ -180,7 +180,7 @@ Cung cấp các thông số ngưỡng kích hoạt chuyển tuyến tự động
 
 ## 3. Ràng Buộc Toàn Vẹn Đồ Thị Mạng (Graph Topological Invariants)
 
-Một file `topology_metadata.json` hợp lệ bắt buộc phải thỏa mãn **13 định luật đồ thị và bảo mật giao thức**:
+Một file `topology_metadata.json` hợp lệ bắt buộc phải thỏa mãn **14 định luật đồ thị và bảo mật giao thức**:
 
 1. **Ràng buộc Tham chiếu Hợp lệ (Referential Integrity)**:
    * Mọi `src` và `dst` trong `links` **BẮT BUỘC PHẢI TỒN TẠI** trong từ điển `devices`. Cấm link trỏ tới node ma.
@@ -225,6 +225,15 @@ Một file `topology_metadata.json` hợp lệ bắt buộc phải thỏa mãn *
     * **Quy ước**:
       * Nếu ID thiết bị trong `devices` là chuỗi số (`"1"`, `"2"`, `"10"`) $\rightarrow$ Tên switch trong Mininet tự động thêm tiền tố: `f"s{id}"` (`s1`, `s2`, `s10`).
       * Nếu ID thiết bị đã có chữ cái (`"leaf1"`, `"spineA"`, `"wan_1"`) $\rightarrow$ Giữ nguyên tên gốc, không thêm tiền tố `s` tránh lỗi tên dị dạng (`sleaf1`).
+14. **Ràng buộc Độ Dài Tên Card Mạng Linux (`IFNAMSIZ <= 15` ký tự — Chống lỗi Mininet `"name" not a valid ifname`)**:
+    * Nhân Linux giới hạn tên mỗi card mạng (`ifname` trong `ip link`) tối đa **15 ký tự** (`IFNAMSIZ = 16` byte tính cả byte `\0` kết thúc chuỗi).
+    * Khi tạo liên kết, Mininet đặt tên card mạng ở hai đầu dây theo dạng `<node_name>-eth<port>` (ví dụ `s1-eth3`, `lg_cloud-eth1`). Nếu vượt quá 15 ký tự (vd `lg_cloud_gw-eth1` dài 16 ký tự), Linux từ chối tạo giao diện mạng và làm Mininet dừng ngay lập tức.
+    * **Quy ước bắt buộc**: Tổng độ dài `len(f"{mininet_node_name}-eth{port}") <= 15` cho mọi liên kết trong `links` (nên đặt ID/name thiết bị `<= 9` ký tự).
+
+> **Lệnh kiểm tra nhanh toàn bộ 14 định luật ở terminal (chạy trước khi bật Mininet/Backend):**
+> ```bash
+> make validate-topo TOPOLOGY_METADATA_PATH=backend_ai/config/<ten_file>.json
+> ```
 
 ---
 

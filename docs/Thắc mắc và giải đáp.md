@@ -658,4 +658,38 @@ Mô hình **PyTorch GRU** không hề đứng ngoài trang trí mà tham gia tr�
    * **Case 2 (`AUTO_AI_STEER`)**: Dùng **GRU + `Cost(p)`** để **chỉ bẻ tuyến (`REROUTE`/`RESTORE`)**, **tắt** Dynamic Bandwidth Scaling (`pause_scaling_non_auto()`).
    * **Case 3 (`AUTO_AI_SCALE` / `AUTO_AI`)**: Dùng **GRU + bật Dynamic Bandwidth Scaling** (`evaluate_scaling` dùng `predicted_bw` để mở rộng băng thông tuyến gốc trước khi fallback sang `REROUTE` nếu vẫn vượt ngưỡng).
 
+---
+
+## CÂU HỎI: KHI DEMO 3 LAPTOP THEO `REAL_DEVICE_DEMO_GUIDE.md`, TẠO 10 CLIENT ẢO MỖI CÁI TẢI 1 FILE `500MB` QUA `WAN2` SAO LẠI KHÔNG BỊ NGHẼN? TỔNG DUNG LƯỢNG TẢI QUA LÀ BAO NHIÊU VÀ KHÔNG BÁO NGHẼN NHƯ VẬY CÓ SAI KHÔNG?
+
+> **Tình huống thực tế:** Khi chạy 10 client tải đồng thời mỗi client 1 file `500MB` qua cầu `socat` trên `WAN2`, biểu đồ Web NOC chỉ dao động quanh `35–50 Mbps`, đường đứt đỏ `Congestion Threshold` nằm ở `127,5 Mbps` (`WAN2` đang hiển thị `Capacity: 150 Mbps`), và hệ thống không báo nghẽn.
+
+### TRẢ LỜI: **KHÔNG SAI — ĐÂY LÀ HÀNH VI ĐÚNG CẢ VỀ NGUYÊN LÝ TCP LẪN LOGIC ĐO ĐẠC CỦA HỆ THỐNG**
+
+### 1. Tổng dung lượng được tải qua là bao nhiêu?
+* **`10 client × 500 MB = 5.000 MB`** (tương đương **`5 GB`**, hay **`40.000 Megabit`**).
+* Với tốc độ thực tế trên đồ thị đang ổn định quanh **`40 Mbps` (`5 MB/s`)**:
+  * Thời gian để tải hết toàn bộ `5.000 MB` qua đường này là khoảng **`5.000 / 5 = 1.000 giây` (~16–17 phút)** *(do tất cả các luồng chia sẻ chung băng thông đường truyền, chứ không phải 10 luồng cộng dồn thành `10 × 50 = 500 Mbps`)*.
+
+### 2. Vì sao tạo 10 client tải cùng lúc qua WAN2 mà lại KHÔNG bị báo nghẽn?
+Có **3 nguyên nhân cộng hưởng**:
+1. **WAN2 trên màn hình lúc đó ĐANG ở mức `150 Mbps` (do đã `SCALE_UP` từ trước và chưa `SCALE_DOWN`):**
+   * Trên thẻ `Discovered Candidate Paths (3)`, `WAN2 (Path B) (#16)` đang có **`Capacity: 150 Mbps`**, nên đường đứt đỏ **`Congestion Threshold (85%)`** nằm ở **`127,5 Mbps`** (chứ không phải `42,5 Mbps` của `50M`).
+   * Lưu lượng thực đo chạy đều ở **`35–50 Mbps`**: vừa **nhỏ hơn rất nhiều** ngưỡng nghẽn `127,5 Mbps` (nên không `STEERED`), vừa **lớn hơn ngưỡng hạ nhiệt `30 Mbps`** (`60%` của `50 Mbps` gốc) nên bộ đếm `30s` của `SCALE_DOWN` không thể hoàn thành, giữ `WAN2` ở `150 Mbps`.
+2. **Bản chất kiểm soát tắc nghẽn của TCP (Fair-Share):**
+   * Tải file HTTP dùng **TCP**. Khi mở 10 client cùng lúc, **10 luồng TCP tự chia sẻ** băng thông khả dụng (mỗi luồng chỉ kéo khoảng **`4–5 Mbps`**) chứ không tự đẩy lưu lượng vượt trần đường truyền như UDP `iPerf3`.
+3. **Giới hạn thực tế ở trình duyệt, ổ đĩa, Wi-Fi & HTTP Server (`~40–50 Mbps`):**
+   * Nếu 10 client là 10 tab trên cùng 1 trình duyệt Chrome/Edge, trình duyệt giới hạn tối đa **6 kết nối HTTP/1.1 song song** tới cùng một `IP:port` (`:9001`), 4 file còn lại phải xếp hàng chờ.
+   * Ngoài ra, `python -m http.server`, tốc độ đọc/ghi đồng thời nhiều file `500 MB` trên ổ đĩa, sóng Wi-Fi và một tiến trình `socat` chuyển tiếp thường đạt trần quanh **`40–50 Mbps`** nên lưu lượng không vọt tới `127,5 Mbps`.
+
+### 3. Không báo nghẽn như vậy có sai không?
+* **Hoàn toàn KHÔNG sai:**
+  * Về phía mạng trục (`WAN2` đang có sức chứa `150 Mbps`): lưu lượng thực đi qua chỉ đạt `~40 Mbps` (`~27%` công suất), tức đường ống `150 Mbps` đang hoàn toàn thông thoáng — nếu hệ thống báo nghẽn lúc này mới là báo sai.
+  * Về phía người dùng cuối: từng client chỉ **tải chậm đi** (chia `~40 Mbps` cho nhiều luồng song song, tổng thời gian tải kéo dài lên ~16–17 phút), không gây tràn hàng đợi hay rớt gói trên switch lõi.
+
+### 4. Cách xử lý để demo thấy nghẽn & bẻ tuyến đúng ý
+* **Đưa `WAN2` về `50 Mbps` trước khi bấm tải:** Dừng tải để lưu lượng tụt về `< 30 Mbps` liên tục trong `30s` cho hệ thống tự `SCALE_DOWN` về `50M` (hoặc khởi động lại `make topo` + `make backend`). Khi đó `Congestion Threshold` hạ về **`42,5 Mbps`**, mức tải `40–50 Mbps` sẽ chạm/vượt ngưỡng để kích `STEERED`.
+* **Nếu muốn test vượt ngưỡng `127,5 Mbps` khi `WAN2` đang `150M`:** Dùng **`iPerf3` trong `mininet>`** hoặc chạy `scenarios/scenario_5_ai_rerouting_benchmark.yaml` thay cho tải file HTTP qua Wi-Fi/`socat`.
+
+
 

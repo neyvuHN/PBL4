@@ -1,4 +1,4 @@
-.PHONY: help ryu ryu-stp topo backend backend-manual client frontend \
+.PHONY: help ryu ryu-stp topo backend backend-manual client frontend validate-topo \
         ryu-leaf-spine backend-leaf-spine topo-leaf-spine scenario-leaf-spine \
         clean-mn clean-ryu clean-iperf clean-all \
         case-0 case-1 case-2 case-3 \
@@ -48,7 +48,8 @@ help:
 	@echo "   make topo         : Khởi chạy Mininet Topology cơ bản (sudo)"
 	@echo "   make backend      : Khởi chạy FastAPI Backend Server (AUTO_AI)"
 	@echo "   make backend-manual: Khởi chạy FastAPI Backend Server (MANUAL - cho case-0/case-1)"
-	@echo "   make frontend     : Khởi chạy Next.js Web NOC Dashboard"
+	@echo "   make frontend     : Khởi chạy Next.js Web NOC Dashboard"`
+	@echo "   make validate-topo: Kiểm tra hợp lệ file topology JSON (mặc định topology_metadata.json, hoặc thêm TOPOLOGY_METADATA_PATH=...)"
 	@echo "   make clean-all    : Dọn dẹp toàn bộ Mininet, Ryu, iPerf & giải phóng cổng"
 	@echo ""
 	@echo "4. Bật Tự Động Ghi CSV/Log Thực Nghiệm (Mặc định TẮT):"
@@ -61,6 +62,10 @@ help:
 	@echo "   make topo-leaf-spine      : Terminal 3 - Mininet (rồi bấm Run từ Web NOC)"
 	@echo "   make scenario-leaf-spine  : Terminal 3 - Mininet + chạy thẳng scenario_leaf_spine_demo.yaml"
 	@echo "   make frontend             : Terminal 4 - Web NOC Dashboard"
+	@echo "6. Demo whole new topology (vd: topology_metadata_large.json)"
+	@echo "   make ryu TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_large.json"
+	@echo "   make backend TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_large.json"
+	@echo "   make topo TOPOLOGY_METADATA_PATH=backend_ai/config/topology_metadata_large.json"
 	@echo "=================================================================="
 
 # ==============================================================================
@@ -136,6 +141,12 @@ backend-manual:
 
 frontend:
 	cd frontend && npm run dev
+
+VALIDATE_TARGET = $(if $(strip $(TOPOLOGY_METADATA_PATH)),$(strip $(TOPOLOGY_METADATA_PATH)),backend_ai/config/topology_metadata.json)
+
+validate-topo:
+	@echo ">>> [Gatekeeper] Đang kiểm tra topology metadata: $(VALIDATE_TARGET)"
+	@PYTHONPATH=. uv run $(PYTHON) -c 'import sys; from backend_ai.utils.topology_validator import validate_topology_metadata; p = sys.argv[1]; ok, errs = validate_topology_metadata(p, require_orchestration_profiles=True); print("Valid:", ok); [print(" -", e) for e in errs]; sys.exit(1) if not ok else None; from backend_ai.services.topology_service import TopologyService; ts = TopologyService(metadata_path=p); fab = ts.discover_transit_paths(); print("Transit paths:", [x["path_id"] for x in fab["sorted_paths"]], "Default:", fab["default_path_id"])' "$(VALIDATE_TARGET)"
 
 # ==============================================================================
 # 4. DEMO TOPOLOGY-AGNOSTIC (LEAF-SPINE 3x3 - COPY/PASTE HOẶC CHẠY SHORTCUT)

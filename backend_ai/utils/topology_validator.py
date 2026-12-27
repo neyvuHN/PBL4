@@ -23,6 +23,8 @@ HEX_COLOR_REGEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 BW_REGEX = re.compile(r"^[0-9]+(\.[0-9]+)?\s*(M|G|Mbps|Gbps)?$", re.IGNORECASE)
 DELAY_REGEX = re.compile(r"^[0-9]+(\.[0-9]+)?\s*(ms|s)?$", re.IGNORECASE)
 SWITCH_PREFIX_DIGIT_REGEX = re.compile(r"^s(\d+)$", re.IGNORECASE)
+# Nhân Linux giới hạn tên card mạng (IFNAMSIZ = 16, tối đa 15 ký tự hiển thị)
+MAX_LINUX_IFNAME_LEN = 15
 
 # Tập hợp kiểu thiết bị hợp lệ (Principle II & XIII)
 ALLOWED_SWITCH_TYPES = {
@@ -763,6 +765,23 @@ def validate_topology_metadata(
             elif node_id in hosts:
                 if p_num < 1:
                     errors.append(f"Liên kết thứ {idx}: Cổng {p_num} trên host '{node_id}' không hợp lệ (phải >= 1).")
+
+        # Invariant 14: Linux Interface Name Guard (IFNAMSIZ - 1 = 15 ký tự)
+        for node_id, p_num in [(u_id, u_p), (v_id, v_p)]:
+            if node_id in switches:
+                mn_node_name = f"s{node_id}" if node_id.isdigit() else node_id
+            elif node_id in hosts:
+                dev_obj = devices.get(node_id, {})
+                mn_node_name = str(dev_obj.get("name", node_id)).strip()
+            else:
+                continue
+            ifname = f"{mn_node_name}-eth{p_num}"
+            if len(ifname) > MAX_LINUX_IFNAME_LEN:
+                errors.append(
+                    f"Liên kết thứ {idx}: Tên card mạng Linux '{ifname}' dài {len(ifname)} ký tự "
+                    f"(vượt tối đa {MAX_LINUX_IFNAME_LEN} ký tự IFNAMSIZ). "
+                    f"Hãy rút ngắn ID/name của thiết bị '{node_id}' (khuyến nghị <= 9 ký tự)."
+                )
 
         # Invariant 2 & 3: Port Exclusivity (Độc quyền cổng vật lý)
         for node_id, p_num in [(u_id, u_p), (v_id, v_p)]:
