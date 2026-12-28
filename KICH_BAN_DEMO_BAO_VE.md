@@ -105,6 +105,19 @@ Những màn demo ngắn 15–30 giây này trả lời trước các câu hỏi
      ```
 4. **Kiểm tra chi tiết từng Node & Link (`NodeInspectorDrawer` + `Devices & Diagnostics`):**
    - Click vào một switch bất kỳ trên `Topology Map` (ví dụ `s12` hoặc `s16`) để mở `NodeInspectorDrawer`, chỉ rõ **Peak Port Load**, danh sách liên kết lân cận cùng **RTT & Packet Loss đo từ Active Probe**, và biểu diễn tính năng **Save / Restore Layout Versions** khi sắp xếp sơ đồ NOC.
+5. **Show & So sánh `Throughput` (tại Switch) vs. `Goodput` (tại Đầu cuối) bằng số liệu thật:**
+   - **Cách xem `Throughput` (tổng lưu lượng L2 qua cổng Switch):**
+     - *Web NOC Live:* Đường **`Actual Bandwidth (Mbps)`** trên biểu đồ `TrafficChart` và thông số `Mbps` trên từng cạnh của `Topology Map`.
+     - *File CSV (`logs/experiments/<ten_phien>/telemetry.csv` khi bật `RECORD_RUN`, hoặc nút **Export CSV**):* Cột **`current_bandwidth_mbps`** (vẽ nhanh bằng `make plot-ui-csv CSV=... Y_MAX=170` hoặc `make plot-ui-compare`).
+     - *Ryu REST API thô:* `curl http://127.0.0.1:8080/v1.0/telemetry/summary` (xem `port_bandwidth_map`, `port_utilization_map`, `max_bandwidth_mbps`).
+   - **Cách xem `Goodput` (dữ liệu hữu ích đầu nhận tầng ứng dụng):**
+     - *Log `iperf3` (`logs/experiments/<ten_phien>/iperf/*.log` khi bật `RECORD_RUN`):* Chạy lệnh `grep -E "sender|receiver" logs/experiments/<ten_phien>/iperf/*.log`, đối chiếu cột `Bitrate` ở dòng **`receiver`** (cùng `Retr` ở TCP hoặc `Lost/Total Datagrams` ở UDP).
+     - *Trình duyệt Laptop 3 (Trinh):* Tốc độ `MB/s` lúc tải `test_500MB.bin` ($\times 8 \rightarrow \text{Mbps}$).
+   - **Cách show & nói trước hội đồng:**
+     - Mở song song biểu đồ/CSV **Throughput** và terminal chạy `grep -E "sender|receiver"` (**Goodput**). Nhấn mạnh: khi thông thoáng, Goodput đạt tối đa ~`96.4%` Throughput (trừ header L2–L4); khi nghẽn, **Throughput ở cổng switch vẫn chạm trần `50 Mbps`** (chứa toàn gói gửi lại) nhưng **Goodput ở `receiver` tụt mạnh**.
+     - *Số liệu đối chứng sẵn có trong `logs/experiments/` (`seed=42`):*
+       - **`case0_seed42`:** Luồng UDP `005_burst_h_traf_a_95.log` bắn `50.0 Mbps` nhưng `receiver` chỉ nhận **`29.3 Mbps`** (`41%` loss); luồng TCP nền `001_branch_a_web_workload.log` bị nghẽn tụt về `0.00 bits/sec` lúc `166s–177s` (`680 Retr`, Goodput trung bình `11.0 Mbps`).
+       - **`case2_seed42` vs `case3_seed42`:** Trên cùng luồng `006_burst_h_traf_b_98.log` bắn `45.0 Mbps`, `case2_seed42` giữ được **`39.9 Mbps`** (`11%` loss) và `case3_seed42` nâng lên **`42.7 Mbps`** (loss giảm còn **`4.9%`**).
 
 ---
 

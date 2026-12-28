@@ -1178,5 +1178,41 @@ class TestAntiFlappingExecutionIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(policy_engine._get_instance()._last_steer_monotonic)
 
 
+class TestPolicyReferenceBandwidthFallback(unittest.TestCase):
+    """Kiểm chứng fallback sang reference_bandwidth_mbps phải log WARNING tường minh (Principle VIII)."""
+
+    @patch("backend_ai.decision.policy.topology_service.discover_transit_paths")
+    def test_fallback_to_reference_bandwidth_logs_warning_and_rejects_bool(self, mock_discover):
+        mock_discover.return_value = {
+            "default_path_id": "UNKNOWN_DEFAULT",
+            "sorted_paths": [{"path_id": "PATH_1", "capacity_mbps": 20.0}],
+        }
+        meta_with_ref = {
+            "policy_thresholds": {
+                "congestion_ratio": 0.85,
+                "restore_ratio": 0.60,
+                "sla_max_delay_ms": 100.0,
+                "reference_bandwidth_mbps": 250.0,
+            }
+        }
+        with patch("backend_ai.decision.policy.topology_service.metadata", meta_with_ref):
+            with self.assertLogs("backend_ai.decision.policy", level="WARNING") as cm:
+                eng = AutonomousPolicyEngine()
+            self.assertEqual(eng.capacity_mbps, 250.0)
+            self.assertTrue(any("reference_bandwidth_mbps" in line for line in cm.output))
+
+        meta_bool_ref = {
+            "policy_thresholds": {
+                "congestion_ratio": 0.85,
+                "restore_ratio": 0.60,
+                "sla_max_delay_ms": 100.0,
+                "reference_bandwidth_mbps": True,
+            }
+        }
+        with patch("backend_ai.decision.policy.topology_service.metadata", meta_bool_ref):
+            with self.assertRaises(ValueError):
+                AutonomousPolicyEngine()
+
+
 if __name__ == "__main__":
     unittest.main()

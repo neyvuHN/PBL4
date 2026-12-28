@@ -664,6 +664,44 @@ class TestTopologyService(unittest.TestCase):
         finally:
             self.service.clear_scaled_link_capacities()
 
+    def test_ospf_cost_uses_ssot_reference_bandwidth_and_rejects_invalid_capacity(self):
+        """Kiểm chứng TopologyService dùng reference_bandwidth_mbps từ metadata (không hardcode 1000.0) và fail-fast nếu link <= 0M."""
+        import tempfile
+        custom_meta = {
+            "policy_thresholds": {
+                "congestion_ratio": 0.85,
+                "restore_ratio": 0.60,
+                "reference_bandwidth_mbps": 200.0,
+            },
+            "devices": {
+                "1": {"dpid": "0000000000000001", "label": "SW1", "type": "switch"},
+                "2": {"dpid": "0000000000000002", "label": "SW2", "type": "wan"},
+                "3": {"dpid": "0000000000000003", "label": "SW3", "type": "switch"},
+            },
+            "links": [
+                {"src": "1", "src_port": 1, "dst": "2", "dst_port": 1, "capacity": "100M", "delay": "5ms"},
+                {"src": "2", "src_port": 2, "dst": "3", "dst_port": 1, "capacity": "100M", "delay": "5ms"},
+            ],
+            "zones": {},
+        }
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tf:
+            json.dump(custom_meta, tf)
+            tmp_path = tf.name
+        try:
+            svc = TopologyService(metadata_path=tmp_path)
+            disc = svc.discover_transit_paths(source_id="1", target_id="3")
+            # Mỗi chặng: (200.0 / 100.0) + 5.0 = 7.0 -> 2 chặng = 14.0
+            self.assertEqual(disc["paths"]["2"]["ospf_cost"], 14.0)
+
+            bad_meta = json.loads(json.dumps(custom_meta))
+            bad_meta["links"][0]["capacity"] = "0M"
+            svc.metadata = bad_meta
+            with self.assertRaises(ValueError):
+                svc.discover_transit_paths(source_id="1", target_id="3")
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
 
 if __name__ == "__main__":
     unittest.main()

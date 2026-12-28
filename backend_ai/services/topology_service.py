@@ -1448,6 +1448,48 @@ class TopologyService:
         )
         return link_keys
 
+    def _get_reference_bandwidth_mbps(self) -> float:
+        """
+        Lấy Reference Bandwidth (Mbps) để chuẩn hóa OSPF Cost từ SSOT metadata:
+        1. Ưu tiên 'policy_thresholds.reference_bandwidth_mbps' nếu được khai báo.
+        2. Nếu không khai báo trong metadata, tự động phát hiện max capacity trong các switch links (tương tự Ryu).
+        """
+        policy_cfg = (self.metadata or {}).get("policy_thresholds") or {}
+        if (
+            isinstance(policy_cfg, dict)
+            and "reference_bandwidth_mbps" in policy_cfg
+            and policy_cfg["reference_bandwidth_mbps"] is not None
+        ):
+            raw_ref = policy_cfg["reference_bandwidth_mbps"]
+            if isinstance(raw_ref, bool):
+                raise ValueError(
+                    f"[TopologyService ERROR] 'reference_bandwidth_mbps' không thể là kiểu boolean: {raw_ref!r}"
+                )
+            ref_val = float(raw_ref)
+            if ref_val <= 0.0:
+                raise ValueError(
+                    f"[TopologyService ERROR] 'reference_bandwidth_mbps' phải > 0, nhận: {ref_val}"
+                )
+            return ref_val
+
+        devices = (self.metadata or {}).get("devices") or {}
+        discovered_bws: List[float] = []
+        for lk in (self.metadata or {}).get("links") or []:
+            src_dev = devices.get(str(lk.get("src", "")).strip(), {})
+            dst_dev = devices.get(str(lk.get("dst", "")).strip(), {})
+            if ("ip" in src_dev and "mac" in src_dev) or ("ip" in dst_dev and "mac" in dst_dev):
+                continue
+            cap_val = self._get_effective_link_capacity_mbps(lk)
+            if cap_val > 0.0:
+                discovered_bws.append(cap_val)
+
+        if not discovered_bws:
+            raise KeyError(
+                "[TopologyService ERROR] Thiếu 'reference_bandwidth_mbps' trong 'policy_thresholds' "
+                "và không tìm thấy dung lượng switch link hợp lệ trong 'links' (Principle VIII & X)!"
+            )
+        return max(discovered_bws)
+
     def _build_switch_adjacency(self) -> Dict[str, Dict[str, Dict[str, Any]]]:
         """
         Xây dựng đồ thị kề của tất cả các Switch từ mảng links (SSOT).
@@ -1457,6 +1499,7 @@ class TopologyService:
         adj: Dict[str, Dict[str, Dict[str, Any]]] = {}
         links = self.metadata.get("links", [])
         devices = self.metadata.get("devices", {})
+        ref_bw: Optional[float] = None
 
         for lk in links:
             u = str(lk.get("src", "")).strip()
@@ -1487,8 +1530,14 @@ class TopologyService:
                 )
 
             cap_mbps = self._get_effective_link_capacity_mbps(lk)
+            if cap_mbps <= 0.0:
+                raise ValueError(
+                    f"[TopologyService ERROR] Liên kết '{u}' <-> '{v}' có dung lượng không hợp lệ ({cap_mbps} Mbps)!"
+                )
+            if ref_bw is None:
+                ref_bw = self._get_reference_bandwidth_mbps()
             delay_ms = self.parse_delay_ms(lk.get("delay", "0ms"))
-            ospf_cost = (1000.0 / cap_mbps if cap_mbps > 0 else 9999.0) + delay_ms
+            ospf_cost = (ref_bw / cap_mbps) + delay_ms
 
             # Chuẩn hóa DPID/Switch canonical identifier theo Principle XI.6 & IX.1
             u_parsed = parse_switch_dpid(u, self.devices_by_id)
@@ -1816,9 +1865,16 @@ class TopologyService:
                 if delay_ms > 0:
                     connected_link_delays.append(delay_ms)
 
-            bottleneck_capacity = min(connected_link_capacities) if connected_link_capacities else 0.0
+            if not connected_link_capacities:
+                logger.warning(
+                    f"[TopologyService WARNING] Bỏ qua switch trung chuyển '{transit_id}' "
+                    f"do không có liên kết switch có dung lượng hợp lệ (> 0 Mbps)."
+                )
+                continue
+            bottleneck_capacity = min(connected_link_capacities)
             avg_delay = sum(connected_link_delays) / len(connected_link_delays) if connected_link_delays else 0.0
-            ospf_cost = (1000.0 / bottleneck_capacity if bottleneck_capacity > 0 else 9999.0) + avg_delay
+            ref_bw = self._get_reference_bandwidth_mbps()
+            ospf_cost = (ref_bw / bottleneck_capacity) + avg_delay
 
             # Phân loại quy tắc nắn luồng trên các switch kề transit_id theo cấu trúc topo đối xứng.
             # Tuân thủ Principle XI.6 & XI.8: Tuyệt đối không phân biệt forward/reverse bằng nhãn chuỗi 'core'.
@@ -1924,7 +1980,7 @@ class TopologyService:
                 "path_id": None,
                 "capacity_mbps": 0.0,
                 "base_delay_ms": 0.0,
-                "ospf_cost": 9999.0
+                "ospf_cost": None
             }
 
         target_str = str(raw_target).strip()
@@ -1947,7 +2003,7 @@ class TopologyService:
                 "path_id": None,
                 "capacity_mbps": 0.0,
                 "base_delay_ms": 0.0,
-                "ospf_cost": 9999.0
+                "ospf_cost": None
             }
 
         return {

@@ -270,6 +270,15 @@ class AutonomousPolicyEngine:
                 else:
                     ref_bw = policy_cfg.get("reference_bandwidth_mbps")
                     if ref_bw is not None:
+                        if isinstance(ref_bw, bool):
+                            raise ValueError(
+                                f"[PolicyEngine ERROR] 'reference_bandwidth_mbps' không thể là kiểu boolean: {ref_bw!r}"
+                            )
+                        # WARNING: FALLBACK - Dùng reference_bandwidth_mbps từ metadata khi chưa có default_path trong sorted_paths
+                        logger.warning(
+                            f"[PolicyEngine WARNING] Không tìm thấy default_path '{default_pid}' trong sorted_paths; "
+                            f"dùng fallback 'reference_bandwidth_mbps'={ref_bw} Mbps từ metadata."
+                        )
                         self.capacity_mbps = float(ref_bw)
                     else:
                         raise KeyError(
