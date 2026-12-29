@@ -206,7 +206,7 @@ class AutonomousSdnController(app_manager.RyuApp if app_manager else object):
         # ACTIVE PROBING ENGINE (PBL4 Tier 3 Criterion)
         # ==============================================================================
         # Ethertype dành riêng cho gói đo kiểm Probe RTT/Loss (0x07C3)
-        self.PROBE_ETHERTYPE = 0x07C3
+        self.PROBE_ETHERTYPE = 0x07C3 # header
         self.probe_seq = 0
 
         # Cấu hình kích thước nhị phân gói Probe (Binary Struct Format):
