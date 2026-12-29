@@ -139,14 +139,27 @@ h_a1 (10.0.5.10) ─► s11 ─► s12 ─► WAN2 (50M) / WAN1 (20M) ─► s7 
 ### Bước 2 — Máy **Huyền** (Làm mới IP Bridged, kiểm tra thông & bật cầu nối)
 
 1. **Xin lại IP mới cho card Bridged (`ens33`) khi vừa đổi Wi-Fi:**
+   > ⚠️ **Lưu ý cực quan trọng:** **KHÔNG chạy `dhclient` trên `ens34`** (`ens34` là card NAT `VMnet8` dùng để VS Code SSH vào máy ảo; đổi IP `ens34` sẽ làm VS Code mất SSH `Connection timed out`). Chỉ thao tác trên `ens33` và nhớ bật `up` lại trước khi xin IP:
    ```bash
    sudo dhclient -r ens33
-   sudo dhclient ens33
-   ip -brief addr
+   sudo ip link set ens33 up
+   sudo dhclient -v ens33
+   ip -br addr show ens33 ens34
    ```
-   - Nhìn dòng **`ens33 UP`**, lấy IPv4 đầu tiên → đây là **`<IP_VM_HUYEN>`**.
-   - **Kiểm tra khớp lớp mạng:** `<IP_VM_HUYEN>` và `<IP_NHU>` phải giống nhau phần đầu (ví dụ cùng `192.168.1.x` hoặc cùng `172.20.10.x`).
-   - *(Nếu `ens33` vẫn hiện IP cũ hoặc không có IP: trên phần mềm VMware kiểm tra lại **Edit → Virtual Network Editor → VMnet0 (Bridged)** đã trỏ đúng card Wi-Fi đang dùng, hoặc tick lại **Connect** ở biểu tượng Network Adapter 2 góc dưới cửa sổ VMware rồi chạy lại `sudo dhclient ens33`.)*
+   - Nhìn dòng **`ens33 UP`**, lấy IPv4 đầu tiên → đây là **`<IP_VM_HUYEN>`** (cùng dải với `<IP_NHU>`, ví dụ cùng `192.168.1.x` hoặc `172.20.10.x`).
+   - **Nếu lỡ chạy `dhclient` vào `ens34` làm VS Code mất SSH:** vào màn hình console VMware gõ `ip -br addr show ens34` (hoặc `hostname -I`) để xem IP NAT mới (vd `192.168.172.129`), mở file `C:\Users\HP\.ssh\config` trên Windows sửa lại dòng `HostName` theo IP mới đó rồi bấm **Retry** trong VS Code.
+   - **Nếu `sudo dhclient -v ens33` bị treo ở `DHCPDISCOVER` không nhận được IP:**
+     1. **Kiểm tra dây mạng ảo `ens33`:** nhìn góc dưới bên phải cửa sổ VMware Workstation — nếu icon **Network Adapter đầu tiên** bị xám (không có chấm xanh) thì chuột phải → **Connect** (hoặc vào **VM → Settings → Network Adapter** đầu tiên → tick **Connected** và chọn **Bridged**).
+     2. **Trỏ `VMnet0` đúng card Wi-Fi vật lý (tránh bị `Automatic` bridge nhầm sang card ảo):**
+        - Trên VMware vào **Edit → Virtual Network Editor**.
+        - Bấm nút **Change Settings** (biểu tượng cái khiên Admin ở góc dưới phải) → chọn **Yes** *(nếu không bấm nút này thì `VMnet0` sẽ bị ẩn, chỉ thấy `VMnet1`, `VMnet2`, `VMnet8`)*.
+        - Chọn **`VMnet0` (`Type: Bridged`)** → ở mục **Bridged to:** chọn đúng card Wi-Fi thật (ví dụ **`MediaTek MT7921 Wi-Fi 6 802.11ax PCIe Adapter`**; **tránh** chọn các card ảo như `Microsoft Wi-Fi Direct Virtual Adapter` / `#2`) → bấm **Apply → OK**.
+        - Quay lại terminal Ubuntu nhấn `Ctrl + C` (nếu `dhclient` đang treo) rồi chạy lại `sudo ip link set ens33 up && sudo dhclient -v ens33` cho đến khi thấy dòng `bound to ...`.
+     3. *(Phương án dự phòng khẩn cấp nếu Wi-Fi trường chặn MAC Bridged)*: vẫn giữ cầu nối đi ra qua `ens34` (NAT), còn chiều nhóm bạn gọi vào cổng `9001` thì mở **PowerShell (Run as Administrator)** trên Windows chạy:
+        ```powershell
+        netsh interface portproxy add v4tov4 listenport=9001 listenaddress=0.0.0.0 connectport=9001 connectaddress=<IP_ENS34_HIEN_TAI>
+        ```
+        và cho nhóm bạn kết nối vào **IP Wi-Fi của máy Windows** (`:9001`). *(Sau khi demo xong nhớ gỡ bằng `netsh interface portproxy delete v4tov4 listenport=9001 listenaddress=0.0.0.0`.)*
 
 2. **Test nối sang máy Như bằng `<IP_NHU>` mới:**
    ```bash
@@ -197,6 +210,22 @@ h_a1 (10.0.5.10) ─► s11 ─► s12 ─► WAN2 (50M) / WAN1 (20M) ─► s7 
    curl -I http://<IP_VM_HUYEN>:9001
    ```
    → Thấy `200 OK` là cầu nối sẵn sàng! Huyền mở Dashboard **`http://localhost:3000`** và đọc các cổng tương ứng của `<IP_VM_HUYEN>` cho Trinh / điện thoại.
+
+```
+sudo -v
+IP_NHU="192.168.137.1"
+sudo killall -9 socat 2>/dev/null || true
+
+PID_W=$(pgrep -f "mininet:h_web1$" | head -n 1)
+sudo rm -f /tmp/pbl4_out.sock
+sudo nsenter -t "$PID_W" -n socat TCP-LISTEN:9002,fork,reuseaddr UNIX-CONNECT:/tmp/pbl4_out.sock &
+socat UNIX-LISTEN:/tmp/pbl4_out.sock,fork,mode=666 TCP:${IP_NHU}:9000 &
+
+HPID=$(pgrep -f "mininet:h_a1$" | head -n 1)
+sudo rm -f /tmp/pbl4_h_a1.sock
+socat TCP-LISTEN:9001,fork,reuseaddr UNIX-CONNECT:/tmp/pbl4_h_a1.sock &
+sudo nsenter -t "$HPID" -n socat UNIX-LISTEN:/tmp/pbl4_h_a1.sock,fork,mode=666 TCP:10.0.4.11:9002 &
+```
 
 6. **Tạo tải cạnh tranh từ Branch B khi cần (gõ tại `mininet>`):**
    - Bẻ tuyến sang `WAN1`: `h_traf_b iperf3 -c 10.0.4.22 -p 5201 -u -b 35M -t 45 &`
