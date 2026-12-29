@@ -1,0 +1,129 @@
+# ==============================================================================
+# PBL4 SDN-AI Orchestrator - Scenario 5: Master AI Rerouting & Benchmark Suite
+# Kịch bản tổng hợp liên hoàn 235 giây phục vụ đối chứng cả 4 chế độ trên 1 lần chạy:
+#   - [0s - 25s]:   Tải nền Warm-up (~20 Mbps) & AI tích lũy mẫu Telemetry
+#   - [25s - 65s]:  Đợt 1 - Cao điểm tăng 2 nấc (35M -> 65M) -> So sánh Steer Case 0 / 1 / 2
+#   - [65s - 95s]:  Hạ tải & RESTORE về WAN2 (vượt cooldown 15s + hysteresis)
+#   - [95s - 145s]: Đợt 2 - Siêu cao điểm 115M (SCALE_UP WAN2 -> 150M) rồi đẩy lên 145M
+#                   ở t=115s (Branch A 75M, Branch B 70M < 85M trên Access-Edge 100M):
+#                   WAN2 150M nghẽn lại -> bẻ 50M sang WAN1 -> SCALE_UP tiếp WAN1 (100M)
+#   - [145s - 185s]: Hạ tải nhịp 1 còn ~65M trên WAN2, WAN1 = 0M -> SCALE_DOWN riêng WAN1 (~176s)
+#   - [185s - 235s]: Hạ tải nhịp 2 còn ~20M (< 30M) -> SCALE_DOWN tiếp WAN2 về 50M (~216s-220s)
+# ==============================================================================
+
+version: "1.0"
+scenario_name: "scenario_5_ai_rerouting_benchmark"
+description: "Benchmark liên hoàn 235s đối chứng 4 chế độ (Steer, Restore, Multi-WAN Scale Up & 2-stage Scale Down)"
+seed: 42
+total_duration_sec: 235
+
+# 1. Khởi tạo toàn bộ cổng nhận trên máy chủ đích
+servers:
+  - host: "h_web1"
+    ports: [5201]
+  - host: "h_erp"
+    ports: [5201]
+  - host: "h_app"
+    ports: [5201, 5202, 5203]
+  - host: "h_fileser"
+    ports: [5201, 5202, 5203]
+
+# 2. Tải nền doanh nghiệp duy trì liên tục suốt kịch bản (~20 Mbps TCP; kết thúc ở 233s để iPerf3 kịp xuất summary trước cleanup)
+normal_workload:
+  enabled: true
+  flows:
+    - name: "branch_a_web_workload"
+      src: "h_a1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 12.0
+      jitter_mbps: 1.5           # Dao động [10.5 - 13.5] Mbps
+      duration_sec: 233
+      interval_sec: 30
+
+    - name: "branch_b_erp_workload"
+      src: "h_b1"
+      dst_ip: "10.0.4.22"        # h_erp
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 8.0
+      jitter_mbps: 1.0           # Dao động [7.0 - 9.0] Mbps
+      duration_sec: 233
+      interval_sec: 30
+
+# 3. Dòng thời gian chuỗi sự kiện đối chứng (Timeline Events)
+events:
+  # ----------------------------------------------------------------------------
+  # GIAI ĐOẠN 2 (25s - 65s): CAO ĐIỂM RAMP-UP 2 NẤC (35 Mbps -> 65 Mbps)
+  # ----------------------------------------------------------------------------
+  - time_sec: 25
+    type: "traffic_burst"
+    description: "Đợt 1 (Nấc 1): Employee A2 mở luồng UDP 15 Mbps tới App Server (Tổng WAN ~35 Mbps)"
+    src: "h_a2"
+    dst_ip: "10.0.4.13"        # h_app
+    port: 5201
+    protocol: "udp"
+    rate_mbps: 15.0
+    duration_sec: 40            # Kéo dài từ t=25s đến t=65s
+
+  - time_sec: 32
+    type: "traffic_burst"
+    description: "Đợt 1 (Nấc 2): TrafGen A bơm thêm 30 Mbps UDP tới File Server (Tổng WAN ~65 Mbps > 42.5M)"
+    src: "h_traf_a"
+    dst_ip: "10.0.4.23"        # h_fileser
+    port: 5201
+    protocol: "udp"
+    rate_mbps: 30.0
+    duration_sec: 33            # Kéo dài từ t=32s đến t=65s
+
+  # [65s - 95s]: Hạ nhiệt về ~20 Mbps để vượt cooldown 15s + hysteresis và RESTORE về WAN2
+
+  # ----------------------------------------------------------------------------
+  # GIAI ĐOẠN 4 (95s - 145s / 185s): MULTI-WAN SCALING 115M -> 145M
+  # Nấc 1 (t=95s..98s): Tổng 115M -> Case 3 SCALE_UP WAN2 lên 150M
+  # Nấc 2 (t=115s): Tổng 145M (Branch A 75M, Branch B 70M < 85M access 100M)
+  #   -> WAN2 150M nghẽn lại -> REROUTE 50M sang WAN1 -> SCALE_UP tiếp WAN1 (100M)
+  # ----------------------------------------------------------------------------
+  - time_sec: 95
+    type: "traffic_burst"
+    description: "Đợt 2 (Nấc 1): TrafGen A xả 50 Mbps UDP tới App Server (t=95s -> t=145s)"
+    src: "h_traf_a"
+    dst_ip: "10.0.4.13"        # h_app
+    port: 5202
+    protocol: "udp"
+    rate_mbps: 50.0
+    duration_sec: 50            # t=95s -> t=145s
+
+  - time_sec: 98
+    type: "traffic_burst"
+    description: "Đợt 2 (Nấc 1): TrafGen B xả 45 Mbps UDP tới File Server (Tổng 115M, giữ tới t=185s để tách nhịp Scale Down)"
+    src: "h_traf_b"
+    dst_ip: "10.0.4.23"        # h_fileser
+    port: 5202
+    protocol: "udp"
+    rate_mbps: 45.0
+    duration_sec: 87            # t=98s -> t=185s
+
+  - time_sec: 115
+    type: "traffic_burst"
+    description: "Đợt 2 (Nấc 2): Employee A2 xả thêm 13 Mbps UDP tới App Server (Branch A tổng 75M < 85M)"
+    src: "h_a2"
+    dst_ip: "10.0.4.13"        # h_app
+    port: 5203
+    protocol: "udp"
+    rate_mbps: 13.0
+    duration_sec: 30            # t=115s -> t=145s
+
+  - time_sec: 115
+    type: "traffic_burst"
+    description: "Đợt 2 (Nấc 2): Employee B2 xả thêm 17 Mbps UDP tới File Server (Branch B tổng 70M < 85M -> Tổng WAN 145M)"
+    src: "h_b2"
+    dst_ip: "10.0.4.23"        # h_fileser
+    port: 5203
+    protocol: "udp"
+    rate_mbps: 17.0
+    duration_sec: 30            # t=115s -> t=145s
+
+  # [145s - 185s]: Còn ~65M (45M + nền 20M) trên WAN2, WAN1 = 0M -> SCALE_DOWN riêng WAN1 (~t=176s)
+  # [185s - 235s]: Tắt nốt 45M còn nền ~20M (< 30M) -> SCALE_DOWN tiếp WAN2 về 50M (~t=216s-220s)

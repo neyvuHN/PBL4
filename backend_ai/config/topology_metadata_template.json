@@ -1,0 +1,227 @@
+{
+  "version": "1.0.0",
+  "description": "Minimal Valid Topology Metadata Template (SSOT) - Copy and extend this file to build any demo topology without code changes",
+  "_template_guide": {
+    "purpose": "Mau chuan tat ca truong BAT BUOC de vuot qua topology_validator.py, Ryu, Backend AI (PolicyEngine + Scaling), Mininet (topo_v1.py) va Web NOC.",
+    "root_required_keys": [
+      "version",
+      "devices",
+      "links",
+      "zones",
+      "policy_thresholds"
+    ],
+    "forbidden_patterns": [
+      "CAM 'link_profiles' o cap root (vi pham SSOT - thong so link phai nam trong mang 'links').",
+      "CAM truong 'ip' tren Switch (chi dung 'gateway_ip' neu la L3 gateway).",
+      "CAM truong 'dpid' tren Host.",
+      "CAM truong 'bandwidth' tren Link (chi dung 'capacity'; 'bandwidth' chi dung cho Host NIC).",
+      "CAM bo trong 'max_queue_size' tren bat ky Link nao.",
+      "CAM trung port vat ly (src_port/dst_port) tren cung 1 switch/host (dai hop le: 1..65279).",
+      "CAM noi truc tiep Host-Host (moi Host phai noi qua Switch).",
+      "CAM dat ten key thiet bi qua dai: Linux gioi han ten card mang (ifname) toi da 15 ky tu (IFNAMSIZ=16). Vi Mininet dat ten card mang la '<id>-eth<port>' (hoac 's<id>-eth<port>'), nen key Host/Switch chi nen dai <= 9 ky tu (toi da 10 ky tu voi port 1 chu so)."
+    ],
+    "device_id_rule": "Key thiet bi <= 9 ky tu (khong dau, khong khoang trang) de '<id>-eth<port>' luon <= 15 ky tu tren Linux.",
+    "dpid_formula": "16 ky tu hex viet thuong: f\"{int(switch_id):016x}\" (vd: switch 10 -> 000000000000000a, KHONG viet ...0010).",
+    "allowed_switch_types": [
+      "access",
+      "aggregation",
+      "core",
+      "edge",
+      "firewall",
+      "gateway",
+      "lb",
+      "leaf",
+      "router",
+      "spine",
+      "switch",
+      "wan"
+    ],
+    "allowed_host_types": [
+      "client",
+      "cloud",
+      "endpoint",
+      "host",
+      "server",
+      "workstation"
+    ],
+    "host_rules": "ip bat buoc co CIDR (/24...), mac viet thuong unicast (octet dau chan), bandwidth <= capacity cua link noi, default_route trung gateway_ip cua attached_switch va nam trong subnet cua ip.",
+    "scaling_rules": "Neu bat Dynamic Scaling, policy_thresholds phai co du safety_margin_ratio, scale_down_ratio (< congestion_ratio), scale_down_hold_sec; link transit phai co du cap scaling_tiers_mbps (tang dan chat >= capacity) va scaling_cost_per_mbps (> 0)."
+  },
+  "policy_thresholds": {
+    "congestion_ratio": 0.85,
+    "restore_ratio": 0.6,
+    "safety_margin_ratio": 0.2,
+    "scale_down_ratio": 0.6,
+    "scale_down_hold_sec": 30.0,
+    "sla_max_delay_ms": 100.0,
+    "reference_bandwidth_mbps": 1000.0,
+    "consecutive_normal_count": 3,
+    "cooldown_sec": 15.0,
+    "cost_hysteresis_margin": 0.05,
+    "link_up_hold_sec": 3.0
+  },
+  "zones": {
+    "EDGE_CLIENT": {
+      "display_name": "Client Access Zone",
+      "order": 1,
+      "color_theme": "emerald",
+      "color_hex": "#10b981",
+      "description": "Vung truy cap phia client (order tang dan tu trai sang phai tren UI)"
+    },
+    "TRANSIT_FABRIC": {
+      "display_name": "Multi-Path Transit",
+      "order": 2,
+      "color_theme": "amber",
+      "color_hex": "#f59e0b",
+      "description": "Vung cac tuyen trung chuyen song song de AI/SDN dieu phoi"
+    },
+    "CORE_SERVER": {
+      "display_name": "Server / Data Center Zone",
+      "order": 3,
+      "color_theme": "blue",
+      "color_hex": "#3b82f6",
+      "description": "Vung may chu dich"
+    },
+    "UNASSIGNED": {
+      "display_name": "Discovered / Unassigned Zone",
+      "order": 4,
+      "color_theme": "gray",
+      "color_hex": "#64748b",
+      "description": "Vung dem cho thiet bi moi phat hien chua phan loai"
+    }
+  },
+  "devices": {
+    "1": {
+      "dpid": "0000000000000001",
+      "label": "Edge SW 1",
+      "sublabel": "Client Ingress S1",
+      "type": "access",
+      "zone": "EDGE_CLIENT",
+      "tier": 1,
+      "is_critical": true,
+      "gateway_ip": "10.20.1.1"
+    },
+    "2": {
+      "dpid": "0000000000000002",
+      "label": "Transit Path A",
+      "sublabel": "50Mbps • 10ms",
+      "type": "switch",
+      "zone": "TRANSIT_FABRIC",
+      "tier": 2,
+      "is_critical": false
+    },
+    "3": {
+      "dpid": "0000000000000003",
+      "label": "Transit Path B",
+      "sublabel": "20Mbps • 20ms",
+      "type": "switch",
+      "zone": "TRANSIT_FABRIC",
+      "tier": 2,
+      "is_critical": false
+    },
+    "4": {
+      "dpid": "0000000000000004",
+      "label": "Edge SW 2",
+      "sublabel": "Server Egress S4",
+      "type": "leaf",
+      "zone": "CORE_SERVER",
+      "tier": 1,
+      "is_critical": true,
+      "gateway_ip": "10.20.2.1"
+    },
+    "tpl_c1": {
+      "label": "Client 1",
+      "sublabel": "Traffic Source",
+      "type": "client",
+      "zone": "EDGE_CLIENT",
+      "ip": "10.20.1.10/24",
+      "mac": "00:00:00:00:20:10",
+      "attached_switch": "1",
+      "attached_port": 1,
+      "bandwidth": "100M",
+      "default_route": "10.20.1.1"
+    },
+    "tpl_s1": {
+      "label": "Server 1",
+      "sublabel": "App Destination",
+      "type": "server",
+      "zone": "CORE_SERVER",
+      "ip": "10.20.2.10/24",
+      "mac": "00:00:00:00:20:20",
+      "attached_switch": "4",
+      "attached_port": 1,
+      "bandwidth": "1000M",
+      "default_route": "10.20.2.1"
+    }
+  },
+  "links": [
+    {
+      "src": "1",
+      "src_port": 1,
+      "dst": "tpl_c1",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "4",
+      "src_port": 1,
+      "dst": "tpl_s1",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "1",
+      "src_port": 2,
+      "dst": "2",
+      "dst_port": 1,
+      "capacity": "50M",
+      "delay": "10ms",
+      "max_queue_size": 100,
+      "role": "TRANSIT_A",
+      "scaling_tiers_mbps": [100.0, 120.0, 150.0],
+      "scaling_cost_per_mbps": 10000
+    },
+    {
+      "src": "2",
+      "src_port": 2,
+      "dst": "4",
+      "dst_port": 2,
+      "capacity": "50M",
+      "delay": "10ms",
+      "max_queue_size": 100,
+      "role": "TRANSIT_A",
+      "scaling_tiers_mbps": [100.0, 120.0, 150.0],
+      "scaling_cost_per_mbps": 10000
+    },
+    {
+      "src": "1",
+      "src_port": 3,
+      "dst": "3",
+      "dst_port": 1,
+      "capacity": "20M",
+      "delay": "20ms",
+      "max_queue_size": 100,
+      "role": "TRANSIT_B",
+      "scaling_tiers_mbps": [50.0, 100.0, 150.0],
+      "scaling_cost_per_mbps": 25000
+    },
+    {
+      "src": "3",
+      "src_port": 2,
+      "dst": "4",
+      "dst_port": 3,
+      "capacity": "20M",
+      "delay": "20ms",
+      "max_queue_size": 100,
+      "role": "TRANSIT_B",
+      "scaling_tiers_mbps": [50.0, 100.0, 150.0],
+      "scaling_cost_per_mbps": 25000
+    }
+  ]
+}

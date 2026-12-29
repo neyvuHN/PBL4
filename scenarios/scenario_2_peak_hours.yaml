@@ -1,0 +1,97 @@
+# ==============================================================================
+# PBL4 SDN-AI Orchestrator - Scenario 2: Peak Hours & Balanced TCP/UDP Steering
+# Mô phỏng giờ cao điểm làm việc thực tế với lưu lượng TCP & UDP cân bằng:
+# - Tải nền (0-100s): 2 luồng TCP (~22 Mbps) qua WAN2 (50M).
+# - Cao điểm (25-70s): Bổ sung 2 luồng UDP qua WAN (+11M, +14M) -> Tổng WAN ~47 Mbps
+#   (vượt ngưỡng 42.5 Mbps để kích hoạt bẻ tuyến sang WAN1 20M, chưa vượt 68 Mbps nên
+#   không kích hoạt Scale Up), kèm luồng tải về TCP và họp Cloud UDP.
+# - Hạ nhiệt (70-100s): Trở về ~22 Mbps (< 30 Mbps) để hệ thống tự động RESTORE về WAN2.
+# ==============================================================================
+
+version: "1.0"
+scenario_name: "scenario_2_peak_hours"
+description: "Giờ cao điểm cân bằng TCP/UDP (~47 Mbps), kích hoạt bẻ tuyến nhẹ sang WAN1 và kiểm tra tải hai chiều"
+seed: 42
+total_duration_sec: 100
+
+# 1. Danh sách máy chủ đích lắng nghe iPerf3 (cấp phát port riêng tránh xung đột)
+servers:
+  - host: "h_web1"
+    ports: [5201]
+  - host: "h_erp"
+    ports: [5201]
+  - host: "h_app"
+    ports: [5201, 5202]
+  - host: "h_a1"
+    ports: [5201]                # Lắng nghe chiều tải về từ Data Center (Downstream Server)
+  - host: "h_cloud"
+    ports: [5201]
+
+# 2. Tải nền nghiệp vụ TCP duy trì liên tục (Normal Workload: ~22 Mbps)
+normal_workload:
+  enabled: true
+  flows:
+    - name: "base_branch_a_web"
+      src: "h_a1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 10.0
+      jitter_mbps: 1.0           # Dao động [9.0 - 11.0] Mbps
+      interval_sec: 25
+
+    - name: "base_branch_b_erp"
+      src: "h_b1"
+      dst_ip: "10.0.4.22"        # h_erp
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 12.0
+      jitter_mbps: 1.0           # Dao động [11.0 - 13.0] Mbps
+      interval_sec: 25
+
+# 3. Các sự kiện kích hoạt theo dòng thời gian (Timeline Events)
+events:
+  # Giai đoạn 1 (t=25s -> 70s): Chi nhánh A mở luồng UDP thời gian thực (tổng WAN ~33 Mbps)
+  - time_sec: 25
+    type: "traffic_burst"
+    description: "Employee A2 mở luồng họp/stream UDP tới App Server (tổng WAN lên ~33 Mbps)"
+    src: "h_a2"
+    dst_ip: "10.0.4.13"        # h_app
+    port: 5201
+    protocol: "udp"
+    rate_mbps: 11.0
+    duration_sec: 45            # Kéo dài từ t=25s đến t=70s
+
+  # Giai đoạn 2 (t=30s -> 70s): Chiều tải về TCP từ Data Center sang Chi nhánh A
+  - time_sec: 30
+    type: "traffic_burst"
+    description: "Chiều tải về (Downstream TCP): Web Server 1 đẩy báo cáo về Employee A1"
+    src: "h_web1"
+    dst_ip: "10.0.5.10"        # h_a1
+    port: 5201
+    protocol: "tcp"
+    rate_mbps: 12.0
+    duration_sec: 40            # Kéo dài từ t=30s đến t=70s
+
+  # Giai đoạn 3 (t=35s -> 70s): Văn phòng chính mở họp Cloud UDP
+  - time_sec: 35
+    type: "traffic_burst"
+    description: "IT Workstation mở phiên họp video UDP ra Cloud Service (DMZ)"
+    src: "h_it"
+    dst_ip: "10.0.1.30"        # h_cloud
+    port: 5201
+    protocol: "udp"
+    rate_mbps: 12.0
+    duration_sec: 35            # Kéo dài từ t=35s đến t=70s
+
+  # Giai đoạn 4 (t=35s -> 70s): Chi nhánh B mở thêm luồng UDP 14 Mbps -> Tổng WAN ~47 Mbps
+  # (22M TCP + 25M UDP = 47M > ngưỡng 42.5M của WAN2, nhưng < 68M nên chỉ bẻ tuyến sang WAN1 20M)
+  - time_sec: 35
+    type: "traffic_burst"
+    description: "Employee B2 gửi luồng media UDP 14 Mbps tới App Server -> Tổng WAN ~47 Mbps, kích hoạt bẻ tuyến sang WAN1"
+    src: "h_b2"
+    dst_ip: "10.0.4.13"        # h_app
+    port: 5202
+    protocol: "udp"
+    rate_mbps: 14.0
+    duration_sec: 35            # Kéo dài từ t=35s đến t=70s

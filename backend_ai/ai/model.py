@@ -1,58 +1,52 @@
 """
-PyTorch Deep Learning Models (LSTM / GRU / XGBoost)
-Định nghĩa kiến trúc mạng thần kinh dự báo chuỗi thời gian lưu lượng mạng.
+PyTorch Deep Learning Model (GRU Forecaster)
+Định nghĩa kiến trúc mạng thần kinh GRU dự báo chuỗi thời gian lưu lượng mạng.
 """
 
-try:
-    import torch
-    import torch.nn as nn
-    TORCH_AVAILABLE = True
-except ImportError:
-    torch = None
-    nn = object
-    TORCH_AVAILABLE = False
+import torch
+import torch.nn as nn
 
 
-if TORCH_AVAILABLE:
-    class LSTMForecaster(nn.Module):
-        """Mô hình LSTM đa tầng dự đoán băng thông lưu lượng T + horizon."""
+class GRUForecaster(nn.Module):
+    """Mô hình GRU đa tầng dự báo băng thông lưu lượng T + horizon."""
 
-        def __init__(self, input_size: int = 1, hidden_size: int = 64, num_layers: int = 2):
-            super(LSTMForecaster, self).__init__()
-            self.lstm = nn.LSTM(input_size, hidden_size, num_layers, batch_first=True)
-            self.fc = nn.Linear(hidden_size, 1)
+    def __init__(
+        self,
+        input_size: int = 1,
+        hidden_size: int = 64,
+        num_layers: int = 2,
+        dropout: float = 0.1,
+        residual: bool = False,
+    ):
+        super(GRUForecaster, self).__init__()
+        if input_size < 1:
+            raise ValueError(f"input_size phải >= 1, nhận {input_size}")
+        if hidden_size < 1:
+            raise ValueError(f"hidden_size phải >= 1, nhận {hidden_size}")
+        if num_layers < 1:
+            raise ValueError(f"num_layers phải >= 1, nhận {num_layers}")
+        if not (0.0 <= dropout < 1.0):
+            raise ValueError(f"dropout phải nằm trong [0.0, 1.0), nhận {dropout}")
 
-        def forward(self, x: torch.Tensor) -> torch.Tensor:
-            out, _ = self.lstm(x)
-            return self.fc(out[:, -1, :])
+        self.input_size = input_size
+        self.hidden_size = hidden_size
+        self.num_layers = num_layers
+        self.dropout = dropout if num_layers > 1 else 0.0
+        self.residual = bool(residual)
 
-    class GRUForecaster(nn.Module):
-        """Mô hình GRU dự báo băng thông tức thời."""
+        self.gru = nn.GRU(
+            input_size=input_size,
+            hidden_size=hidden_size,
+            num_layers=num_layers,
+            batch_first=True,
+            dropout=self.dropout,
+        )
+        self.fc = nn.Linear(hidden_size, 1)
 
-        def __init__(self, input_size: int = 1, hidden_size: int = 64, num_layers: int = 2):
-            super(GRUForecaster, self).__init__()
-            self.gru = nn.GRU(input_size, hidden_size, num_layers, batch_first=True)
-            self.fc = nn.Linear(hidden_size, 1)
-
-        def forward(self, x: torch.Tensor) -> torch.Tensor:
-            out, _ = self.gru(x)
-            return self.fc(out[:, -1, :])
-else:
-    class LSTMForecaster:
-        """Fallback stub khi môi trường chưa cài PyTorch."""
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def eval(self):
-            pass
-
-        def load_state_dict(self, state_dict):
-            pass
-
-    class GRUForecaster:
-        """Fallback stub khi môi trường chưa cài PyTorch."""
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def eval(self):
-            pass
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        out, _ = self.gru(x)
+        pred = self.fc(out[:, -1, :])
+        if self.residual:
+            # Skip-connection: cộng phần dư dự báo vào bandwidth đã chuẩn hóa ở bước cuối cùng
+            return x[:, -1, 0:1] + pred
+        return pred

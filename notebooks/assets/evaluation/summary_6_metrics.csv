@@ -1,0 +1,6 @@
+Case,Goodput (Mbps),Latency P95 (ms),Latency P99 (ms),Packet Loss (%),Congestion Duration (s),Recovery Đợt 1 (s),Recovery Đợt 2 (s),Reroute Count
+Case 0: Static Dijkstra,41.18,54.5,55.3,34.43,180.5,Không phục hồi,Không phục hồi,0
+Case 1: Least-Loaded,41.02,44950.8,45225.1,33.47,63.7,0.62,Không phục hồi,4
+Case 2: Cost-Based,39.23,99977.1,107731.5,39.21,71.8,0.6,Không phục hồi,4
+Case 3: AI Steer (GRU),39.48,77816.0,78462.0,35.54,76.5,0.48,Không phục hồi,4
+Case 4: AI + Scaling,55.0,447.1,2169.9,5.39,1.8,0.53,0.0,4

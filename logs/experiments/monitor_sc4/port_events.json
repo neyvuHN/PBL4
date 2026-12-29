@@ -1,0 +1,73 @@
+{
+  "total_events": 6,
+  "port_events": [
+    {
+      "timestamp": 1798309817.826028,
+      "dpid": 12,
+      "port_no": 3,
+      "port_name": "s12-eth3",
+      "reason": "MODIFY",
+      "status": "UP",
+      "link_down": false,
+      "iso_time": "2026-12-26T18:30:17.826",
+      "recorded_at_epoch": 1798309819.26
+    },
+    {
+      "timestamp": 1798309817.8280725,
+      "dpid": 12,
+      "port_no": 3,
+      "port_name": "s12-eth3",
+      "reason": "MODIFY",
+      "status": "DOWN",
+      "link_down": true,
+      "iso_time": "2026-12-26T18:30:17.828",
+      "recorded_at_epoch": 1798309819.26
+    },
+    {
+      "timestamp": 1798309817.873261,
+      "dpid": 16,
+      "port_no": 1,
+      "port_name": "s16-eth1",
+      "reason": "MODIFY",
+      "status": "UP",
+      "link_down": false,
+      "iso_time": "2026-12-26T18:30:17.873",
+      "recorded_at_epoch": 1798309819.26
+    },
+    {
+      "timestamp": 1798309817.8744497,
+      "dpid": 16,
+      "port_no": 1,
+      "port_name": "s16-eth1",
+      "reason": "MODIFY",
+      "status": "DOWN",
+      "link_down": true,
+      "iso_time": "2026-12-26T18:30:17.874",
+      "recorded_at_epoch": 1798309819.26
+    },
+    {
+      "timestamp": 1798309857.9362855,
+      "dpid": 12,
+      "port_no": 3,
+      "port_name": "s12-eth3",
+      "reason": "MODIFY",
+      "status": "UP",
+      "link_down": false,
+      "iso_time": "2026-12-26T18:30:57.936",
+      "recorded_at_epoch": 1798309858.094
+    },
+    {
+      "timestamp": 1798309857.9437597,
+      "dpid": 16,
+      "port_no": 1,
+      "port_name": "s16-eth1",
+      "reason": "MODIFY",
+      "status": "UP",
+      "link_down": false,
+      "iso_time": "2026-12-26T18:30:57.943",
+      "recorded_at_epoch": 1798309858.094
+    }
+  ],
+  "total_link_fault_injections": 0,
+  "link_fault_injections": []
+}

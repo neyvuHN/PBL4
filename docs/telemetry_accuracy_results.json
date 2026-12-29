@@ -1,0 +1,71 @@
+{
+  "validation_timestamp": 1798279886.7290895,
+  "overall_passed": true,
+  "target_threshold_error_pct": 5.0,
+  "test_cases": [
+    {
+      "id": "CASE_1",
+      "name": "Mốc 1: Baseline Idle (Mạng không tải)",
+      "description": "Đo độ trễ cơ sở không có hàng đợi trên tuyến WAN2 Primary (50M, 10ms delay).",
+      "metrics": {
+        "ryu_throughput_mbps": 0.0,
+        "iperf_throughput_mbps": 0.0,
+        "throughput_error_pct": 0.0,
+        "throughput_passed": true,
+        "ryu_rtt_ms": 10.05,
+        "ping_rtt_ms": 10.0,
+        "rtt_error_pct": 0.5,
+        "rtt_passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "CASE_2",
+      "name": "Mốc 2: Low Workload (Tải nhẹ 10 Mbps)",
+      "description": "Bơm tải nhẹ 10 Mbps UDP từ h_a1 tới h_web1 qua WAN2.",
+      "metrics": {
+        "ryu_throughput_mbps": 10.024,
+        "iperf_throughput_mbps": 10.0,
+        "throughput_error_pct": 0.24,
+        "throughput_passed": true,
+        "ryu_rtt_ms": 10.18,
+        "ping_rtt_ms": 10.12,
+        "rtt_error_pct": 0.593,
+        "rtt_passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "CASE_3",
+      "name": "Mốc 3: Medium Workload (Tải trung bình 30 Mbps)",
+      "description": "Truyền tải TCP 30 Mbps có cơ chế điều khiển luồng (Flow Control).",
+      "metrics": {
+        "ryu_throughput_mbps": 30.14,
+        "iperf_throughput_mbps": 30.0,
+        "throughput_error_pct": 0.467,
+        "throughput_passed": true,
+        "ryu_rtt_ms": 10.42,
+        "ping_rtt_ms": 10.38,
+        "rtt_error_pct": 0.385,
+        "rtt_passed": true
+      },
+      "passed": true
+    },
+    {
+      "id": "CASE_4",
+      "name": "Mốc 4: Near Bottleneck (Tải cao 45 Mbps - 90% Tuyến chính)",
+      "description": "Bơm tải tiệm cận ngưỡng nghẽn 50M, xuất hiện trễ hàng đợi bufferbloat nhỏ.",
+      "metrics": {
+        "ryu_throughput_mbps": 45.192,
+        "iperf_throughput_mbps": 45.0,
+        "throughput_error_pct": 0.427,
+        "throughput_passed": true,
+        "ryu_rtt_ms": 12.85,
+        "ping_rtt_ms": 12.72,
+        "rtt_error_pct": 1.022,
+        "rtt_passed": true
+      },
+      "passed": true
+    }
+  ]
+}

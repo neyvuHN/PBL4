@@ -1,0 +1,72 @@
+# ==============================================================================
+# PBL4 SDN-AI Orchestrator - Scenario 1: Normal Traffic Baseline
+# Mô phỏng hoạt động thường nhật qua WAN & Internet/Cloud (không gồm trao đổi nội bộ LAN/DC):
+# - Employee A1 (h_a1) truy cập Web Server 1 (~10 Mbps TCP qua WAN2)
+# - Employee B1 (h_b1) thao tác ERP Server (~10 Mbps TCP qua WAN2)
+# - External User (ext_usr) từ ngoài Internet/DMZ truy cập Web Server 1 (~12 Mbps TCP)
+# - IT Workstation (h_it) truy cập dịch vụ Cloud bên ngoài (~12 Mbps TCP)
+# Tải WAN2 giữ quanh ~20 Mbps (< 50%), không vượt ngưỡng (Zero False Reroute).
+# ==============================================================================
+
+version: "1.0"
+scenario_name: "scenario_1_normal_traffic"
+description: "Tải nền liên mạng bình thường qua WAN, DMZ và Cloud (đã lược bỏ các luồng nội bộ LAN/DC)"
+seed: 42
+total_duration_sec: 75
+
+# 1. Danh sách máy chủ đích lắng nghe iPerf3 (cấp phát port riêng tránh xung đột)
+servers:
+  - host: "h_web1"
+    ports: [5201, 5202]
+  - host: "h_erp"
+    ports: [5201]
+  - host: "h_cloud"
+    ports: [5201]
+
+# 2. Tải nền nghiệp vụ duy trì liên tục (Normal Workload)
+# Lưu ý: Không chỉ định switch path. Đường đi do SDN Controller tính toán động.
+normal_workload:
+  enabled: true
+  flows:
+    # Luồng 1: Chi nhánh A truy cập Web Server qua WAN (Mục tiêu: ~10 Mbps)
+    - name: "branch_a_web"
+      src: "h_a1"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 10.0
+      jitter_mbps: 1.5           # Dao động tự nhiên [8.5 - 11.5] Mbps
+      interval_sec: 25
+
+    # Luồng 2: Chi nhánh B thao tác ERP Server qua WAN (Mục tiêu: ~10 Mbps -> Tổng WAN ~20 Mbps)
+    - name: "branch_b_erp"
+      src: "h_b1"
+      dst_ip: "10.0.4.22"        # h_erp
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 10.0
+      jitter_mbps: 1.5           # Dao động [8.5 - 11.5] Mbps
+      interval_sec: 25
+
+    # Luồng 3: Người dùng ngoài Internet (DMZ) truy cập Web Server 1 qua Firewall/OVS Edge
+    - name: "dmz_external_web"
+      src: "ext_usr"
+      dst_ip: "10.0.4.11"        # h_web1
+      port: 5202
+      protocol: "tcp"
+      base_rate_mbps: 12.0
+      jitter_mbps: 2.0           # Dao động [10.0 - 14.0] Mbps
+      interval_sec: 25
+
+    # Luồng 4: Nhân viên IT truy cập dịch vụ Cloud bên ngoài (Outbound Traffic)
+    - name: "it_outbound_cloud"
+      src: "h_it"
+      dst_ip: "10.0.1.30"        # h_cloud
+      port: 5201
+      protocol: "tcp"
+      base_rate_mbps: 12.0
+      jitter_mbps: 2.0
+      interval_sec: 25
+
+# 3. Sự kiện đột biến: Không có (Kịch bản thuần tải nền)
+events: []

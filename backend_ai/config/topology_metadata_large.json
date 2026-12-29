@@ -1,0 +1,1665 @@
+{
+  "version": "1.0.0",
+  "description": "Large-Scale Enterprise Multi-Branch & Redundant Core Topology (59 devices, 84 links) for Scalability & Distributed Testbed Demo",
+  "policy_thresholds": {
+    "congestion_ratio": 0.85,
+    "restore_ratio": 0.6,
+    "safety_margin_ratio": 0.2,
+    "scale_down_ratio": 0.6,
+    "scale_down_hold_sec": 30.0,
+    "sla_max_delay_ms": 100.0,
+    "reference_bandwidth_mbps": 1000.0,
+    "consecutive_normal_count": 3,
+    "cooldown_sec": 15.0,
+    "cost_hysteresis_margin": 0.05,
+    "link_up_hold_sec": 3.0
+  },
+  "zones": {
+    "DMZ": {
+      "display_name": "DMZ / Internet Edge",
+      "order": 1,
+      "color_theme": "blue",
+      "color_hex": "#06b6d4",
+      "description": "Vùng biên Internet, Cloud Gateway và Perimeter Firewall"
+    },
+    "BRANCH_A": {
+      "display_name": "Remote Branch A",
+      "order": 2,
+      "color_theme": "emerald",
+      "color_hex": "#10b981",
+      "description": "Chi nhánh A (HCM) - khối văn phòng & VoIP"
+    },
+    "BRANCH_B": {
+      "display_name": "Remote Branch B",
+      "order": 2,
+      "color_theme": "purple",
+      "color_hex": "#a855f7",
+      "description": "Chi nhánh B (Đà Nẵng) - khối vận hành"
+    },
+    "BRANCH_C": {
+      "display_name": "Remote Branch C",
+      "order": 2,
+      "color_theme": "pink",
+      "color_hex": "#ec4899",
+      "description": "Chi nhánh C (Hà Nội) - khối kinh doanh"
+    },
+    "BRANCH_D": {
+      "display_name": "Remote Branch D",
+      "order": 2,
+      "color_theme": "teal",
+      "color_hex": "#14b8a6",
+      "description": "Chi nhánh D (Cần Thơ) - khối kho vận"
+    },
+    "WAN_TRANSIT": {
+      "display_name": "SDN Multi-Path WAN & Regional Agg",
+      "order": 3,
+      "color_theme": "amber",
+      "color_hex": "#f59e0b",
+      "description": "Tầng tổng hợp vùng và 4 tuyến WAN truyền dẫn song song"
+    },
+    "MAIN_OFFICE": {
+      "display_name": "HQ Core & Campus LAN",
+      "order": 4,
+      "color_theme": "indigo",
+      "color_hex": "#6366f1",
+      "description": "Mạng lõi trụ sở chính (Dual Core) và các phân khu văn phòng"
+    },
+    "DATA_CENTER": {
+      "display_name": "Enterprise Data Center",
+      "order": 5,
+      "color_theme": "cyan",
+      "color_hex": "#3b82f6",
+      "description": "Cụm Web, App, Database, ERP và AI/Backup"
+    },
+    "UNASSIGNED": {
+      "display_name": "Discovered / Unassigned Zone",
+      "order": 6,
+      "color_theme": "gray",
+      "color_hex": "#64748b",
+      "description": "Vùng đệm chứa các thiết bị mới phát hiện chưa phân loại"
+    }
+  },
+  "devices": {
+    "1": {
+      "dpid": "0000000000000001",
+      "label": "Edge Router DMZ",
+      "sublabel": "Internet & Cloud Edge",
+      "type": "router",
+      "zone": "DMZ",
+      "tier": 1,
+      "is_critical": true,
+      "gateway_ip": "10.1.0.1"
+    },
+    "2": {
+      "dpid": "0000000000000002",
+      "label": "Perimeter Firewall",
+      "sublabel": "DMZ Security Gate",
+      "type": "firewall",
+      "zone": "DMZ",
+      "tier": 2,
+      "is_critical": true
+    },
+    "3": {
+      "dpid": "0000000000000003",
+      "label": "DC Load Balancer",
+      "sublabel": "Service VIP Balancer",
+      "type": "lb",
+      "zone": "DATA_CENTER",
+      "tier": 2,
+      "is_critical": true
+    },
+    "4": {
+      "dpid": "0000000000000004",
+      "label": "DC Security FW",
+      "sublabel": "East-West Firewall",
+      "type": "firewall",
+      "zone": "DATA_CENTER",
+      "tier": 2,
+      "is_critical": true
+    },
+    "5": {
+      "dpid": "0000000000000005",
+      "label": "HQ Voice & WiFi SW",
+      "sublabel": "Campus Voice/WLAN",
+      "type": "access",
+      "zone": "MAIN_OFFICE",
+      "tier": 1,
+      "is_critical": false,
+      "gateway_ip": "10.1.6.1"
+    },
+    "6": {
+      "dpid": "0000000000000006",
+      "label": "HQ Campus Access SW",
+      "sublabel": "HR/Sales/IT/Fin LAN",
+      "type": "access",
+      "zone": "MAIN_OFFICE",
+      "tier": 1,
+      "is_critical": false,
+      "gateway_ip": "10.1.5.1"
+    },
+    "7": {
+      "dpid": "0000000000000007",
+      "label": "HQ Core SW 1",
+      "sublabel": "Primary Core",
+      "type": "core",
+      "zone": "MAIN_OFFICE",
+      "tier": 3,
+      "is_critical": true
+    },
+    "8": {
+      "dpid": "0000000000000008",
+      "label": "HQ Core SW 2",
+      "sublabel": "Secondary Core",
+      "type": "core",
+      "zone": "MAIN_OFFICE",
+      "tier": 3,
+      "is_critical": true
+    },
+    "9": {
+      "dpid": "0000000000000009",
+      "label": "DC App Leaf SW",
+      "sublabel": "Web & App Tier",
+      "type": "leaf",
+      "zone": "DATA_CENTER",
+      "tier": 1,
+      "is_critical": true,
+      "gateway_ip": "10.1.7.1"
+    },
+    "10": {
+      "dpid": "000000000000000a",
+      "label": "DC Storage Leaf SW",
+      "sublabel": "DB & ERP Tier",
+      "type": "leaf",
+      "zone": "DATA_CENTER",
+      "tier": 1,
+      "is_critical": true,
+      "gateway_ip": "10.1.8.1"
+    },
+    "11": {
+      "dpid": "000000000000000b",
+      "label": "Branch A Access SW",
+      "sublabel": "Site A Access",
+      "type": "access",
+      "zone": "BRANCH_A",
+      "tier": 1,
+      "is_critical": false,
+      "gateway_ip": "10.1.1.1"
+    },
+    "12": {
+      "dpid": "000000000000000c",
+      "label": "Branch A Edge SW",
+      "sublabel": "Site A Uplink",
+      "type": "edge",
+      "zone": "BRANCH_A",
+      "tier": 2,
+      "is_critical": false
+    },
+    "13": {
+      "dpid": "000000000000000d",
+      "label": "Branch B Access SW",
+      "sublabel": "Site B Access",
+      "type": "access",
+      "zone": "BRANCH_B",
+      "tier": 1,
+      "is_critical": false,
+      "gateway_ip": "10.1.2.1"
+    },
+    "14": {
+      "dpid": "000000000000000e",
+      "label": "Branch B Edge SW",
+      "sublabel": "Site B Uplink",
+      "type": "edge",
+      "zone": "BRANCH_B",
+      "tier": 2,
+      "is_critical": false
+    },
+    "15": {
+      "dpid": "000000000000000f",
+      "label": "Branch C Access SW",
+      "sublabel": "Site C Access",
+      "type": "access",
+      "zone": "BRANCH_C",
+      "tier": 1,
+      "is_critical": false,
+      "gateway_ip": "10.1.3.1"
+    },
+    "16": {
+      "dpid": "0000000000000010",
+      "label": "Branch C Edge SW",
+      "sublabel": "Site C Uplink",
+      "type": "edge",
+      "zone": "BRANCH_C",
+      "tier": 2,
+      "is_critical": false
+    },
+    "17": {
+      "dpid": "0000000000000011",
+      "label": "Branch D Access SW",
+      "sublabel": "Site D Access",
+      "type": "access",
+      "zone": "BRANCH_D",
+      "tier": 1,
+      "is_critical": false,
+      "gateway_ip": "10.1.4.1"
+    },
+    "18": {
+      "dpid": "0000000000000012",
+      "label": "Branch D Edge SW",
+      "sublabel": "Site D Uplink",
+      "type": "edge",
+      "zone": "BRANCH_D",
+      "tier": 2,
+      "is_critical": false
+    },
+    "19": {
+      "dpid": "0000000000000013",
+      "label": "Regional Agg West",
+      "sublabel": "Branch Aggregator 1",
+      "type": "aggregation",
+      "zone": "WAN_TRANSIT",
+      "tier": 1,
+      "is_critical": true
+    },
+    "20": {
+      "dpid": "0000000000000014",
+      "label": "Regional Agg East",
+      "sublabel": "Branch Aggregator 2",
+      "type": "aggregation",
+      "zone": "WAN_TRANSIT",
+      "tier": 1,
+      "is_critical": true
+    },
+    "21": {
+      "dpid": "0000000000000015",
+      "label": "WAN1 Express",
+      "sublabel": "100Mbps • 8ms",
+      "type": "wan",
+      "zone": "WAN_TRANSIT",
+      "tier": 2,
+      "is_critical": true
+    },
+    "22": {
+      "dpid": "0000000000000016",
+      "label": "WAN2 Primary",
+      "sublabel": "50Mbps • 12ms",
+      "type": "wan",
+      "zone": "WAN_TRANSIT",
+      "tier": 2,
+      "is_critical": false
+    },
+    "23": {
+      "dpid": "0000000000000017",
+      "label": "WAN3 Secondary",
+      "sublabel": "20Mbps • 20ms",
+      "type": "wan",
+      "zone": "WAN_TRANSIT",
+      "tier": 2,
+      "is_critical": false
+    },
+    "24": {
+      "dpid": "0000000000000018",
+      "label": "WAN4 Backup",
+      "sublabel": "10Mbps • 30ms",
+      "type": "wan",
+      "zone": "WAN_TRANSIT",
+      "tier": 2,
+      "is_critical": false
+    },
+    "25": {
+      "dpid": "0000000000000019",
+      "label": "DC Analytics Leaf",
+      "sublabel": "SIEM / Backup / AI",
+      "type": "leaf",
+      "zone": "DATA_CENTER",
+      "tier": 1,
+      "is_critical": false,
+      "gateway_ip": "10.1.9.1"
+    },
+    "lg_ext1": {
+      "label": "External User",
+      "sublabel": "Internet Client",
+      "type": "client",
+      "zone": "DMZ",
+      "ip": "10.1.0.10/24",
+      "mac": "00:00:00:01:00:10",
+      "attached_switch": "1",
+      "attached_port": 1,
+      "bandwidth": "100M",
+      "default_route": "10.1.0.1"
+    },
+    "lg_ext2": {
+      "label": "Ext Load Gen",
+      "sublabel": "DMZ Burst Source",
+      "type": "host",
+      "zone": "DMZ",
+      "ip": "10.1.0.20/24",
+      "mac": "00:00:00:01:00:20",
+      "attached_switch": "1",
+      "attached_port": 2,
+      "bandwidth": "100M",
+      "default_route": "10.1.0.1"
+    },
+    "lg_cloud": {
+      "label": "Cloud SaaS Uplink",
+      "sublabel": "Multi-Cloud Endpoint",
+      "type": "cloud",
+      "zone": "DMZ",
+      "ip": "10.1.0.30/24",
+      "mac": "00:00:00:01:00:30",
+      "attached_switch": "1",
+      "attached_port": 3,
+      "bandwidth": "1000M",
+      "default_route": "10.1.0.1"
+    },
+    "lg_a_ws1": {
+      "label": "Branch A WS1",
+      "sublabel": "ERP Client A1",
+      "type": "workstation",
+      "zone": "BRANCH_A",
+      "ip": "10.1.1.10/24",
+      "mac": "00:00:00:01:01:10",
+      "attached_switch": "11",
+      "attached_port": 1,
+      "bandwidth": "100M",
+      "default_route": "10.1.1.1"
+    },
+    "lg_a_ws2": {
+      "label": "Branch A WS2",
+      "sublabel": "Web Client A2",
+      "type": "workstation",
+      "zone": "BRANCH_A",
+      "ip": "10.1.1.11/24",
+      "mac": "00:00:00:01:01:11",
+      "attached_switch": "11",
+      "attached_port": 2,
+      "bandwidth": "100M",
+      "default_route": "10.1.1.1"
+    },
+    "lg_a_voip": {
+      "label": "Branch A VoIP",
+      "sublabel": "SIP Voice Terminal",
+      "type": "endpoint",
+      "zone": "BRANCH_A",
+      "ip": "10.1.1.12/24",
+      "mac": "00:00:00:01:01:12",
+      "attached_switch": "11",
+      "attached_port": 3,
+      "bandwidth": "100M",
+      "default_route": "10.1.1.1"
+    },
+    "lg_a_traf": {
+      "label": "Branch A LoadGen",
+      "sublabel": "Traffic Surge A",
+      "type": "host",
+      "zone": "BRANCH_A",
+      "ip": "10.1.1.30/24",
+      "mac": "00:00:00:01:01:30",
+      "attached_switch": "11",
+      "attached_port": 4,
+      "bandwidth": "100M",
+      "default_route": "10.1.1.1"
+    },
+    "lg_b_ws1": {
+      "label": "Branch B WS1",
+      "sublabel": "Ops Terminal B1",
+      "type": "workstation",
+      "zone": "BRANCH_B",
+      "ip": "10.1.2.10/24",
+      "mac": "00:00:00:01:02:10",
+      "attached_switch": "13",
+      "attached_port": 1,
+      "bandwidth": "100M",
+      "default_route": "10.1.2.1"
+    },
+    "lg_b_ws2": {
+      "label": "Branch B WS2",
+      "sublabel": "Ops Terminal B2",
+      "type": "workstation",
+      "zone": "BRANCH_B",
+      "ip": "10.1.2.11/24",
+      "mac": "00:00:00:01:02:11",
+      "attached_switch": "13",
+      "attached_port": 2,
+      "bandwidth": "100M",
+      "default_route": "10.1.2.1"
+    },
+    "lg_b_traf": {
+      "label": "Branch B LoadGen",
+      "sublabel": "Traffic Surge B",
+      "type": "host",
+      "zone": "BRANCH_B",
+      "ip": "10.1.2.30/24",
+      "mac": "00:00:00:01:02:30",
+      "attached_switch": "13",
+      "attached_port": 3,
+      "bandwidth": "100M",
+      "default_route": "10.1.2.1"
+    },
+    "lg_c_ws1": {
+      "label": "Branch C WS1",
+      "sublabel": "Sales Terminal C1",
+      "type": "workstation",
+      "zone": "BRANCH_C",
+      "ip": "10.1.3.10/24",
+      "mac": "00:00:00:01:03:10",
+      "attached_switch": "15",
+      "attached_port": 1,
+      "bandwidth": "100M",
+      "default_route": "10.1.3.1"
+    },
+    "lg_c_ws2": {
+      "label": "Branch C WS2",
+      "sublabel": "Sales Terminal C2",
+      "type": "workstation",
+      "zone": "BRANCH_C",
+      "ip": "10.1.3.11/24",
+      "mac": "00:00:00:01:03:11",
+      "attached_switch": "15",
+      "attached_port": 2,
+      "bandwidth": "100M",
+      "default_route": "10.1.3.1"
+    },
+    "lg_c_traf": {
+      "label": "Branch C LoadGen",
+      "sublabel": "Traffic Surge C",
+      "type": "host",
+      "zone": "BRANCH_C",
+      "ip": "10.1.3.30/24",
+      "mac": "00:00:00:01:03:30",
+      "attached_switch": "15",
+      "attached_port": 3,
+      "bandwidth": "100M",
+      "default_route": "10.1.3.1"
+    },
+    "lg_d_ws1": {
+      "label": "Branch D WS1",
+      "sublabel": "Logistics Client D1",
+      "type": "workstation",
+      "zone": "BRANCH_D",
+      "ip": "10.1.4.10/24",
+      "mac": "00:00:00:01:04:10",
+      "attached_switch": "17",
+      "attached_port": 1,
+      "bandwidth": "100M",
+      "default_route": "10.1.4.1"
+    },
+    "lg_d_ws2": {
+      "label": "Branch D WS2",
+      "sublabel": "Logistics Client D2",
+      "type": "workstation",
+      "zone": "BRANCH_D",
+      "ip": "10.1.4.11/24",
+      "mac": "00:00:00:01:04:11",
+      "attached_switch": "17",
+      "attached_port": 2,
+      "bandwidth": "100M",
+      "default_route": "10.1.4.1"
+    },
+    "lg_d_traf": {
+      "label": "Branch D LoadGen",
+      "sublabel": "Traffic Surge D",
+      "type": "host",
+      "zone": "BRANCH_D",
+      "ip": "10.1.4.30/24",
+      "mac": "00:00:00:01:04:30",
+      "attached_switch": "17",
+      "attached_port": 3,
+      "bandwidth": "100M",
+      "default_route": "10.1.4.1"
+    },
+    "lg_hq_hr": {
+      "label": "HQ HR PC",
+      "sublabel": "HR Department",
+      "type": "workstation",
+      "zone": "MAIN_OFFICE",
+      "ip": "10.1.5.10/24",
+      "mac": "00:00:00:01:05:10",
+      "attached_switch": "6",
+      "attached_port": 1,
+      "bandwidth": "100M",
+      "default_route": "10.1.5.1"
+    },
+    "lg_sales": {
+      "label": "HQ Sales PC",
+      "sublabel": "Sales Department",
+      "type": "workstation",
+      "zone": "MAIN_OFFICE",
+      "ip": "10.1.5.11/24",
+      "mac": "00:00:00:01:05:11",
+      "attached_switch": "6",
+      "attached_port": 2,
+      "bandwidth": "100M",
+      "default_route": "10.1.5.1"
+    },
+    "lg_hq_it": {
+      "label": "HQ IT Admin",
+      "sublabel": "IT Operations",
+      "type": "workstation",
+      "zone": "MAIN_OFFICE",
+      "ip": "10.1.5.12/24",
+      "mac": "00:00:00:01:05:12",
+      "attached_switch": "6",
+      "attached_port": 3,
+      "bandwidth": "100M",
+      "default_route": "10.1.5.1"
+    },
+    "lg_hq_fin": {
+      "label": "HQ Finance PC",
+      "sublabel": "Finance Ledger",
+      "type": "workstation",
+      "zone": "MAIN_OFFICE",
+      "ip": "10.1.5.13/24",
+      "mac": "00:00:00:01:05:13",
+      "attached_switch": "6",
+      "attached_port": 4,
+      "bandwidth": "100M",
+      "default_route": "10.1.5.1"
+    },
+    "lg_hvoip": {
+      "label": "HQ IP Phone",
+      "sublabel": "Voice Gateway",
+      "type": "endpoint",
+      "zone": "MAIN_OFFICE",
+      "ip": "10.1.6.10/24",
+      "mac": "00:00:00:01:06:10",
+      "attached_switch": "5",
+      "attached_port": 1,
+      "bandwidth": "100M",
+      "default_route": "10.1.6.1"
+    },
+    "lg_hconf": {
+      "label": "HQ Video Conf",
+      "sublabel": "Meeting Room Hub",
+      "type": "endpoint",
+      "zone": "MAIN_OFFICE",
+      "ip": "10.1.6.11/24",
+      "mac": "00:00:00:01:06:11",
+      "attached_switch": "5",
+      "attached_port": 2,
+      "bandwidth": "100M",
+      "default_route": "10.1.6.1"
+    },
+    "lg_hq_noc": {
+      "label": "HQ NOC Console",
+      "sublabel": "Local Monitor",
+      "type": "host",
+      "zone": "MAIN_OFFICE",
+      "ip": "10.1.6.20/24",
+      "mac": "00:00:00:01:06:20",
+      "attached_switch": "5",
+      "attached_port": 3,
+      "bandwidth": "100M",
+      "default_route": "10.1.6.1"
+    },
+    "lg_web1": {
+      "label": "Web Server 1",
+      "sublabel": "HTTP Frontend 1",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.1.7.11/24",
+      "mac": "00:00:00:01:07:11",
+      "attached_switch": "9",
+      "attached_port": 1,
+      "bandwidth": "1000M",
+      "default_route": "10.1.7.1"
+    },
+    "lg_web2": {
+      "label": "Web Server 2",
+      "sublabel": "HTTP Frontend 2",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.1.7.12/24",
+      "mac": "00:00:00:01:07:12",
+      "attached_switch": "9",
+      "attached_port": 2,
+      "bandwidth": "1000M",
+      "default_route": "10.1.7.1"
+    },
+    "lg_app1": {
+      "label": "App Server 1",
+      "sublabel": "API Worker 1",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.1.7.13/24",
+      "mac": "00:00:00:01:07:13",
+      "attached_switch": "9",
+      "attached_port": 3,
+      "bandwidth": "1000M",
+      "default_route": "10.1.7.1"
+    },
+    "lg_app2": {
+      "label": "App Server 2",
+      "sublabel": "API Worker 2",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.1.7.14/24",
+      "mac": "00:00:00:01:07:14",
+      "attached_switch": "9",
+      "attached_port": 4,
+      "bandwidth": "1000M",
+      "default_route": "10.1.7.1"
+    },
+    "lg_db1": {
+      "label": "Primary DB",
+      "sublabel": "PostgreSQL Master",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.1.8.11/24",
+      "mac": "00:00:00:01:08:11",
+      "attached_switch": "10",
+      "attached_port": 1,
+      "bandwidth": "1000M",
+      "default_route": "10.1.8.1"
+    },
+    "lg_db2": {
+      "label": "Replica DB",
+      "sublabel": "PostgreSQL Read",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.1.8.12/24",
+      "mac": "00:00:00:01:08:12",
+      "attached_switch": "10",
+      "attached_port": 2,
+      "bandwidth": "1000M",
+      "default_route": "10.1.8.1"
+    },
+    "lg_erp": {
+      "label": "ERP Core",
+      "sublabel": "Enterprise ERP",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.1.8.13/24",
+      "mac": "00:00:00:01:08:13",
+      "attached_switch": "10",
+      "attached_port": 3,
+      "bandwidth": "1000M",
+      "default_route": "10.1.8.1"
+    },
+    "lg_nas1": {
+      "label": "NAS Storage",
+      "sublabel": "File Server Pool",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.1.8.14/24",
+      "mac": "00:00:00:01:08:14",
+      "attached_switch": "10",
+      "attached_port": 4,
+      "bandwidth": "1000M",
+      "default_route": "10.1.8.1"
+    },
+    "lg_backup": {
+      "label": "Backup Vault",
+      "sublabel": "Snapshot Target",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.1.9.11/24",
+      "mac": "00:00:00:01:09:11",
+      "attached_switch": "25",
+      "attached_port": 1,
+      "bandwidth": "1000M",
+      "default_route": "10.1.9.1"
+    },
+    "lg_siem": {
+      "label": "SIEM Collector",
+      "sublabel": "Log Analytics",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.1.9.12/24",
+      "mac": "00:00:00:01:09:12",
+      "attached_switch": "25",
+      "attached_port": 2,
+      "bandwidth": "1000M",
+      "default_route": "10.1.9.1"
+    },
+    "lg_ai1": {
+      "label": "AI Inference Node",
+      "sublabel": "Telemetry Consumer",
+      "type": "server",
+      "zone": "DATA_CENTER",
+      "ip": "10.1.9.13/24",
+      "mac": "00:00:00:01:09:13",
+      "attached_switch": "25",
+      "attached_port": 3,
+      "bandwidth": "1000M",
+      "default_route": "10.1.9.1"
+    }
+  },
+  "links": [
+    {
+      "src": "1",
+      "src_port": 1,
+      "dst": "lg_ext1",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "1",
+      "src_port": 2,
+      "dst": "lg_ext2",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "1",
+      "src_port": 3,
+      "dst": "lg_cloud",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "11",
+      "src_port": 1,
+      "dst": "lg_a_ws1",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "11",
+      "src_port": 2,
+      "dst": "lg_a_ws2",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "11",
+      "src_port": 3,
+      "dst": "lg_a_voip",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "11",
+      "src_port": 4,
+      "dst": "lg_a_traf",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "13",
+      "src_port": 1,
+      "dst": "lg_b_ws1",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "13",
+      "src_port": 2,
+      "dst": "lg_b_ws2",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "13",
+      "src_port": 3,
+      "dst": "lg_b_traf",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "15",
+      "src_port": 1,
+      "dst": "lg_c_ws1",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "15",
+      "src_port": 2,
+      "dst": "lg_c_ws2",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "15",
+      "src_port": 3,
+      "dst": "lg_c_traf",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "17",
+      "src_port": 1,
+      "dst": "lg_d_ws1",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "17",
+      "src_port": 2,
+      "dst": "lg_d_ws2",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "17",
+      "src_port": 3,
+      "dst": "lg_d_traf",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "6",
+      "src_port": 1,
+      "dst": "lg_hq_hr",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "6",
+      "src_port": 2,
+      "dst": "lg_sales",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "6",
+      "src_port": 3,
+      "dst": "lg_hq_it",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "6",
+      "src_port": 4,
+      "dst": "lg_hq_fin",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "5",
+      "src_port": 1,
+      "dst": "lg_hvoip",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "5",
+      "src_port": 2,
+      "dst": "lg_hconf",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "5",
+      "src_port": 3,
+      "dst": "lg_hq_noc",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "9",
+      "src_port": 1,
+      "dst": "lg_web1",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "9",
+      "src_port": 2,
+      "dst": "lg_web2",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "9",
+      "src_port": 3,
+      "dst": "lg_app1",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "9",
+      "src_port": 4,
+      "dst": "lg_app2",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "10",
+      "src_port": 1,
+      "dst": "lg_db1",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "10",
+      "src_port": 2,
+      "dst": "lg_db2",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "10",
+      "src_port": 3,
+      "dst": "lg_erp",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "10",
+      "src_port": 4,
+      "dst": "lg_nas1",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "25",
+      "src_port": 1,
+      "dst": "lg_backup",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "25",
+      "src_port": 2,
+      "dst": "lg_siem",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "25",
+      "src_port": 3,
+      "dst": "lg_ai1",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "ACCESS_HOST"
+    },
+    {
+      "src": "1",
+      "src_port": 4,
+      "dst": "2",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DMZ_SECURITY"
+    },
+    {
+      "src": "2",
+      "src_port": 2,
+      "dst": "19",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "2ms",
+      "max_queue_size": 1000,
+      "role": "DMZ_UPLINK"
+    },
+    {
+      "src": "2",
+      "src_port": 3,
+      "dst": "20",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "2ms",
+      "max_queue_size": 1000,
+      "role": "DMZ_UPLINK"
+    },
+    {
+      "src": "11",
+      "src_port": 5,
+      "dst": "12",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "BRANCH_ACCESS"
+    },
+    {
+      "src": "13",
+      "src_port": 4,
+      "dst": "14",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "BRANCH_ACCESS"
+    },
+    {
+      "src": "15",
+      "src_port": 4,
+      "dst": "16",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "BRANCH_ACCESS"
+    },
+    {
+      "src": "17",
+      "src_port": 4,
+      "dst": "18",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "BRANCH_ACCESS"
+    },
+    {
+      "src": "12",
+      "src_port": 2,
+      "dst": "19",
+      "dst_port": 2,
+      "capacity": "1000M",
+      "delay": "2ms",
+      "max_queue_size": 1000,
+      "role": "REGIONAL_AGG"
+    },
+    {
+      "src": "12",
+      "src_port": 3,
+      "dst": "20",
+      "dst_port": 2,
+      "capacity": "1000M",
+      "delay": "2ms",
+      "max_queue_size": 1000,
+      "role": "REGIONAL_AGG"
+    },
+    {
+      "src": "14",
+      "src_port": 2,
+      "dst": "19",
+      "dst_port": 3,
+      "capacity": "1000M",
+      "delay": "2ms",
+      "max_queue_size": 1000,
+      "role": "REGIONAL_AGG"
+    },
+    {
+      "src": "14",
+      "src_port": 3,
+      "dst": "20",
+      "dst_port": 3,
+      "capacity": "1000M",
+      "delay": "2ms",
+      "max_queue_size": 1000,
+      "role": "REGIONAL_AGG"
+    },
+    {
+      "src": "16",
+      "src_port": 2,
+      "dst": "19",
+      "dst_port": 4,
+      "capacity": "1000M",
+      "delay": "2ms",
+      "max_queue_size": 1000,
+      "role": "REGIONAL_AGG"
+    },
+    {
+      "src": "16",
+      "src_port": 3,
+      "dst": "20",
+      "dst_port": 4,
+      "capacity": "1000M",
+      "delay": "2ms",
+      "max_queue_size": 1000,
+      "role": "REGIONAL_AGG"
+    },
+    {
+      "src": "18",
+      "src_port": 2,
+      "dst": "19",
+      "dst_port": 5,
+      "capacity": "1000M",
+      "delay": "2ms",
+      "max_queue_size": 1000,
+      "role": "REGIONAL_AGG"
+    },
+    {
+      "src": "18",
+      "src_port": 3,
+      "dst": "20",
+      "dst_port": 5,
+      "capacity": "1000M",
+      "delay": "2ms",
+      "max_queue_size": 1000,
+      "role": "REGIONAL_AGG"
+    },
+    {
+      "src": "19",
+      "src_port": 6,
+      "dst": "21",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "8ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_21",
+      "scaling_tiers_mbps": [
+        150.0,
+        200.0,
+        300.0
+      ],
+      "scaling_cost_per_mbps": 8000
+    },
+    {
+      "src": "19",
+      "src_port": 7,
+      "dst": "22",
+      "dst_port": 1,
+      "capacity": "50M",
+      "delay": "12ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_22",
+      "scaling_tiers_mbps": [
+        100.0,
+        120.0,
+        150.0
+      ],
+      "scaling_cost_per_mbps": 10000
+    },
+    {
+      "src": "19",
+      "src_port": 8,
+      "dst": "23",
+      "dst_port": 1,
+      "capacity": "20M",
+      "delay": "20ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_23",
+      "scaling_tiers_mbps": [
+        50.0,
+        100.0,
+        150.0
+      ],
+      "scaling_cost_per_mbps": 25000
+    },
+    {
+      "src": "19",
+      "src_port": 9,
+      "dst": "24",
+      "dst_port": 1,
+      "capacity": "10M",
+      "delay": "30ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_24",
+      "scaling_tiers_mbps": [
+        20.0,
+        50.0,
+        100.0
+      ],
+      "scaling_cost_per_mbps": 50000
+    },
+    {
+      "src": "20",
+      "src_port": 6,
+      "dst": "21",
+      "dst_port": 2,
+      "capacity": "100M",
+      "delay": "8ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_21",
+      "scaling_tiers_mbps": [
+        150.0,
+        200.0,
+        300.0
+      ],
+      "scaling_cost_per_mbps": 8000
+    },
+    {
+      "src": "20",
+      "src_port": 7,
+      "dst": "22",
+      "dst_port": 2,
+      "capacity": "50M",
+      "delay": "12ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_22",
+      "scaling_tiers_mbps": [
+        100.0,
+        120.0,
+        150.0
+      ],
+      "scaling_cost_per_mbps": 10000
+    },
+    {
+      "src": "20",
+      "src_port": 8,
+      "dst": "23",
+      "dst_port": 2,
+      "capacity": "20M",
+      "delay": "20ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_23",
+      "scaling_tiers_mbps": [
+        50.0,
+        100.0,
+        150.0
+      ],
+      "scaling_cost_per_mbps": 25000
+    },
+    {
+      "src": "20",
+      "src_port": 9,
+      "dst": "24",
+      "dst_port": 2,
+      "capacity": "10M",
+      "delay": "30ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_24",
+      "scaling_tiers_mbps": [
+        20.0,
+        50.0,
+        100.0
+      ],
+      "scaling_cost_per_mbps": 50000
+    },
+    {
+      "src": "21",
+      "src_port": 3,
+      "dst": "7",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "8ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_21",
+      "scaling_tiers_mbps": [
+        150.0,
+        200.0,
+        300.0
+      ],
+      "scaling_cost_per_mbps": 8000
+    },
+    {
+      "src": "21",
+      "src_port": 4,
+      "dst": "8",
+      "dst_port": 1,
+      "capacity": "100M",
+      "delay": "8ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_21",
+      "scaling_tiers_mbps": [
+        150.0,
+        200.0,
+        300.0
+      ],
+      "scaling_cost_per_mbps": 8000
+    },
+    {
+      "src": "22",
+      "src_port": 3,
+      "dst": "7",
+      "dst_port": 2,
+      "capacity": "50M",
+      "delay": "12ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_22",
+      "scaling_tiers_mbps": [
+        100.0,
+        120.0,
+        150.0
+      ],
+      "scaling_cost_per_mbps": 10000
+    },
+    {
+      "src": "22",
+      "src_port": 4,
+      "dst": "8",
+      "dst_port": 2,
+      "capacity": "50M",
+      "delay": "12ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_22",
+      "scaling_tiers_mbps": [
+        100.0,
+        120.0,
+        150.0
+      ],
+      "scaling_cost_per_mbps": 10000
+    },
+    {
+      "src": "23",
+      "src_port": 3,
+      "dst": "7",
+      "dst_port": 3,
+      "capacity": "20M",
+      "delay": "20ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_23",
+      "scaling_tiers_mbps": [
+        50.0,
+        100.0,
+        150.0
+      ],
+      "scaling_cost_per_mbps": 25000
+    },
+    {
+      "src": "23",
+      "src_port": 4,
+      "dst": "8",
+      "dst_port": 3,
+      "capacity": "20M",
+      "delay": "20ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_23",
+      "scaling_tiers_mbps": [
+        50.0,
+        100.0,
+        150.0
+      ],
+      "scaling_cost_per_mbps": 25000
+    },
+    {
+      "src": "24",
+      "src_port": 3,
+      "dst": "7",
+      "dst_port": 4,
+      "capacity": "10M",
+      "delay": "30ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_24",
+      "scaling_tiers_mbps": [
+        20.0,
+        50.0,
+        100.0
+      ],
+      "scaling_cost_per_mbps": 50000
+    },
+    {
+      "src": "24",
+      "src_port": 4,
+      "dst": "8",
+      "dst_port": 4,
+      "capacity": "10M",
+      "delay": "30ms",
+      "max_queue_size": 100,
+      "role": "WAN_TRANSIT_24",
+      "scaling_tiers_mbps": [
+        20.0,
+        50.0,
+        100.0
+      ],
+      "scaling_cost_per_mbps": 50000
+    },
+    {
+      "src": "7",
+      "src_port": 5,
+      "dst": "8",
+      "dst_port": 5,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "CORE_INTERCONNECT"
+    },
+    {
+      "src": "5",
+      "src_port": 4,
+      "dst": "7",
+      "dst_port": 6,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "CORE_ACCESS"
+    },
+    {
+      "src": "5",
+      "src_port": 5,
+      "dst": "8",
+      "dst_port": 6,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "CORE_ACCESS"
+    },
+    {
+      "src": "6",
+      "src_port": 5,
+      "dst": "7",
+      "dst_port": 7,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "CORE_ACCESS"
+    },
+    {
+      "src": "6",
+      "src_port": 6,
+      "dst": "8",
+      "dst_port": 7,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "CORE_ACCESS"
+    },
+    {
+      "src": "7",
+      "src_port": 8,
+      "dst": "3",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_FABRIC"
+    },
+    {
+      "src": "8",
+      "src_port": 8,
+      "dst": "3",
+      "dst_port": 2,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_FABRIC"
+    },
+    {
+      "src": "7",
+      "src_port": 9,
+      "dst": "4",
+      "dst_port": 1,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_FABRIC"
+    },
+    {
+      "src": "8",
+      "src_port": 9,
+      "dst": "4",
+      "dst_port": 2,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_FABRIC"
+    },
+    {
+      "src": "3",
+      "src_port": 3,
+      "dst": "9",
+      "dst_port": 5,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_LEAF_UPLINK"
+    },
+    {
+      "src": "4",
+      "src_port": 3,
+      "dst": "9",
+      "dst_port": 6,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_LEAF_UPLINK"
+    },
+    {
+      "src": "7",
+      "src_port": 10,
+      "dst": "9",
+      "dst_port": 7,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_CORE_DIRECT"
+    },
+    {
+      "src": "8",
+      "src_port": 10,
+      "dst": "9",
+      "dst_port": 8,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_CORE_DIRECT"
+    },
+    {
+      "src": "3",
+      "src_port": 4,
+      "dst": "10",
+      "dst_port": 5,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_LEAF_UPLINK"
+    },
+    {
+      "src": "4",
+      "src_port": 4,
+      "dst": "10",
+      "dst_port": 6,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_LEAF_UPLINK"
+    },
+    {
+      "src": "7",
+      "src_port": 11,
+      "dst": "10",
+      "dst_port": 7,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_CORE_DIRECT"
+    },
+    {
+      "src": "8",
+      "src_port": 11,
+      "dst": "10",
+      "dst_port": 8,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_CORE_DIRECT"
+    },
+    {
+      "src": "3",
+      "src_port": 5,
+      "dst": "25",
+      "dst_port": 4,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_LEAF_UPLINK"
+    },
+    {
+      "src": "4",
+      "src_port": 5,
+      "dst": "25",
+      "dst_port": 5,
+      "capacity": "1000M",
+      "delay": "1ms",
+      "max_queue_size": 1000,
+      "role": "DC_LEAF_UPLINK"
+    }
+  ]
+}

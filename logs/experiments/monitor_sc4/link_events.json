@@ -1,0 +1,31 @@
+{
+  "scenario": "scenario_4_link_failure",
+  "seed": 100,
+  "total_events": 2,
+  "link_events": [
+    {
+      "scenario": "scenario_4_link_failure",
+      "scenario_sec": 30,
+      "action": "down",
+      "node1": "s12",
+      "node2": "s16",
+      "description": "SỰ CỐ ĐỨT CÁP: Ngắt kết nối Edge SW A (s12) và WAN2 (s16)",
+      "injected_at_epoch": 1798309817.760884,
+      "completed_at_epoch": 1798309817.789706,
+      "iso_time": "2026-12-26T18:30:17.760",
+      "applied": true
+    },
+    {
+      "scenario": "scenario_4_link_failure",
+      "scenario_sec": 70,
+      "action": "up",
+      "node1": "s12",
+      "node2": "s16",
+      "description": "KHÔI PHỤC CÁP: Nối lại kết nối s12-s16, tái kích hoạt tuyến chính WAN2",
+      "injected_at_epoch": 1798309857.831003,
+      "completed_at_epoch": 1798309857.863925,
+      "iso_time": "2026-12-26T18:30:57.831",
+      "applied": true
+    }
+  ]
+}

@@ -1,288 +1,219 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Header } from '@/components/Header';
-import { MetricsCards } from '@/components/MetricsCards';
-import { TopologyCanvas } from '@/components/TopologyCanvas';
-import { TrafficChart } from '@/components/TrafficChart';
-import { EventConsole } from '@/components/EventConsole';
-import { DeviceHeatmap } from '@/components/DeviceHeatmap';
-import { DeviceInventoryView } from '@/components/DeviceInventoryView';
-import { AiPredictionView } from '@/components/AiPredictionView';
-import { TrafficEngineeringView } from '@/components/TrafficEngineeringView';
-import { SettingsModal } from '@/components/SettingsModal';
-import { NetworkMetric, LogEntry, RoutingPath, PolicyMode, ActivePolicy, NetworkDataSource } from '@/lib/simulator';
-import { TopologyData } from '@/lib/defaultTopology';
-import { NETWORK_DEFAULTS } from '@/lib/constants';
-import { AlertTriangle, WifiOff, ServerOff } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { EventConsole } from '@/components/common/EventConsole';
+import { MetricsCards } from '@/components/common/MetricsCards';
+import {
+  InfrastructureHealthBar,
+  TopNNetworkPanels,
+} from '@/components/common/NetworkOverviewPanels';
+import { SettingsModal } from '@/components/common/SettingsModal';
+import { SessionKpiSummary } from '@/components/common/SessionKpiSummary';
+import { TrafficChart } from '@/components/common/TrafficChart';
+import { AiTrafficControlView } from '@/components/control/AiTrafficControlView';
+import { DevicesDiagnosticsView } from '@/components/diagnostics/DevicesDiagnosticsView';
+import { StatusBanner } from '@/components/layout/StatusBanner';
+import { TopHeaderStrip, TopNavBar } from '@/components/layout/TopNavBar';
+import { TopologyMap } from '@/components/topology/TopologyMap';
+import { useNocTelemetry } from '@/hooks/useNocTelemetry';
+import { NocViewTab, ThemeMode } from '@/types/network';
 
-interface NetworkState {
-  history: NetworkMetric[];
-  logs: LogEntry[];
-  isSpikeActive: boolean;
-  activePath: RoutingPath;
-  mode: PolicyMode;
-  activePolicy: ActivePolicy;
-  primaryCapacity: number;
-  backupCapacity: number;
-  surgeThresholdRatio?: number;
-  congestionThresholdMbps?: number;
-  backendConnected?: boolean;
-  controllerConnected?: boolean;
-  activeSwitches?: number;
-  hasAiCheckpoint?: boolean;
-  dataSource?: NetworkDataSource;
-  statusMessage?: string;
-  topology?: TopologyData;
-}
+const THEME_STORAGE_KEY = 'pbl4_theme';
 
-export default function Home() {
-  const [state, setState] = useState<NetworkState | null>(null);
-  const [activeTab, setActiveTab] = useState('Dashboard');
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+export default function NocDashboardPage() {
+  const {
+    connectionState,
+    configError,
+    backendError,
+    controlError,
+    status,
+    topology,
+    chartHistory,
+    eventLogs,
+    isMutating,
+    clearControlError,
+    clearEventLogs,
+    clearChartHistory,
+    refreshNow,
+    setMode,
+    rerouteFlow,
+    restoreDefault,
+    setThresholdRatio,
+    appendEventLog,
+  } = useNocTelemetry();
 
-  useEffect(() => {
-    const savedTheme = localStorage.getItem('pbl4_theme') as 'dark' | 'light';
-    if (savedTheme) {
-      setTheme(savedTheme);
-    }
+  const [activeTab, setActiveTab] = useState<NocViewTab>('dashboard');
+  const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+
+  const applyThemeClass = useCallback((nextTheme: ThemeMode) => {
+    const root = document.documentElement;
+    root.classList.remove('dark', 'light');
+    root.classList.add(nextTheme);
   }, []);
 
   useEffect(() => {
-    if (theme === 'light') {
-      document.documentElement.classList.add('light');
-      document.documentElement.classList.remove('dark');
-      document.body.classList.add('light');
-      document.body.classList.remove('dark');
-    } else {
-      document.documentElement.classList.add('dark');
-      document.documentElement.classList.remove('light');
-      document.body.classList.add('dark');
-      document.body.classList.remove('light');
-    }
-  }, [theme]);
-
-  const handleToggleTheme = () => {
-    const nextTheme = theme === 'dark' ? 'light' : 'dark';
-    setTheme(nextTheme);
-    localStorage.setItem('pbl4_theme', nextTheme);
-  };
-
-  const fetchState = async () => {
     try {
-      const res = await fetch('/api/network');
-      const data: NetworkState = await res.json();
-      setState(data);
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'light' || saved === 'dark') {
+        setTheme(saved);
+        applyThemeClass(saved);
+      } else {
+        applyThemeClass('dark');
+      }
     } catch (err) {
-      console.error('Failed to fetch network state:', err);
+      console.error('[NocDashboardPage] Failed reading persisted theme preference:', err);
+      applyThemeClass('dark');
     }
-  };
+  }, [applyThemeClass]);
 
-  useEffect(() => {
-    fetchState();
-    const interval = setInterval(fetchState, 500);
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleToggleSpike = async (val: boolean) => {
-    await fetch('/api/network', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'toggle_spike', value: val }),
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      applyThemeClass(next);
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch (err) {
+        console.error('[NocDashboardPage] Failed saving theme preference:', err);
+      }
+      return next;
     });
-    fetchState();
-  };
+  }, [applyThemeClass]);
 
-  const handleSetMode = async (mode: PolicyMode) => {
-    await fetch('/api/network', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'set_mode', mode }),
-    });
-    fetchState();
-  };
-
-  const handleExecutePolicy = async (policy: ActivePolicy) => {
-    await fetch('/api/network', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'execute_policy', policy }),
-    });
-    fetchState();
-  };
-
-  const handleSetThreshold = async (ratio: number) => {
-    await fetch('/api/network', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'set_threshold', ratio }),
-    });
-    fetchState();
-  };
-
-  if (!state || state.history.length === 0) {
-    return (
-      <div className={`flex flex-col items-center justify-center min-h-[60vh] ${theme === 'light' ? 'light' : ''}`}>
-        <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-gray-400 text-sm">Đang khởi động NOC Console & Hệ thống mô phỏng SDN AI...</p>
-      </div>
-    );
-  }
-
-  const latestMetric = state.history[state.history.length - 1];
+  const isFullBleedTopology = activeTab === 'topology';
 
   return (
-    <main className={`min-h-screen p-4 md:p-6 transition-colors duration-300 font-sans ${
-      theme === 'light' ? 'bg-slate-100 text-slate-900 light' : 'bg-[#080d1a] text-slate-100 dark'
-    }`}>
-      {/* CẢNH BÁO MINH BẠCH NGUỒN DỮ LIỆU THẬT / FALLBACK */}
-      {state.dataSource === 'OFFLINE_FALLBACK' && (
-        <div className="mb-4 p-3.5 rounded-xl border border-rose-400 bg-rose-50 text-rose-950 dark:border-rose-500/40 dark:bg-rose-950/30 dark:text-rose-200 flex items-center justify-between text-xs shadow-md">
-          <div className="flex items-center gap-2.5">
-            <ServerOff className="w-4 h-4 text-rose-600 dark:text-rose-400 flex-shrink-0 animate-pulse" />
-            <div>
-              <span className="font-bold uppercase tracking-wide">⚠️ Cảnh báo Tester / Developer (Fallback Simulator): </span>
-              <span>Chưa kết nối được Backend Python (:8000). Dữ liệu đang hiển thị là mô phỏng dự phòng để test UI layout, không phản ánh lưu lượng SDN thật. Vui lòng bật backend: <code className="px-1.5 py-0.5 rounded bg-rose-200 dark:bg-rose-900/60 font-mono">uvicorn backend_ai.main:app --port 8000</code>.</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {state.dataSource === 'BACKEND_NO_CONTROLLER' && (
-        <div className="mb-4 p-3.5 rounded-xl border border-amber-400 bg-amber-50 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200 flex items-center justify-between text-xs shadow-md">
-          <div className="flex items-center gap-2.5">
-            <WifiOff className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 animate-pulse" />
-            <div>
-              <span className="font-bold uppercase tracking-wide">⚠️ Cảnh báo Ryu Offline: </span>
-              <span>Backend AI đang hoạt động nhưng Ryu SDN Controller (:8080) chưa kết nối. Băng thông OpenFlow đo đạc hiện là 0 Mbps. Vui lòng bật <code className="px-1.5 py-0.5 rounded bg-amber-200 dark:bg-amber-900/60 font-mono">ryu-manager controller/ryu_app.py</code> và Mininet.</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 1. ENTERPRISE HEADER & NAV BAR (4 CORE PAGES) */}
-      <Header
-        mode={state.mode}
-        activePolicy={state.activePolicy}
-        isSpikeActive={state.isSpikeActive}
+    <div className="min-h-screen w-full pl-14 flex flex-col">
+      <TopNavBar
         activeTab={activeTab}
-        onTabChange={setActiveTab}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onSelectTab={setActiveTab}
+        connectionState={connectionState}
+        status={status}
         theme={theme}
         onToggleTheme={handleToggleTheme}
-        dataSource={state.dataSource}
-        activeSwitches={state.activeSwitches}
-        hasAiCheckpoint={state.hasAiCheckpoint}
+        onOpenSettings={() => setIsSettingsOpen(true)}
       />
 
-      {/* SETTINGS POPUP MODAL */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        currentThresholdRatio={state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO}
-        primaryCapacity={state.primaryCapacity}
-        onSaveThreshold={handleSetThreshold}
-      />
-
-      {/* 2. CORE WORKFLOW SUITE SWITCHER (4 PAGES) */}
-
-      {/* PAGE 1: DASHBOARD – TỔNG QUAN */}
-      {activeTab === 'Dashboard' && (
-        <div className="space-y-6">
-          <MetricsCards
-            currentMetric={latestMetric}
-            capacity={state.activePath === 'PRIMARY' ? state.primaryCapacity : state.backupCapacity}
-            threshold={state.congestionThresholdMbps ?? (state.primaryCapacity * (state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO))}
-          />
-
-          <div className="w-full h-[460px]">
-            <TopologyCanvas
-              activePath={state.activePath}
-              activePolicy={state.activePolicy}
-              primaryLoad={latestMetric.primaryPathLoad}
-              backupLoad={latestMetric.backupPathLoad}
-              bandwidth={latestMetric.actualBandwidth}
-              predictedBandwidth={latestMetric.predictedBandwidth}
-              isSpikeActive={state.isSpikeActive}
-              mode={state.mode}
-              topology={state.topology}
-            />
-          </div>
-
-          <div className="w-full h-[360px]">
-            <TrafficChart
-              history={state.history}
-              threshold={state.congestionThresholdMbps ?? (state.primaryCapacity * (state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO))}
-            />
-          </div>
-
-          <EventConsole logs={state.logs} />
-        </div>
-      )}
-
-      {/* PAGE 2: NETWORK MONITORING – GIÁM SÁT MẠNG */}
-      {activeTab === 'Topology' && (
-        <div className="space-y-6">
-          <div className="h-[520px]">
-            <TopologyCanvas
-              activePath={state.activePath}
-              activePolicy={state.activePolicy}
-              primaryLoad={latestMetric.primaryPathLoad}
-              backupLoad={latestMetric.backupPathLoad}
-              bandwidth={latestMetric.actualBandwidth}
-              predictedBandwidth={latestMetric.predictedBandwidth}
-              isSpikeActive={state.isSpikeActive}
-              mode={state.mode}
-              topology={state.topology}
-            />
-          </div>
-
-          <DeviceHeatmap
-            activePath={state.activePath}
-            isSpikeActive={state.isSpikeActive}
-            bandwidth={latestMetric.actualBandwidth}
-          />
-
-          <DeviceInventoryView
-            activePath={state.activePath}
-            isSpikeActive={state.isSpikeActive}
-            bandwidth={latestMetric.actualBandwidth}
-          />
-        </div>
-      )}
-
-      {/* PAGE 3: AI PREDICTION – DỰ ĐOÁN NGHẼN */}
-      {activeTab === 'AI_Prediction' && (
-        <AiPredictionView
-          currentMetric={latestMetric}
-          history={state.history}
-          threshold={state.congestionThresholdMbps ?? (state.primaryCapacity * (state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO))}
-          thresholdRatio={state.surgeThresholdRatio ?? NETWORK_DEFAULTS.SURGE_THRESHOLD_RATIO}
-          hasAiCheckpoint={state.hasAiCheckpoint}
+      <div className="min-w-0 flex-1 flex flex-col">
+        <TopHeaderStrip
+          activeTab={activeTab}
+          connectionState={connectionState}
+          status={status}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          onOpenSettings={() => setIsSettingsOpen(true)}
         />
-      )}
 
-      {/* PAGE 4: TRAFFIC ENGINEERING – ĐIỀU PHỐI (TÍCH HỢP AI ĐỀ XUẤT + THỦ CÔNG) */}
-      {activeTab === 'Engineering' && (
-        <TrafficEngineeringView
-          isSpikeActive={state.isSpikeActive}
-          mode={state.mode}
-          activePolicy={state.activePolicy}
-          activePath={state.activePath}
-          bandwidth={latestMetric.actualBandwidth}
-          primaryCapacity={state.primaryCapacity}
-          backupCapacity={state.backupCapacity}
-          onToggleSpike={handleToggleSpike}
-          onSetMode={handleSetMode}
-          onExecutePolicy={handleExecutePolicy}
-        />
-      )}
+        <main
+          className={
+            isFullBleedTopology
+              ? 'flex-1 flex flex-col min-h-0'
+              : 'flex-1 p-4 lg:p-6 flex flex-col gap-5'
+          }
+        >
+          <div className={isFullBleedTopology ? 'px-4 pt-2 empty:hidden' : 'empty:hidden'}>
+            <StatusBanner
+              connectionState={connectionState}
+              configError={configError}
+              backendError={backendError}
+              controlError={controlError}
+              topologyWarnings={topology?.warnings ?? []}
+              scalingState={status?.scaling_state}
+              onRetry={() => void refreshNow()}
+              onDismissControlError={clearControlError}
+            />
+          </div>
 
-      {/* FOOTER */}
-      <footer className="text-center py-4 mt-8 border-t border-gray-900 text-xs text-gray-500">
-        PBL4 Streamlined Network Monitor • Ryu OpenFlow 1.3 SDN Controller • AI Traffic Orchestrator
-      </footer>
-    </main>
+          {activeTab === 'dashboard' && (
+            <div className="flex flex-col gap-5">
+              <MetricsCards status={status} connectionState={connectionState} />
+
+              <InfrastructureHealthBar
+                topology={topology}
+                connectionState={connectionState}
+                onOpenTopology={() => setActiveTab('topology')}
+              />
+
+              <TopNNetworkPanels
+                topology={topology}
+                status={status}
+                connectionState={connectionState}
+              />
+
+              <SessionKpiSummary
+                history={chartHistory}
+                status={status}
+                connectionState={connectionState}
+                onClearHistory={clearChartHistory}
+              />
+
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                <TrafficChart
+                  history={chartHistory}
+                  connectionState={connectionState}
+                  theme={theme}
+                  heightClass="h-[320px]"
+                  forecastHorizonSeconds={status?.forecast_horizon_seconds ?? null}
+                  status={status}
+                  onClearHistory={clearChartHistory}
+                />
+                <EventConsole logs={eventLogs} onClear={clearEventLogs} />
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'topology' && (
+            <TopologyMap
+              topology={topology}
+              connectionState={connectionState}
+              backendError={backendError}
+              fullBleed
+            />
+          )}
+
+          {activeTab === 'control' && (
+            <div className="flex flex-col gap-5">
+              <AiTrafficControlView
+                status={status}
+                topology={topology}
+                connectionState={connectionState}
+                chartHistory={chartHistory}
+                theme={theme}
+                isMutating={isMutating}
+                controlError={controlError}
+                onSetMode={setMode}
+                onReroute={rerouteFlow}
+                onRestore={restoreDefault}
+                onRefreshTelemetry={refreshNow}
+                onClearChartHistory={clearChartHistory}
+                onAppendLog={appendEventLog}
+              />
+              <EventConsole logs={eventLogs} onClear={clearEventLogs} />
+            </div>
+          )}
+
+          {activeTab === 'diagnostics' && (
+            <div className="flex flex-col gap-5">
+              <DevicesDiagnosticsView
+                topology={topology}
+                status={status}
+                connectionState={connectionState}
+              />
+              <EventConsole logs={eventLogs} onClear={clearEventLogs} />
+            </div>
+          )}
+
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            status={status}
+            connectionState={connectionState}
+            isMutating={isMutating}
+            controlError={controlError}
+            onSaveThresholdRatio={setThresholdRatio}
+          />
+        </main>
+      </div>
+    </div>
   );
 }

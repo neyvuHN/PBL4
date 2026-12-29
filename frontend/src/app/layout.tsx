@@ -2,8 +2,9 @@ import './globals.css';
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'PBL4 - AI Network Traffic Monitoring & Auto-Orchestration System',
-  description: 'Hệ thống giám sát lưu lượng và tự động điều phối tài nguyên mạng dựa trên dự đoán bằng AI',
+  title: 'SDN AI Web NOC — Network Monitoring & Traffic Orchestration',
+  description:
+    'Truthful OpenFlow network topology visualization, AI throughput forecasting, and topology-agnostic traffic orchestration console.',
 };
 
 export default function RootLayout({
@@ -12,12 +13,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="vi">
-      <body className="antialiased min-h-screen transition-colors duration-300">
-        <div className="max-w-7xl mx-auto p-4 md:p-6">
-          {children}
-        </div>
-      </body>
+    <html lang="en" className="dark">
+      <body className="antialiased min-h-screen bg-noc-canvas text-noc-text">{children}</body>
     </html>
   );
 }

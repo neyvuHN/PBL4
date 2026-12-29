@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="460" viewBox="0 0 1140 460" style="background:#ffffff;font-family:DejaVu Sans,Arial,sans-serif;">
+<rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/>
+<text x="570" y="34" text-anchor="middle" font-size="17" font-weight="bold" fill="#0f172a">Kiểm chứng độ chính xác Tầng Giám sát SDN qua 4 mức tải (Chuẩn mục tiêu: sai số ≤ 5.0%)</text>
+<rect x="24" y="56" width="536" height="380" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="292.0" y="82" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#1e293b">1. Thông lượng: iPerf3 vs Ryu Port Stats</text>
+<rect x="350" y="94" width="194" height="24" rx="12" fill="#dcfce7" stroke="#86efac"/>
+<text x="447" y="110" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#166534">Sai số TB ε_BW = 0.28%</text>
+<line x1="82" y1="376.0" x2="540" y2="376.0" stroke="#e2e8f0" stroke-width="1"/>
+<text x="74" y="380.0" text-anchor="end" font-size="10.5" fill="#475569">0</text>
+<line x1="82" y1="331.3" x2="540" y2="331.3" stroke="#e2e8f0" stroke-width="1"/>
+<text x="74" y="335.3" text-anchor="end" font-size="10.5" fill="#475569">10</text>
+<line x1="82" y1="286.5" x2="540" y2="286.5" stroke="#e2e8f0" stroke-width="1"/>
+<text x="74" y="290.5" text-anchor="end" font-size="10.5" fill="#475569">20</text>
+<line x1="82" y1="241.8" x2="540" y2="241.8" stroke="#e2e8f0" stroke-width="1"/>
+<text x="74" y="245.8" text-anchor="end" font-size="10.5" fill="#475569">30</text>
+<line x1="82" y1="197.1" x2="540" y2="197.1" stroke="#e2e8f0" stroke-width="1"/>
+<text x="74" y="201.1" text-anchor="end" font-size="10.5" fill="#475569">40</text>
+<line x1="82" y1="152.4" x2="540" y2="152.4" stroke="#e2e8f0" stroke-width="1"/>
+<text x="74" y="156.4" text-anchor="end" font-size="10.5" fill="#475569">50</text>
+<line x1="82" y1="130" x2="82" y2="376" stroke="#64748b" stroke-width="1.2"/>
+<line x1="82" y1="376" x2="540" y2="376" stroke="#64748b" stroke-width="1.2"/>
+<text x="40" y="253.0" transform="rotate(-90 40 253.0)" text-anchor="middle" font-size="11" fill="#334155">Throughput (Mbps)</text>
+<rect x="102.9" y="376.0" width="34.4" height="0.0" rx="2" fill="#64748b"/>
+<rect x="141.2" y="376.0" width="34.4" height="0.0" rx="2" fill="#0284c7"/>
+<text x="120.1" y="371.0" text-anchor="middle" font-size="10" fill="#0f172a">0</text>
+<text x="158.4" y="371.0" text-anchor="middle" font-size="10" fill="#0f172a">0</text>
+<text x="139.2" y="356.0" text-anchor="middle" font-size="10" font-weight="bold" fill="#0369a1">ε=0.00%</text>
+<text x="139.2" y="392" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#334155">Mốc 1</text>
+<text x="139.2" y="406" text-anchor="middle" font-size="10" fill="#64748b">Idle (0M)</text>
+<rect x="217.4" y="331.3" width="34.4" height="44.7" rx="2" fill="#64748b"/>
+<rect x="255.8" y="331.2" width="34.4" height="44.8" rx="2" fill="#0284c7"/>
+<text x="234.6" y="326.3" text-anchor="middle" font-size="10" fill="#0f172a">10</text>
+<text x="272.9" y="326.2" text-anchor="middle" font-size="10" fill="#0f172a">10.024</text>
+<text x="253.8" y="311.2" text-anchor="middle" font-size="10" font-weight="bold" fill="#0369a1">ε=0.24%</text>
+<text x="253.8" y="392" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#334155">Mốc 2</text>
+<text x="253.8" y="406" text-anchor="middle" font-size="10" fill="#64748b">10M UDP</text>
+<rect x="331.9" y="241.8" width="34.4" height="134.2" rx="2" fill="#64748b"/>
+<rect x="370.2" y="241.2" width="34.4" height="134.8" rx="2" fill="#0284c7"/>
+<text x="349.1" y="236.8" text-anchor="middle" font-size="10" fill="#0f172a">30</text>
+<text x="387.4" y="236.2" text-anchor="middle" font-size="10" fill="#0f172a">30.14</text>
+<text x="368.2" y="221.2" text-anchor="middle" font-size="10" font-weight="bold" fill="#0369a1">ε=0.47%</text>
+<text x="368.2" y="392" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#334155">Mốc 3</text>
+<text x="368.2" y="406" text-anchor="middle" font-size="10" fill="#64748b">30M TCP</text>
+<rect x="446.4" y="174.7" width="34.4" height="201.3" rx="2" fill="#64748b"/>
+<rect x="484.8" y="173.9" width="34.4" height="202.1" rx="2" fill="#0284c7"/>
+<text x="463.6" y="169.7" text-anchor="middle" font-size="10" fill="#0f172a">45</text>
+<text x="501.9" y="168.9" text-anchor="middle" font-size="10" fill="#0f172a">45.192</text>
+<text x="482.8" y="153.9" text-anchor="middle" font-size="10" font-weight="bold" fill="#0369a1">ε=0.43%</text>
+<text x="482.8" y="392" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#334155">Mốc 4</text>
+<text x="482.8" y="406" text-anchor="middle" font-size="10" fill="#64748b">45M UDP</text>
+<rect x="84" y="99" width="12" height="12" rx="2" fill="#64748b"/>
+<text x="101" y="109" font-size="11" fill="#1e293b">iPerf3 (Chuẩn)</text>
+<rect x="209" y="99" width="12" height="12" rx="2" fill="#0284c7"/>
+<text x="226" y="109" font-size="11" fill="#1e293b">Ryu Port Stats</text>
+<rect x="580" y="56" width="536" height="380" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="848.0" y="82" text-anchor="middle" font-size="13.5" font-weight="bold" fill="#1e293b">2. Độ trễ RTT: Ping vs Ryu Active Probe</text>
+<rect x="906" y="94" width="194" height="24" rx="12" fill="#dcfce7" stroke="#86efac"/>
+<text x="1003" y="110" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#166534">Sai số TB ε_RTT = 0.62%</text>
+<line x1="638" y1="376.0" x2="1096" y2="376.0" stroke="#e2e8f0" stroke-width="1"/>
+<text x="630" y="380.0" text-anchor="end" font-size="10.5" fill="#475569">0</text>
+<line x1="638" y1="314.5" x2="1096" y2="314.5" stroke="#e2e8f0" stroke-width="1"/>
+<text x="630" y="318.5" text-anchor="end" font-size="10.5" fill="#475569">4</text>
+<line x1="638" y1="253.0" x2="1096" y2="253.0" stroke="#e2e8f0" stroke-width="1"/>
+<text x="630" y="257.0" text-anchor="end" font-size="10.5" fill="#475569">8</text>
+<line x1="638" y1="191.5" x2="1096" y2="191.5" stroke="#e2e8f0" stroke-width="1"/>
+<text x="630" y="195.5" text-anchor="end" font-size="10.5" fill="#475569">12</text>
+<line x1="638" y1="130.0" x2="1096" y2="130.0" stroke="#e2e8f0" stroke-width="1"/>
+<text x="630" y="134.0" text-anchor="end" font-size="10.5" fill="#475569">16</text>
+<line x1="638" y1="130" x2="638" y2="376" stroke="#64748b" stroke-width="1.2"/>
+<line x1="638" y1="376" x2="1096" y2="376" stroke="#64748b" stroke-width="1.2"/>
+<text x="596" y="253.0" transform="rotate(-90 596 253.0)" text-anchor="middle" font-size="11" fill="#334155">RTT (ms)</text>
+<rect x="658.9" y="222.2" width="34.4" height="153.8" rx="2" fill="#64748b"/>
+<rect x="697.2" y="221.5" width="34.4" height="154.5" rx="2" fill="#0d9488"/>
+<text x="676.1" y="217.2" text-anchor="middle" font-size="10" fill="#0f172a">10</text>
+<text x="714.4" y="216.5" text-anchor="middle" font-size="10" fill="#0f172a">10.05</text>
+<text x="695.2" y="201.5" text-anchor="middle" font-size="10" font-weight="bold" fill="#0369a1">ε=0.50%</text>
+<text x="695.2" y="392" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#334155">Mốc 1</text>
+<text x="695.2" y="406" text-anchor="middle" font-size="10" fill="#64748b">Idle (0M)</text>
+<rect x="773.4" y="220.4" width="34.4" height="155.6" rx="2" fill="#64748b"/>
+<rect x="811.8" y="219.5" width="34.4" height="156.5" rx="2" fill="#0d9488"/>
+<text x="790.6" y="215.4" text-anchor="middle" font-size="10" fill="#0f172a">10.12</text>
+<text x="828.9" y="214.5" text-anchor="middle" font-size="10" fill="#0f172a">10.18</text>
+<text x="809.8" y="199.5" text-anchor="middle" font-size="10" font-weight="bold" fill="#0369a1">ε=0.59%</text>
+<text x="809.8" y="392" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#334155">Mốc 2</text>
+<text x="809.8" y="406" text-anchor="middle" font-size="10" fill="#64748b">10M UDP</text>
+<rect x="887.9" y="216.4" width="34.4" height="159.6" rx="2" fill="#64748b"/>
+<rect x="926.2" y="215.8" width="34.4" height="160.2" rx="2" fill="#0d9488"/>
+<text x="905.1" y="211.4" text-anchor="middle" font-size="10" fill="#0f172a">10.38</text>
+<text x="943.4" y="210.8" text-anchor="middle" font-size="10" fill="#0f172a">10.42</text>
+<text x="924.2" y="195.8" text-anchor="middle" font-size="10" font-weight="bold" fill="#0369a1">ε=0.39%</text>
+<text x="924.2" y="392" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#334155">Mốc 3</text>
+<text x="924.2" y="406" text-anchor="middle" font-size="10" fill="#64748b">30M TCP</text>
+<rect x="1002.4" y="180.4" width="34.4" height="195.6" rx="2" fill="#64748b"/>
+<rect x="1040.8" y="178.4" width="34.4" height="197.6" rx="2" fill="#0d9488"/>
+<text x="1019.6" y="175.4" text-anchor="middle" font-size="10" fill="#0f172a">12.72</text>
+<text x="1057.9" y="173.4" text-anchor="middle" font-size="10" fill="#0f172a">12.85</text>
+<text x="1038.8" y="158.4" text-anchor="middle" font-size="10" font-weight="bold" fill="#0369a1">ε=1.02%</text>
+<text x="1038.8" y="392" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#334155">Mốc 4</text>
+<text x="1038.8" y="406" text-anchor="middle" font-size="10" fill="#64748b">45M UDP</text>
+<rect x="640" y="99" width="12" height="12" rx="2" fill="#64748b"/>
+<text x="657" y="109" font-size="11" fill="#1e293b">Ping (Chuẩn)</text>
+<rect x="765" y="99" width="12" height="12" rx="2" fill="#0d9488"/>
+<text x="782" y="109" font-size="11" fill="#1e293b">Ryu Active Probe</text>
+</svg>
