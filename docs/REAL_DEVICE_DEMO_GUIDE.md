@@ -1,5 +1,7 @@
 # Hướng dẫn & Ý nghĩa Demo Truyền Dữ Liệu Thật giữa 3 Máy (Huyền – Như – Trinh)
 
+> *(Tài liệu này dành riêng cho phần **demo mở rộng trên nhiều laptop qua Wi-Fi/Hotspot** bằng `socat` + `nsenter`. Nếu giảng viên hoặc người đánh giá chỉ kiểm thử toàn bộ chức năng trên **1 máy ảo Ubuntu duy nhất**, có thể thực hiện trực tiếp theo hướng dẫn ở [`README.md`](../README.md) mà không cần cấu hình thêm `ens33` Bridged.)*
+
 Tài liệu này tổng hợp **mục tiêu thuyết minh trước hội đồng** (4 điểm chứng minh cốt lõi) và **quy trình tổng quát theo IP động**, giúp cả nhóm cắm vào **bất kỳ Wi-Fi nào** (ở nhà, lên trường, hay phát Hotspot điện thoại) cũng nối thông được trong 1–2 phút.
 
 ---
@@ -211,21 +213,23 @@ h_a1 (10.0.5.10) ─► s11 ─► s12 ─► WAN2 (50M) / WAN1 (20M) ─► s7 
    ```
    → Thấy `200 OK` là cầu nối sẵn sàng! Huyền mở Dashboard **`http://localhost:3000`** và đọc các cổng tương ứng của `<IP_VM_HUYEN>` cho Trinh / điện thoại.
 
-```
-sudo -v
-IP_NHU="192.168.137.1"
-sudo killall -9 socat 2>/dev/null || true
+   *(Hoặc dùng bản rút gọn 1 Client `9001: h_a1` nếu chỉ demo trên 1 máy Trinh:)*
+   ```bash
+   sudo -v
+   IP_NHU="<DIEN_IP_NHU_VAO_DAY>"   # <-- vd: 192.168.1.11
+   sudo killall -9 socat 2>/dev/null || true
 
-PID_W=$(pgrep -f "mininet:h_web1$" | head -n 1)
-sudo rm -f /tmp/pbl4_out.sock
-sudo nsenter -t "$PID_W" -n socat TCP-LISTEN:9002,fork,reuseaddr UNIX-CONNECT:/tmp/pbl4_out.sock &
-socat UNIX-LISTEN:/tmp/pbl4_out.sock,fork,mode=666 TCP:${IP_NHU}:9000 &
+   PID_W=$(pgrep -f "mininet:h_web1$" | head -n 1)
+   HPID=$(pgrep -f "mininet:h_a1$" | head -n 1)
+   echo "h_web1=$PID_W | h_a1=$HPID"
 
-HPID=$(pgrep -f "mininet:h_a1$" | head -n 1)
-sudo rm -f /tmp/pbl4_h_a1.sock
-socat TCP-LISTEN:9001,fork,reuseaddr UNIX-CONNECT:/tmp/pbl4_h_a1.sock &
-sudo nsenter -t "$HPID" -n socat UNIX-LISTEN:/tmp/pbl4_h_a1.sock,fork,mode=666 TCP:10.0.4.11:9002 &
-```
+   sudo rm -f /tmp/pbl4_out.sock /tmp/pbl4_h_a1.sock
+   sudo nsenter -t "$PID_W" -n socat TCP-LISTEN:9002,fork,reuseaddr UNIX-CONNECT:/tmp/pbl4_out.sock &
+   socat UNIX-LISTEN:/tmp/pbl4_out.sock,fork,mode=666 TCP:${IP_NHU}:9000 &
+   sleep 0.3
+   socat TCP-LISTEN:9001,fork,reuseaddr UNIX-CONNECT:/tmp/pbl4_h_a1.sock &
+   sudo nsenter -t "$HPID" -n socat UNIX-LISTEN:/tmp/pbl4_h_a1.sock,fork,mode=666 TCP:10.0.4.11:9002 &
+   ```
 
 6. **Tạo tải cạnh tranh từ Branch B khi cần (gõ tại `mininet>`):**
    - Bẻ tuyến sang `WAN1`: `h_traf_b iperf3 -c 10.0.4.22 -p 5201 -u -b 35M -t 45 &`
